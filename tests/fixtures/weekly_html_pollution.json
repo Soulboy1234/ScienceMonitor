@@ -1,0 +1,154 @@
+[
+  {
+    "doi": "10.5194/angeo-44-1403-2026",
+    "source_url": "https://angeo.copernicus.org/articles/44/1403/2026/",
+    "cache_key": "560593698cebd67505e88c35",
+    "manifest_prefix": "a982e5832c400",
+    "captured_run": "5b2fc8bf83ac4a9f8b4dddd805f8e7ad",
+    "extractor_version": "unversioned HTML",
+    "sha256": "97cad85930e2584d40c8aebce01950b4b61e19206528c6fa6aad6c9d66de9be4",
+    "original_chars": 107470,
+    "prefix": "ANGEO - Bursty bulk flow ionospheric impacts from triple-conjunctive observations window.isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent); /** * */ function createToastsFunctionality() { const toastsWrapper = $(' ') .attr('aria-live', 'polite') .attr('aria-atomic', 'true') .addClass('toasts-notific",
+    "manifest_source_hash": "97cad85930e2584d40c8aebce01950b4b61e19206528c6fa6aad6c9d66de9be4",
+    "first_chunk": {
+      "chunk_id": "chunk:0:f8b58617e25e",
+      "start": 0,
+      "end": 12933,
+      "status": "failed",
+      "error": "IncompleteAnalysis: Chunk selections remain invalid after one repair; rejected payload retained"
+    },
+    "rejected_request": "source_chunk_a982e5832c40_0",
+    "rejected_responses": [
+      {
+        "file": "4e0f6eb44571313b69a7412abffb1622d210746f19b9e2acf98eacf12a828fad.json",
+        "payload": {
+          "facts": []
+        }
+      },
+      {
+        "file": "217fa8dc35b5d68df36744dba8ebb6bc3cfdcb082c0547c47a96d99943176749.json",
+        "payload": {
+          "facts": []
+        }
+      }
+    ],
+    "reacquired": {
+      "html_sha256": "42edf901718885a12653b3f676fabc2ffd07df2ab025b499641fe2f3668c4c77",
+      "local_time": "2026-11-20T14:26:02+08:00"
+    }
+  },
+  {
+    "doi": "10.5194/angeo-44-1381-2026",
+    "source_url": "https://angeo.copernicus.org/articles/44/1381/2026/",
+    "cache_key": "ab138be57310bcd0debafb8f",
+    "manifest_prefix": "333b51ccb1e0",
+    "captured_run": "5b2fc8bf83ac4a9f8b4dddd805f8e7ad",
+    "extractor_version": "unversioned HTML",
+    "sha256": "db4b9f94ad3e0501583065bc5e70bdf83931c7178a0d5c8b0bfe8998a2853309",
+    "original_chars": 79474,
+    "prefix": "ANGEO - Propagation of interplanetary (IP) shocks near the Earth window.isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent); /** * */ function createToastsFunctionality() { const toastsWrapper = $(' ') .attr('aria-live', 'polite') .attr('aria-atomic', 'true') .addClass('toasts-notifications-wrapper');",
+    "manifest_source_hash": "db4b9f94ad3e0501583065bc5e70bdf83931c7178a0d5c8b0bfe8998a2853309",
+    "first_chunk": {
+      "chunk_id": "chunk:0:3dc091df2b73",
+      "start": 0,
+      "end": 12933,
+      "status": "failed",
+      "error": "IncompleteAnalysis: Chunk selections remain invalid after one repair; rejected payload retained"
+    },
+    "rejected_request": "source_chunk_333b51ccb1e0_0",
+    "rejected_responses": [
+      {
+        "file": "cab8d43569fe563df767148b3f4a873197f004d90ae08c36ddbae4070b1fe876.json",
+        "payload": {
+          "facts": []
+        }
+      },
+      {
+        "file": "7448022fa8a7c930ebc56fabcaeefa49194281988913008ce301b9960c7bad38.json",
+        "payload": {
+          "facts": []
+        }
+      }
+    ],
+    "reacquired": {
+      "html_sha256": "b43b3997d29cd4cc3c6b8092b4f324fc146df773b4203081e565f6cfb6ab4d0b",
+      "local_time": "2026-11-20T14:26:02+08:00"
+    }
+  },
+  {
+    "doi": "10.1007/s11207-026-02770-7",
+    "source_url": "https://link.springer.com/article/10.1007/s11207-026-02770-7",
+    "cache_key": "071bf2b90a34a57d95a973bd",
+    "manifest_prefix": "3c75ccb9d45b",
+    "captured_run": "5b2fc8bf83ac4a9f8b4dddd805f8e7ad",
+    "extractor_version": "unversioned HTML",
+    "sha256": "15ed4dc61432f0dc1d90968c91fe6ea4fb769596360f9755b10e28116a170bd9",
+    "original_chars": 145010,
+    "prefix": "A Statistical Threshold for Component-Wise Alfvénic Correlations in the Solar Wind: A Catalog of Long-Duration Intervals from 1999 to 2024 | Solar Physics | Springer Nature Link html{line-height:1.15;text-size-adjust:100%}body{margin:0;font-family:Merriweather Sans,Helvetica Neue,Helvetica,Arial,sans-serif;line-height:",
+    "manifest_source_hash": "15ed4dc61432f0dc1d90968c91fe6ea4fb769596360f9755b10e28116a170bd9",
+    "first_chunk": {
+      "chunk_id": "chunk:0:4353a5d2a825",
+      "start": 0,
+      "end": 6466,
+      "status": "failed",
+      "error": "IncompleteAnalysis: Chunk selections remain invalid after one repair; rejected payload retained"
+    },
+    "rejected_request": "source_chunk_3c75ccb9d45b_0",
+    "rejected_responses": [
+      {
+        "file": "4e36e7265a72dd34e03e3d4f078356b748b53739ac21ee56d8f9e6c78d8ca1eb.json",
+        "payload": {
+          "facts": []
+        }
+      },
+      {
+        "file": "15f178784d6f4a9e2ada2b0756fa173458122a8ae244791805202e3bfd9bc3b4.json",
+        "payload": {
+          "facts": []
+        }
+      }
+    ],
+    "reacquired": {
+      "html_sha256": "a4ab9140a4c62fb865296cb7f37156ebad02aa2dde8e81a8832c7c6f7005e5e9",
+      "local_time": "2026-11-20T14:26:04+08:00"
+    }
+  },
+  {
+    "doi": "10.1007/s11207-026-02765-4",
+    "source_url": "https://link.springer.com/article/10.1007/s11207-026-02765-4",
+    "cache_key": "7bb8b300d0c7023825725c5a",
+    "manifest_prefix": "88d04d0793b8",
+    "captured_run": "5b2fc8bf83ac4a9f8b4dddd805f8e7ad",
+    "extractor_version": "unversioned HTML",
+    "sha256": "2dda927600cb614e6f99ee61d398b35f95075b5c50755fafcf4fe3b8b41f60c6",
+    "original_chars": 85520,
+    "prefix": "Comparison of Plage Areas Seen in Two Different Wavelengths | Solar Physics | Springer Nature Link html{line-height:1.15;text-size-adjust:100%}body{margin:0;font-family:Merriweather Sans,Helvetica Neue,Helvetica,Arial,sans-serif;line-height:1.8}details,main{display:block}h1{font-size:2em;margin:.67em 0}a{background-col",
+    "manifest_source_hash": "2dda927600cb614e6f99ee61d398b35f95075b5c50755fafcf4fe3b8b41f60c6",
+    "first_chunk": {
+      "chunk_id": "chunk:0:ba2a56c6a2b6",
+      "start": 0,
+      "end": 8083,
+      "status": "failed",
+      "error": "IncompleteAnalysis: Chunk selections remain invalid after one repair; rejected payload retained"
+    },
+    "rejected_request": "source_chunk_88d04d0793b8_0",
+    "rejected_responses": [
+      {
+        "file": "6734614333b163eb66ed84b06ea99ef11a972934c96e94d988a9dc614a8be24c.json",
+        "payload": {
+          "facts": []
+        }
+      },
+      {
+        "file": "9930164959fc41dcc2b4983e60ddadd3b0dd2e0224f6bb753e1a12cfc419d54e.json",
+        "payload": {
+          "facts": []
+        }
+      }
+    ],
+    "reacquired": {
+      "html_sha256": "523c5c1a8ad601c844df1704fb4658db539e0fa58c5ce16f654972aaf789d6f1",
+      "local_time": "2026-11-20T14:26:05+08:00"
+    }
+  }
+]

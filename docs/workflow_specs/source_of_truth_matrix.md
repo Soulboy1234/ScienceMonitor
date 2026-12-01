@@ -28,19 +28,20 @@
 
 | 控制面 | 当前主要 source of truth | 参考/辅助文件 | 说明 |
 | --- | --- | --- | --- |
-| 运行路径、运行开关、LLM 提供方 | `PROJECT_CONFIG.md` + `config/*.json` + `src/sciencemonitor/config.py` | `README.md` | 真正运行时以配置文件和 `config.py` 解析结果为准 |
+| 运行路径、运行开关、LLM 提供方 | `PROJECT_CONFIG.md` + `config/*.json` + `src/sciencemonitor/config.py`；缺字段/首次初始化以 `config/defaults/*.json` 为缺省值 | `README.md` | 真正运行时以配置文件和 `config.py` 解析结果为准 |
 | 用户研究偏好、重点提醒 | `config/research_preferences.json` | `PROJECT_CONFIG.md`、`reporting.py`、`llm.py` | 运行时以这份 JSON 为准；日常编辑入口在 `PROJECT_CONFIG.md` 的研究偏好同步段 |
 | 期刊监控范围 | `config/sources.json` | `README.md`、用户说明 | 监测什么期刊最终以 `sources.json` 为准 |
-| 主题分类与保留逻辑 | `config/topics.json` + `src/sciencemonitor/topics.py` | `docs/workflow_specs/rules.md` | 主题和相关性判断是“配置 + 代码”共同决定，说明文档只是原则层 |
+| 主题分类与保留逻辑 | `config/topics.json` + `src/sciencemonitor/topics.py`（含监测范围排除） | `docs/workflow_specs/rules.md` | 主题和相关性判断是“配置 + 代码”共同决定，说明文档只是原则层 |
 | 标签归一化与同义词映射 | 正式 tag：`config/tag/formal_tags.md`；机器规则与运行词表：`config/focus_tags.json`；预选 tag：`config/tag/pending_tags.md` + `config/pending_tags.json`；执行层：`src/sciencemonitor/tags.py` + `src/sciencemonitor/tag_review.py` + `src/sciencemonitor/tag_governance.py` | `docs/workflow_specs/literature_note_style_guide.md`、`docs/workflow_specs/hierarchical_tag_reference.md` | 正式 canonical tag 的人工 source of truth 是 `formal_tags.md`；机器规则仍保留在 `focus_tags.json`；运行时新增 tag 会先经过标签审核层，尽量归并 formal；无法覆盖时才进入 pending |
 | 代码熵预算 | `config/maintenance_budget.json` + `src/sciencemonitor/entropy.py` | `docs/user_guides/maintenance_governance_runbook.md`、`docs/exec_plans/tech_debt_tracker.md` | 代码体量、超长函数和 import cycle 的预算以 `maintenance_budget.json` 为准；runbook 只解释如何使用 |
+| 全文获取、身份校验、缓存与失败重试 | `article_fetch.py` + `full_text_acquisition.py` + `full_text_discovery.py` + `article_source_cache.py` | `README.md`、`full_text_cli.py` | 不以下载成功代替全文验证；公开版本保留来源 URL；摘要笔记仅在后续生成任务中升级 |
 | 单篇总结最终 Markdown 展示结构 | `config/templates/article_summary_template.md` + `src/sciencemonitor/article_summaries.py` 的模板渲染器 | `docs/workflow_specs/article_summary_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 模板现在控制区块顺序和展示版式；代码继续提供字段内容、兼容修复和校验契约 |
 | 周报最终 Markdown 展示结构 | `config/templates/daily_report_template.md` + `src/sciencemonitor/reporting.py` 的模板渲染器 | `docs/workflow_specs/daily_report_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 模板控制“周报信息 / 今日概览 / 文章推荐 / 主题推荐 / 各期刊主题汇总 / 其他”的正式结构；代码负责统计、主题聚类和块级内容生成 |
 | 深度解读最终 Markdown 展示结构 | `config/templates/deep_reading_report_template.md` + `src/sciencemonitor/deep_reads.py` 的模板渲染器 | `docs/workflow_specs/deep_reading_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 模板现在控制正式区块顺序和展示版式；代码继续负责 schema、字段归一化和输出校验 |
-| LLM 单篇总结提示词 | `src/sciencemonitor/llm.py::_build_article_prompt` | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/article_summary_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 单篇总结 prompt 当前并不直接读取运行时模板 |
-| LLM 周报提示词 | `src/sciencemonitor/llm.py::_build_report_prompt` | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/daily_report_template_guide.md`、`config/research_preferences.json` | 展示结构由模板控制，但提示词和研究偏好仍由代码与运行上下文主导 |
+| LLM 单篇总结提示词 | `llm_contracts.py::build_article_prompt` + `config/templates/article_prompt_requirements.md` | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/article_summary_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 单篇总结 prompt 当前并不直接读取运行时模板 |
+| LLM 周报提示词 | `llm_contracts.py` + `report_evidence.py` + `reporting_support.py` + `config/templates/report_prompt_requirements.md` | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/daily_report_template_guide.md`、`config/research_preferences.json` | 展示结构由模板控制，但提示词和研究偏好仍由代码与运行上下文主导 |
 | 周报 Markdown 合法性检查 | `src/sciencemonitor/reporting_template.py` + `src/sciencemonitor/reporting.py` | `config/templates/daily_report_template.md`、`docs/workflow_specs/report_review_rules.md` | 必需标题、表格结构、固定说明和未替换占位符由 review loop 与代码共同校验 |
-| LLM 深度解读提示词与字段 schema | `src/sciencemonitor/llm.py::_build_deep_read_prompt` + `_deep_read_schema` | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/deep_reading_template_guide.md`、`config/research_preferences.json` | 这是当前深度解读最核心的控制面之一 |
+| LLM 深度解读提示词与字段 schema | `llm_contracts.py` + `config/templates/build_*prompt*.md` + `deep_read_prompt_requirements.md`；schema 仍由 Python 生成 | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/deep_reading_template_guide.md`、`config/research_preferences.json` | 这是当前深度解读最核心的控制面之一 |
 | 深度解读 Markdown 合法性检查 | `src/sciencemonitor/deep_reads.py` | `config/templates/deep_reading_report_template.md` | 必需标题、禁用旧区块、文本收口当前都由代码校验 |
 | 报告生成后格式审核规则 | `src/sciencemonitor/article_summaries.py` + `src/sciencemonitor/deep_read_markdown.py` + `src/sciencemonitor/reporting_template.py` | `docs/workflow_specs/report_review_rules.md`、`config/templates/*.md`、相关测试 | 模板表达静态骨架；编号换行、否定转折清理、摘要级来源说明、eval 链接语义等动态规则由 Python 审核层强制执行 |
 | 输出索引和目录挂接 | `src/sciencemonitor/article_index.py` | `docs/workflow_specs/rules.md`、`docs/user_guides/literature_directory_integration_guide.md` | 目录整合原则写在文档里，具体挂接逻辑在代码里 |
@@ -237,3 +238,28 @@
   - `ARCHITECTURE.md`
   - 本文档
   - 对应 ExecPlan
+
+批任务模型生命周期由 `ollama_runtime.py` 与 `pipeline.py` 控制，参数仍以 PROJECT_CONFIG.md / config/analysis.json 为准；成功请求的耗时由 `llm_api_support.py` 提取并由 `token_monitor.py` 写入 API usage 日志。
+
+全文输入策略由 `article_summaries.py::apply_summary_source_material`、`llm.py` 与 `llm_contracts.py::build_article_prompt` 共同执行：完整正文独立传递，只有 `codex_local` 在单篇提示词中使用压缩证据包与字符上限；Ollama 深读及格式重试保留完整可用正文。模型上下文窗口和输出上限仍以分析配置为准，周报继续基于单篇总结归纳。
+
+
+## 周报可靠性控制面（2026-11-19）
+
+- `monitor_scope.py` 是新抓取、历史业务读取共同使用的 include/exclude/uncertain 决策核心；`topics.py` 继续负责细分主题与来源模式策略。手动深读保持独立。
+- `report_references.py` 校验旧 payload 的显式编号，`report_evidence.py` 分配稳定论文/片段 ID、校验逐条证据并生成作者链接；新契约采用原片段摘录，期刊允许集合独立校验。`report_batches.py` 在单次容量不足时按允许集合分批。合法 ID 不等于论文事实全部正确。
+- `run_events.py` 与 `config_ui_report_jobs.py` 共同提供事件、互斥结果、来源/覆盖分离、任务心跳和按实际操作样本的剩余时间范围。低样本或未知工作量保留“估算中”。
+- `source_backoff.py` / `http.py` 管理任务内服务退避；`full_text_acquisition.py` 保留论文级冷却和获取预算；`summary_execution` 两个配置分别控制复用及复用时升级。
+- `analysis_capacity.py` 为自动 provider 生成输入覆盖清单和可恢复块缓存；模型只选择代码分配的片段，原文引句由代码取回。`model_diagnostics.py` 保留失败 usage、终止原因和容量估计方法。UTF-8 字节估计不是精确 tokenizer。
+- `summary_coverage.py` 的版本化注释保存来源/分析覆盖及绑定正文哈希的一句话和推荐字段；回链和重载必须保留。旧笔记无这些信息时为 unknown。`report_quality.py` 选择已有具体结论；`report_tags.py` 让周报标签审查使用当前条目对应的笔记。
+- `config/templates/project_config_template.md` 只控制配置面板 Markdown 的说明结构；`PROJECT_CONFIG.md` 仍是用户的日常配置入口。静态 prompt prose 在模板资产，Python 仍控制动态输入、schema、来源边界和验证；普通报告展示模板职责不变。
+
+静态周报/深读/人工中转/模型设置表单布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
+
+2026-11-19 复核修订：范围准入以 `monitor_scope.py` 的 include 为条件；uncertain 分为 awaiting_abstract 与 no_domain_evidence_in_available_material，均不进入自动分析，更新时可补摘要复判。full 不构成领域证据，历史读取沿用相同判定并保留数据。`report_evidence.py` 持有完整字段证据契约和自动/人工共用校验，`report_quality.py` 的回退也保留完整父字段。`source_sections.py` 是容量模块的保守区段/引用结构识别器；`analysis_capacity.py` 负责科学/参考/失败覆盖及选择性缓存兼容。`summary_work.py` 仅基于本地笔记、开关、来源缓存、冷却和分析缓存规划操作，`run_events.py` 结清逐论文预留并聚合同 provider/model 的实际分桶样本，父操作含子调用耗时只计一次。
+
+领域与覆盖二次修订：`monitor_scope.py` 是领域对象/关系证据的唯一代码入口；`topics.py` 使用同一准入决策作为锚点，主题映射仍以 `config/topics.json` 为准。`source_sections.py` 在完整区段证明参考属性，身份连同偏移、哈希、规则版本与原因传给分块/缓存/完成校验，科学章节不可降级。`analysis_capacity.py` 的 capacity-v5 拒绝旧 chunked 上层成功并重验可复用块；`summary_coverage.py` 复核笔记关联 manifest，失败回退保留旧文件且不夸大覆盖。验收见 `docs/user_guides/scope_coverage_round2_validation.md`。
+
+2026-11-20 真实范围修订：`monitor_scope.py` 的 `scope-v5-real-space-objects` 增补地球前震区、等离子体片、月球等离子体，并要求 MMS/Cluster 与物理区域/波模在同分句提供证据；`lunar surface` 位置词不单独排除，月壤风化/矿物和撞击坑仍按非空间研究对象过滤。来源模式、主题映射与研究偏好不变。真实输入及旧判定冻结在 `tests/fixtures/real_monitor_scope_cases.json`，由 `tests/test_real_monitor_scope.py` 回放新抓取、历史与周报队列。
+
+2026-11-20 周报运行修订：`html_extract.py` 管理网页主体抽取、结构和正文质量；`article_source_cache.py` 按抽取版本复验 HTML 来源，PDF 缓存沿用原契约。`report_batches.py` 对容量分组各选择一次证据并按成员复用；`report_evidence.py` 执行栏目预算并保留完整证据；`reporting.py` 负责栏目职责、跨栏回指与完整期刊索引。运行反馈分别记录材料来源、分析覆盖、论文结果和周报证据回退。

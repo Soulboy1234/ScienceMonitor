@@ -38,7 +38,7 @@
 - 如果你想在不同电脑上得到更稳定一致的结果，建议直接把 `codex_local.model` 写死。
 - `openai_api` 适合直接使用 OpenAI Responses API。
 - `openrouter_api` 适合通过 OpenRouter 接入其他模型 API。
-- `ollama_api` 适合调用本机 Ollama 服务，默认模型为 `gemma4:26b`。
+- `ollama_api` 适合调用本机 Ollama 服务，模型由下方 `config/analysis.json` 同步块指定。
 
 ## Sync: config/runtime.json
 ```json
@@ -63,6 +63,10 @@
   },
   "safety": {
     "allow_output_deletions": false
+  },
+  "summary_execution": {
+    "reuse_existing_summaries": true,
+    "upgrade_abstract_summaries": true
   }
 }
 ```
@@ -79,6 +83,8 @@
 - `deep_read.search_full_text_when_pdf_missing`：没给 PDF 时是否自动按 DOI/题目找全文
 - `deep_read.pdf_page_limit`：深度解读最多读取 PDF 的前多少页
 - `safety.allow_output_deletions`：是否允许程序删除 `output_root` 下的文件；默认 `false`，修改为 `true` 视为用户已审核这类删除动作
+
+总结执行：`summary_execution.reuse_existing_summaries` 控制复用；`upgrade_abstract_summaries` 控制复用时是否补取全文升级。关闭复用会重新分析（仍复用有效分析缓存）；升级开关只影响已存在摘要笔记。两项均默认开启。
 
 ## Sync: config/analysis.json
 ```json
@@ -116,10 +122,11 @@
     "timeout_seconds": 120
   },
   "ollama_api": {
-    "model": "gemma4:26b",
+    "model": "qwen3.8:27b-mxfp8",
     "base_url": "http://127.0.0.1:11434/api/chat",
     "timeout_seconds": 800,
     "keep_alive": 0,
+    "batch_keep_alive": "5m",
     "num_ctx": 32768,
     "num_predict": 4096,
     "deep_read_num_predict": 8192,
@@ -140,11 +147,12 @@
 - `openai_api.*`：OpenAI Responses API 相关配置
 - `openrouter_api.*`：OpenRouter chat completions 兼容接口配置
 - `ollama_api.*`：Ollama 本地 chat API 配置；默认请求 `http://127.0.0.1:11434/api/chat`
+- `ollama_api.batch_keep_alive`：单篇总结批任务及周报任务内保留模型的时长，默认 `5m`，`0` 禁用；结束时若 `keep_alive=0` 则释放模型。
 - `ollama_api.num_ctx` / `ollama_api.num_predict`：Ollama 单次请求上下文和最大输出 token；主要影响全文深度解读的完整度与本机资源占用
 - `ollama_api.deep_read_num_predict`：仅覆盖 Ollama 深度解读请求的最大输出 token；不影响单篇总结、周报或 Codex
 - `ollama_api.deep_read_quality_mode`：仅影响 Ollama 深度解读；开启后先用全文做证据预分析，再生成最终报告。单篇摘要总结不会因此强行读取全文
 - `ollama_api.deep_read_stage_keep_alive`：Ollama 深度解读两阶段之间临时保留模型的时间，用于避免本地模型重新加载导致空响应
-- `ollama_api.deep_read_final_max_chars`：Ollama 深度解读最终报告阶段的全文核对材料长度；第一阶段仍读取完整全文
+- `ollama_api.deep_read_final_max_chars`：兼容保留字段；Ollama 分析和重试均使用完整可用正文，不再按该值截取
 - `chatgpt_web_manual`：人工中转模式。底层仍支持，但常规使用建议进入“人工中转”页面或命令工作流生成请求包并导入响应
 
 ## Sync: config/paths.json
@@ -207,16 +215,16 @@
 适合使用本机 Ollama 降低外部 API 和 Codex 消耗。
 
 - `provider`：`ollama_api`
-- `ollama_api.model`：`gemma4:26b`
+- `ollama_api.model`：填写本机已安装的模型名称，与分析配置同步块保持一致
 - `ollama_api.base_url`：`http://127.0.0.1:11434/api/chat`
 - `ollama_api.timeout_seconds`：`900`
-- `ollama_api.keep_alive`：`0` 表示每次生成后立即卸载模型；留空表示使用 Ollama 默认策略
+- `ollama_api.keep_alive`：`0` 表示独立请求后卸载模型；总结批任务和周报任务内受 batch_keep_alive 控制；留空表示使用 Ollama 默认策略
 - `ollama_api.num_ctx`：建议 `32768` 或更高，视本机内存和模型支持情况调整
 - `ollama_api.num_predict`：建议 `4096`，避免深度解读 JSON 输出被截断
 - `ollama_api.deep_read_num_predict`：建议 `8192`，只给 Ollama 深度解读使用，允许本地模型输出更完整的 JSON
 - `ollama_api.deep_read_quality_mode`：建议保持 `true`，只增强深度解读，不改变单篇摘要总结的证据边界
 - `ollama_api.deep_read_stage_keep_alive`：建议 `1m`，避免深度解读两阶段之间反复加载模型
-- `ollama_api.deep_read_final_max_chars`：建议 `16000`；完整全文已在第一阶段读取，最终阶段用压缩核对材料生成报告
+- `ollama_api.deep_read_final_max_chars`：兼容保留；当前不再按此字段压缩正文，分析和重试均使用完整可用正文
 
 ## 建议的模型策略
 

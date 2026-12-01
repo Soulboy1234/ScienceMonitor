@@ -1,0 +1,244 @@
+{
+  "provenance": "Verbatim topic analysis extracted from 2026-11-18 observation final_report.md; memberships from approved plan, not reconstructed model payload.",
+  "papers": [
+    {
+      "index": 1,
+      "doi": "10.3847/1538-4357/aeb5f0",
+      "title": "Deriving Interplanetary Sector Boundary Crossings Using Potential Field Source Surface Modeling",
+      "journal": "The Astrophysical Journal"
+    },
+    {
+      "index": 2,
+      "doi": "10.3847/1538-4357/aeb6ab",
+      "title": "A Numerical Investigation of Oxygen Ion Escape from Ancient Earth: Influences of Magnetic Dipole Moment and Dipole Tilt Angle",
+      "journal": "The Astrophysical Journal"
+    },
+    {
+      "index": 3,
+      "doi": "10.3847/1538-4357/aeb939",
+      "title": "Localized Boundary Data Assimilation for Three-dimensional MHD Reconstruction of the Background Solar Wind",
+      "journal": "The Astrophysical Journal"
+    },
+    {
+      "index": 4,
+      "doi": "10.1051/0004-6361/202662581",
+      "title": "A remote-sensing framework for interpreting coronal mass ejection transit effects",
+      "journal": "Astronomy & Astrophysics"
+    },
+    {
+      "index": 5,
+      "doi": "10.5194/angeo-44-1369-2026",
+      "title": "Energetic neutral atom images of the Earth's magnetosphere from the JENI instrument on board the JUICE mission during the lunar and earth gravity assist",
+      "journal": "Annales Geophysicae"
+    },
+    {
+      "index": 6,
+      "doi": "10.5194/angeo-44-1331-2026",
+      "title": "Morphological and spectrophotometric exploitation of JANUS LEGA dataset: Langrenus impact crater characterization and evolution of the highland “isthmus” between Mare Fecunditatis and Mare Tranquillitatis",
+      "journal": "Annales Geophysicae"
+    },
+    {
+      "index": 7,
+      "doi": "10.3847/1538-4357/aeb6a9",
+      "title": "The Role of Scintillation in Detecting H I Absorption in FRB Spectra",
+      "journal": "The Astrophysical Journal"
+    },
+    {
+      "index": 8,
+      "doi": "10.1029/2026gl123835",
+      "title": "Planetary Wave Signatures in F‐Region Electron Density From COSMIC‐2 Global Ionospheric Specification",
+      "journal": "Geophysical Research Letters"
+    },
+    {
+      "index": 9,
+      "doi": "10.1029/2026ja035523",
+      "title": "Anomalous Polar Cap Temperature Responses to Major Geomagnetic Storms in the Mesosphere and Lower Thermosphere (MLT) Region",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 10,
+      "doi": "10.1029/2026ja036094",
+      "title": "Ionospheric Conductance Paradigms Driven by Auroral Electrons",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 11,
+      "doi": "10.1029/2026ja035999",
+      "title": "Extrapolating Meteor Radar Winds to 110 and 120 km: Implications for Mid‐Latitude Sporadic E Layers",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 12,
+      "doi": "10.1029/2026sw005151",
+      "title": "Quantifying and Modeling the Storm‐Induced Orbital Decay of 11 LEO Satellites During 1–14 May 2024",
+      "journal": "Space Weather"
+    },
+    {
+      "index": 13,
+      "doi": "10.1029/2026ja035647",
+      "title": "A Methodology for Generating Hours of Geoelectric Field Data From an FDTD‐Calculated Partial Transfer Function",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 14,
+      "doi": "10.1029/2026ja035817",
+      "title": "Extreme Auroral Electrojet Spikes on the Day and Night Sides During Geomagnetic Storms",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 15,
+      "doi": "10.1029/2026ja035964",
+      "title": "MMS Observations of Ion Pressure–Strain Interaction and Energy Conversion in the Ion Flow Reversal Region of Magnetotail Reconnection",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 16,
+      "doi": "10.1029/2026rs008841",
+      "title": "Effects of Additional Ionization From a High‐Altitude Nuclear Explosion on High Frequency Multipath Propagation and Link Availability",
+      "journal": "Radio Science"
+    },
+    {
+      "index": 17,
+      "doi": "10.1029/2026ja035797",
+      "title": "3‐D Global Hybrid Modeling of the Martian Plasma Environment (GCPIC‐M): Impact of IMF Cone Angle on Ion Escape",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 18,
+      "doi": "10.1029/2026ja036168",
+      "title": "Impact of the 2022 Hunga‐Tonga Volcanic Eruption on the Global Sporadic E Layers",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 19,
+      "doi": "10.3847/1538-4357/aeb1a9",
+      "title": "Understanding How Coronal Heating and Magnetic Field Scaling Affect Global Properties of the Low and Middle Corona",
+      "journal": "The Astrophysical Journal"
+    },
+    {
+      "index": 20,
+      "doi": "10.1186/s40623-026-02569-7",
+      "title": "Ion temperature anisotropy and instability in the plasma sheet",
+      "journal": "Earth, Planets and Space"
+    },
+    {
+      "index": 21,
+      "doi": "10.1029/2026sw005278",
+      "title": "Impacts of the May 2024 G5 Storm on the Earth’s Upper Atmosphere: A Multi‐Instrument and Modeling Study",
+      "journal": "Space Weather"
+    },
+    {
+      "index": 22,
+      "doi": "10.1029/2026sw005250",
+      "title": "A Study on the Geoeffective Event of 11 April 2022",
+      "journal": "Space Weather"
+    },
+    {
+      "index": 23,
+      "doi": "10.1029/2026ja035099",
+      "title": "Coupled Large‐Scale TEC Enhancements Over Antarctica During the 23 March 2023 Geomagnetic Storm",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 24,
+      "doi": "10.1007/s11207-026-02761-8",
+      "title": "Solar Polar Field Reversal Influences on the Solar Wind During Weak Polar Field Cycles 24 and 25",
+      "journal": "Solar Physics"
+    },
+    {
+      "index": 25,
+      "doi": "10.5194/angeo-44-1315-2026",
+      "title": "The SuperDARN Meteor Wind Product: A 31-year archive with modeled altitude contributions and validation",
+      "journal": "Annales Geophysicae"
+    },
+    {
+      "index": 26,
+      "doi": "10.1051/swsc/2026003",
+      "title": "Did Alfred Russel Wallace see an aurora near the equator?",
+      "journal": "Journal of Space Weather and Space Climate"
+    },
+    {
+      "index": 27,
+      "doi": "10.1051/0004-6361/202662117",
+      "title": "Non-monotonic oxygen ion escape during the transition from an induced to an intrinsic Martian magnetosphere",
+      "journal": "Astronomy & Astrophysics"
+    },
+    {
+      "index": 28,
+      "doi": "10.1029/2026ja035847",
+      "title": "Revisiting the Ultrarelativistic Electron Energization During the October 2012 Geomagnetic Storm: Energy‐Dependent Roles of Local Acceleration and Inward Radial Diffusion",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 29,
+      "doi": "10.5194/angeo-44-1303-2026",
+      "title": "Reevaluation of EISCAT plasma parameters during the May 2024 geomagnetic storm using O + ratios from AMIE-driven SD-WACCM-X",
+      "journal": "Annales Geophysicae"
+    },
+    {
+      "index": 30,
+      "doi": "10.1051/0004-6361/202662666",
+      "title": "Inferring dominant acceleration mechanisms using the longitudinal spread of solar particle intensities: 28 May 2021 event",
+      "journal": "Astronomy & Astrophysics"
+    },
+    {
+      "index": 31,
+      "doi": "10.1029/2026gl125803",
+      "title": "Rare Multiple Ionospheric Disturbances Observed During the Artemis‐II Lunar Flyby Voyage",
+      "journal": "Geophysical Research Letters"
+    },
+    {
+      "index": 32,
+      "doi": "10.1029/2026ja035906",
+      "title": "Inferring Rippled Shock Front Dispersion Parameters From Reflected Ion Population Clusters",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 33,
+      "doi": "10.1007/s11207-026-02764-5",
+      "title": "Applying Naïve Predictions of Solar Cycle 26",
+      "journal": "Solar Physics"
+    },
+    {
+      "index": 34,
+      "doi": "10.3847/2041-8213/aeb5fb",
+      "title": "Spherically Polarized Alfvén Waves and the Gosling Boost",
+      "journal": "The Astrophysical Journal Letters"
+    },
+    {
+      "index": 35,
+      "doi": "10.1029/2026ja036035",
+      "title": "Validation of the Equivalent Wind Analysis Using Ionospheric Height Differences",
+      "journal": "JGR: Space Physics"
+    },
+    {
+      "index": 36,
+      "doi": "10.1029/2026ja035591",
+      "title": "Quasi‐6‐Day Wave (Q6DW) Structure in the Thermosphere and Possible Evidence for Wave‐Wave Interactions",
+      "journal": "JGR: Space Physics"
+    }
+  ],
+  "topic_insights": [
+    {
+      "label": "行星际环境",
+      "paper_indices": [
+        1,
+        2,
+        3,
+        14,
+        17,
+        30
+      ],
+      "summary": "本周行星际环境研究侧重于太阳风背景场的三维重建与太阳活动周极值预报。Paper 3提出局部边界数据同化方法，利用OMNI数据修正WSA内边界，显著提升了IN-TVD MHD模型对背景太阳风大尺度结构的重建精度。Paper 1评估了PFSS模型直接映射行星际扇区边界穿越的能力，指出其性能受HCS倾角影响显著。Paper 33则基于历史极值表对太阳26周进行朴素预报，并将其作为卫星阻力蒙特卡洛模拟的输入，体现了行星际环境长期变化对应用的影响。"
+    },
+    {
+      "label": "热层/风场",
+      "paper_indices": [
+        11,
+        18,
+        21
+      ],
+      "summary": "热层风场研究侧重于观测数据同化、模型验证及波动结构。Paper 11利用卫星风廓线训练ED-FCWM模型，将流星雷达风场外推至110-120km，显著降低了与HWM2014的误差。Paper 25构建了SuperDARN流星风31年档案，并开发了经验模型估算高度贡献函数，提升了风场数据的可靠性。Paper 35验证了基于南北半球F2层顶高度差估算热层等效风的方法，指出其系数具有纬度依赖性且在特定条件下存在局限性。"
+    }
+  ]
+}

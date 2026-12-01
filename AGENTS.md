@@ -39,10 +39,14 @@
 - 配置、路径、provider、研究偏好：先看 `PROJECT_CONFIG.md`、`config/*.json`、`src/sciencemonitor/config.py`
 - CLI 命令或参数：先看 `src/sciencemonitor/cli.py`、`src/sciencemonitor/cli_support.py`
 - 抓取、主题过滤、入库：先看 `src/sciencemonitor/pipeline.py`、`src/sciencemonitor/crossref.py`、`src/sciencemonitor/topics.py`、`src/sciencemonitor/storage.py`
+- 全文补取和失败重试：先看 `src/sciencemonitor/full_text_acquisition.py`、`src/sciencemonitor/full_text_discovery.py`、`src/sciencemonitor/article_source_cache.py`、`src/sciencemonitor/full_text_cli.py`；`fulltext` 只写项目来源缓存，笔记升级由下一次总结/周报运行触发。
 - 网页全文、摘要、PDF 文本来源：先看 `src/sciencemonitor/article_fetch.py`、`src/sciencemonitor/article_source_text.py`、`src/sciencemonitor/html_extract.py`
 - 单篇总结：先看 `src/sciencemonitor/article_summaries.py` 和 `config/templates/article_summary_template.md`
 - 周报：先看 `src/sciencemonitor/reporting.py`、`src/sciencemonitor/reporting_template.py` 和 `config/templates/daily_report_template.md`
 - 深度解读：先看 `src/sciencemonitor/deep_reads.py`、`src/sciencemonitor/deep_read_markdown.py` 和 `config/templates/deep_reading_report_template.md`
+- Ollama 批任务驻留与释放：先看 `src/sciencemonitor/ollama_runtime.py`、`src/sciencemonitor/pipeline.py`；不要用全局服务设置替代任务级生命周期。
+- 运行事件与进度：先看 `run_events.py`、`article_summary_progress.py`、`config_ui_report_jobs.py`；来源、分析覆盖和互斥结果必须分开，低样本 ETA 允许 unknown。
+- 周报证据与容量：先看 `report_references.py`、`report_evidence.py`、`report_batches.py`、`analysis_capacity.py`、`source_sections.py`；新引用用片段 ID 和代码生成链接，旧缓存仍需校验。
 - LLM provider、prompt、schema、缓存和 token：先看 `src/sciencemonitor/llm.py`、`src/sciencemonitor/llm_contracts.py`、`src/sciencemonitor/analysis_providers.py`、`src/sciencemonitor/token_monitor.py`
 - ChatGPT 网页人工中转：先看 `src/sciencemonitor/chatgpt_web_manual.py` 和 [docs/user_guides/chatgpt_web_manual_workflow.md](docs/user_guides/chatgpt_web_manual_workflow.md)
 - 标签归一化、审核、转正：先看 `config/tag/formal_tags.md`、`config/tag/pending_tags.md`、`config/focus_tags.json`、`src/sciencemonitor/tags.py`、`src/sciencemonitor/tag_review.py`、`src/sciencemonitor/tag_governance.py`
@@ -106,7 +110,8 @@ Harness 自监督规则：
 运行时配置和路径：
 
 - 日常配置入口：`PROJECT_CONFIG.md`
-- 运行时机器配置：`config/runtime.json`、`config/analysis.json`、`config/paths.json`
+- 运行时机器配置：`config/runtime.json`、`config/analysis.json`、`config/paths.json`；首次初始化/缺字段的缺省资产在 `config/defaults/*.json`
+- 静态配置说明与 prompt prose 在 `config/templates/project_config_template.md`、`*_prompt_requirements.md`、`build_*prompt*.md`；Python 仍主控动态输入、schema、容量和验证
 - 本机私人路径覆盖：`config/local.paths.json`，该文件不应提交；公开示例是 `config/local.paths.example.json`
 - 输出根目录解析优先级：环境变量 `SCIENCEMONITOR_OUTPUT_ROOT` > `config/local.paths.json` > `config/paths.json` > `out`
 - `output_root` 可能指向私人 Obsidian vault，修改输出文件前必须确认任务确实要求操作输出库
@@ -214,3 +219,9 @@ Provider 语义：
 	- 是否需要补测试
 - 如果没有发现实质问题，应明确说明未发现阻塞性问题，不要为了输出而强行挑刺
 - 审核涉及输出格式、模板、标签、研究偏好或 source of truth 时，必须核对对应的 source of truth、模板和 Python 渲染/校验逻辑
+
+静态周报/深读/人工中转/模型设置表单布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
+
+领域与覆盖二次修订：`monitor_scope.py` 是领域对象/关系证据的唯一代码入口；`topics.py` 使用同一准入决策作为锚点，主题映射仍以 `config/topics.json` 为准。`source_sections.py` 在完整区段证明参考属性，身份连同偏移、哈希、规则版本与原因传给分块/缓存/完成校验，科学章节不可降级。`analysis_capacity.py` 的 capacity-v5 拒绝旧 chunked 上层成功并重验可复用块；`summary_coverage.py` 复核笔记关联 manifest，失败回退保留旧文件且不夸大覆盖。验收见 `docs/user_guides/scope_coverage_round2_validation.md`。
+
+真实周报运行优化：`html_extract.py` 和 `article_source_cache.py` 控制网页正文质量与版本；`report_batches.py` 按容量对各组进行一次选材，`report_evidence.py` 校验证据、栏目预算与跨栏回指，`reporting.py` 渲染逐篇条目。统计窗口、可用总结、未完成和分析覆盖须分别报告。

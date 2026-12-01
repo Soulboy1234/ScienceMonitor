@@ -173,3 +173,34 @@
 
 - `docs/exec_plans/tech_debt_tracker.md`
 - 对应的活跃 ExecPlan
+
+## 6. 监测范围、主题证据与批任务生命周期
+
+`topics.outside_monitor_scope` 用研究对象语境排除已知跨学科同词误收录；pipeline 对历史数据库再次应用同一规则，不删除历史记录，手动深读不受此范围约束。周报主题由 reporting_support 统一确定成员，llm_contracts 传递并校验论文编号；错误绑定回退到成员自身总结。
+
+`ollama_runtime.py` 管理总结批任务和周报的嵌套模型驻留；无实际调用不卸载，原 keep_alive=0 时在结束或异常时释放，显式常驻策略保留。token_monitor 记录 API 令牌及纳秒级耗时，供后续性能比较。
+
+## 7. 全文来源补取
+
+`article_source_cache.py` 负责兼容既有 source_v4 缓存；`full_text_discovery.py` 负责公开位置和严格题目匹配的 arXiv 预印本发现；`full_text_acquisition.py` 负责有预算的 PDF/HTML 获取、身份和正文校验、24小时失败冷却、来源诊断。`article_fetch.py` 组合这些能力，Crossref 故障不会阻断其他来源。
+
+`full_text_cli.py` 的 fulltext 命令只补取项目来源缓存。`article_summaries.py` 在用户再次运行总结/周报时检查摘要级笔记是否可升级；补取失败继续复用旧笔记。成功升级改变 LLM 来源类型和文本签名，避免复用摘要级分析缓存。
+
+
+## 8. 周报证据、运行事件与容量边界
+
+范围判定统一于 `monitor_scope.py`，细分分类继续由 topics 管理。周报通过 `report_evidence.py` 的稳定论文 ID、原始总结片段和逐条 claims 取证；旧编号防线仍在 report_references。期刊集合与主题集合分开校验，report_batches 在容量不足时分批取证。首版使用摘录式结论，科学真实性仍受单篇材料与人工抽查约束。
+
+run_events 贯穿抓取、来源解析、模型分析、写入和索引，UI 以 run_id 隔离工作线程并单独更新心跳。来源全文可用、摘要降级与分析区间完整性分开记录。source_backoff 只约束来源 HTTP，不改变模型 API；批内共享退避不跨进程持久化。
+
+analysis_capacity 在容量允许时直接使用全部可用正文，超预算时按有偏移/哈希的区间切块。模型选择代码分配的片段 ID，代码取回原文形成可追溯证据，再按需分层汇总；块缓存可恢复，必要块失败或输出限长不写成完整成功。Codex 的正常文章压缩策略保留。
+
+机器缺省值移至 config/defaults，静态配置说明与提示词移至 config/templates，动态控制、schema 和校验仍在 Python。summary_sources 负责来源转交；summary_coverage 保存正文哈希绑定字段和覆盖状态，回链更新不得删除笔记尾部。
+
+静态周报/深读/人工中转/模型设置表单布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
+
+2026-11-19 后续复核修订：自动准入要求 scope=include，弱词 uncertain 不进入总结/周报，缺摘要可在更新补取后复判。report_evidence 对完整字段及每条引用执行等值校验；本地回退保留父字段。source_sections 提供保守区段和完整引用条目判定，analysis_capacity 分列科学证据/参考材料/失败覆盖并拒绝旧错误成功缓存。summary_work 只做本地规划，run_events 逐论文结清、匹配实际分桶历史，嵌套综合阶段不重复估时。
+
+领域与覆盖二次修订：`monitor_scope.py` 是领域对象/关系证据的唯一代码入口；`topics.py` 使用同一准入决策作为锚点，主题映射仍以 `config/topics.json` 为准。`source_sections.py` 在完整区段证明参考属性，身份连同偏移、哈希、规则版本与原因传给分块/缓存/完成校验，科学章节不可降级。`analysis_capacity.py` 的 capacity-v5 拒绝旧 chunked 上层成功并重验可复用块；`summary_coverage.py` 复核笔记关联 manifest，失败回退保留旧文件且不夸大覆盖。验收见 `docs/user_guides/scope_coverage_round2_validation.md`。
+
+周报网页正文由 `html_extract.py` 按文章主体和正文质量抽取，`article_source_cache.py` 按版本复验 HTML 缓存。超出单次容量的周报按组选择一次证据，再按成员分配；`report_evidence.py` 检查完整片段和预算，`reporting.py` 逐篇渲染并保留完整期刊索引。

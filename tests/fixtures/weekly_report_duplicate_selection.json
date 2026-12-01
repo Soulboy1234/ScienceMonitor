@@ -1,0 +1,1337 @@
+{
+  "source": "4b63acd0a21c6afcd566.json",
+  "sha256": "cdcf17e1472fe0aad15f867b7877037020e876fea48d1be1ae595e066428dff7",
+  "papers": [
+    {
+      "row": {
+        "title": "Two Types of Plasma Flow Oscillations Observed at Midlattitude Topside Ionosphere",
+        "doi": "10.1029/2025ja034847",
+        "authors": "S.‐Y. Su\nC.‐K. Chao\nL.‐C. Tsai",
+        "published_date": "2026-11-17",
+        "source_name": "JGR: Space Physics",
+        "journal_title": "JGR: Space Physics",
+        "url": "https://doi.org/10.1029/2025ja034847",
+        "fingerprint": "460ce0e7888e90a3d1a8d328dbb1cbeb2ce17b649685215cdf54fb3d695b186b",
+        "tier": "core",
+        "relevance_score": 12.34,
+        "topics": "ionosphere\nmagnetosphere\nwaves_particles\nspace_weather",
+        "topic_labels": "电离层\n磁层\n波粒相互作用\n空间天气"
+      },
+      "one_sentence": "ROCSAT-1观测到中纬顶侧电离层存在两类等离子体流振荡，Type II与亚暴/磁暴期间的磁层快波-阿尔文波转换有关，Type I则与夜间Perkins不稳定性理论相关。"
+    },
+    {
+      "row": {
+        "title": "Ionospheric Ion‐Neutral Collision Frequency Revisited: Dependence on Ion Drift Velocity",
+        "doi": "10.1029/2026gl123452",
+        "authors": "Jun Liang\nJ.‐P. St.‐Maurice\nEric Donovan",
+        "published_date": "2026-11-18",
+        "source_name": "Geophysical Research Letters",
+        "journal_title": "Geophysical Research Letters",
+        "url": "https://doi.org/10.1029/2026gl123452",
+        "fingerprint": "ca7df8a927985220b348c6b42e2f8a1f71c20f0da2ec5cd3adc1c14eed9f77f5",
+        "tier": "related",
+        "relevance_score": 9.24,
+        "topics": "ionosphere\nthermosphere\nmethods_models",
+        "topic_labels": "电离层\n热层\n观测/反演/同化/模型"
+      },
+      "one_sentence": "利用更新相互作用势的第一性原理计算表明，离子-中性碰撞频率系数随离子漂移速度变化，非共振碰撞在强流下高于传统值，共振碰撞系数随速度增加且Burnside因子与观测一致。"
+    },
+    {
+      "row": {
+        "title": "Highly Anisotropic Forbush Decrease on 6–7 September 2025: Looking Into a Flux Rope?",
+        "doi": "10.1029/2026gl125182",
+        "authors": "A. L. Mishev\nA. Gil\nM. Dumbović\nI. G. Usoskin\nN. Larsen\nA. Wawrzynczak\nR. Modzelewska",
+        "published_date": "2026-11-18",
+        "source_name": "Geophysical Research Letters",
+        "journal_title": "Geophysical Research Letters",
+        "url": "https://doi.org/10.1029/2026gl125182",
+        "fingerprint": "c3aebd9e088adb3c777e1aa69fa15fad51b7a18cb01295086ae3b003cf528552",
+        "tier": "related",
+        "relevance_score": 8.98,
+        "topics": "solar_terrestrial_coupling\nsolar_heliosphere\nmethods_models",
+        "topic_labels": "日地耦合\n太阳与日球层\n观测/反演/同化/模型"
+      },
+      "one_sentence": "基于全球中子监测仪数据，分析了2025年9月6-7日一次具有显著各向异性和时间偏移特征的福布什下降事件，并推测其成因与磁通绳结构有关。"
+    },
+    {
+      "row": {
+        "title": "Electron and Ion Resonance Contributions to the Quasi‐Parallel Electron Firehose Instability in the Near‐Earth Plasma Sheet",
+        "doi": "10.1029/2026gl125591",
+        "authors": "Zhiqiang Wang\nYiyan Guo\nYerui Zhang\nJinting Qiao\nShuaifeng Wang",
+        "published_date": "2026-11-18",
+        "source_name": "Geophysical Research Letters",
+        "journal_title": "Geophysical Research Letters",
+        "url": "https://doi.org/10.1029/2026gl125591",
+        "fingerprint": "44fe67e247d05ca299b47976406391bc9b172d05b39fbc77cf4c2ca56495633c",
+        "tier": "related",
+        "relevance_score": 9.3,
+        "topics": "thermosphere\nmagnetosphere\nwaves_particles",
+        "topic_labels": "热层\n磁层\n波粒相互作用"
+      },
+      "one_sentence": "研究揭示在近地等离子体片多离子环境中，冷质子通过调节色散关系促进准平行电子火枪不稳定性增长，而非作为主要阻尼源。"
+    },
+    {
+      "row": {
+        "title": "Global Configuration and Intensity of Isotropic Energetic Electron Precipitation During Steady Convection and its Relationship to the Magnetotail Structure as Revealed During a Solar Electron Event",
+        "doi": "10.1029/2026ja036054",
+        "authors": "V. A. Sergeev\nN. A. Tsyganenko\nN. A. Stepanov\nA. V. Artemyev",
+        "published_date": "2026-11-17",
+        "source_name": "JGR: Space Physics",
+        "journal_title": "JGR: Space Physics",
+        "url": "https://doi.org/10.1029/2026ja036054",
+        "fingerprint": "47e93690eb7e996360ed17769db1c8d8498b596f81ff6a9d2578e2cff44c02dc",
+        "tier": "core",
+        "relevance_score": 13.77,
+        "topics": "solar_terrestrial_coupling\nmagnetosphere\nenergetic_particles\nmethods_models",
+        "topic_labels": "日地耦合\n磁层\n高能粒子与辐射带\n观测/反演/同化/模型"
+      },
+      "one_sentence": "研究证实了在稳态对流期间，太阳电子填充磁尾等离子体片，其各向同性边界位置与TA15模型预测一致，且在夜侧闭合漂移壳层区域可观测到来自外辐射带的强高能电子沉降。"
+    },
+    {
+      "row": {
+        "title": "MissionDPT: Simulation and Forecasting of Radiation Doses and Health Risks for Space Exploration Missions",
+        "doi": "10.1029/2026sw005084",
+        "authors": "Shaowen Hu\nJanet E. Barzilla\nDiego Laramore\nMarlon Núñez\nEdward Semones",
+        "published_date": "2026-11-17",
+        "source_name": "Space Weather",
+        "journal_title": "Space Weather",
+        "url": "https://doi.org/10.1029/2026sw005084",
+        "fingerprint": "b8ee69057bf48c2a349f789a8e5bb84cfe8922ed9e1974ab56432de907238143",
+        "tier": "core",
+        "relevance_score": 10.05,
+        "topics": "solar_heliosphere\nspace_weather\nmethods_models",
+        "topic_labels": "太阳与日球层\n空间天气\n观测/反演/同化/模型"
+      },
+      "one_sentence": "作者开发了MissionDPT工具，整合最新辐射输运代码与太阳粒子事件预测模型，用于模拟和预报LEO及深空任务的辐射剂量与急性健康风险，并验证了其在Artemis I和ISS任务中的准确性。"
+    },
+    {
+      "row": {
+        "title": "Long‐Term foF2 Trends at Mid‐ and High‐Latitudes: Comparisons Between Ionospheric Climate Models and Observations",
+        "doi": "10.1029/2026sw005306",
+        "authors": "Emma‐Claire Gurney\nDavid R. Themens\nMatthew K. Brown\nSean Elvidge",
+        "published_date": "2026-11-19",
+        "source_name": "Space Weather",
+        "journal_title": "Space Weather",
+        "url": "https://doi.org/10.1029/2026sw005306",
+        "fingerprint": "decc04a969eacc60561c7169eb89b4a28a61ded37b70e3776ae1e93d15245441",
+        "tier": "core",
+        "relevance_score": 13.77,
+        "topics": "ionosphere\nthermosphere\nmit_coupling\nmethods_models",
+        "topic_labels": "电离层\n热层\n磁层-电离层-热层耦合\n观测/反演/同化/模型"
+      },
+      "one_sentence": "研究对比了TIE-GCM、WACCM-X模型与电离层仪观测数据，发现模型未能准确再现中高纬度foF2长期趋势的季节和日变化特征，特别是高纬度地区的日变化模拟存在偏差。"
+    },
+    {
+      "row": {
+        "title": "Oblique Kink Waves in Solar Coronal Streamers",
+        "doi": "10.3847/1538-4357/aeaa41",
+        "authors": "Aleksandr V. Rubtsov\nValery M. Nakariakov\nDmitri Yu. Klimushkin\nDing Yuan",
+        "published_date": "2026-11-18",
+        "source_name": "The Astrophysical Journal",
+        "journal_title": "The Astrophysical Journal",
+        "url": "https://doi.org/10.3847/1538-4357/aeaa41",
+        "fingerprint": "ad8a34111ef3d1b736b4a8a69e61f9835e185bc352185f5f92e9c87d751ce79b",
+        "tier": "watchlist",
+        "relevance_score": 8.42,
+        "topics": "solar_terrestrial_coupling\nsolar_heliosphere\nmethods_models",
+        "topic_labels": "日地耦合\n太阳与日球层\n观测/反演/同化/模型"
+      },
+      "one_sentence": "研究冕流束中斜向传播横波特性，发现忽略斜向传播效应会导致阿尔文速度反演值低估高达1.5倍。"
+    },
+    {
+      "row": {
+        "title": "Forward Modeling of Spectral-line Polarization for Weak Magnetic Field Imaging",
+        "doi": "10.3847/1538-4357/aeb25e",
+        "authors": "Chuanpeng Hou\nHuirong Yan\nSiqi Zhao",
+        "published_date": "2026-11-18",
+        "source_name": "The Astrophysical Journal",
+        "journal_title": "The Astrophysical Journal",
+        "url": "https://doi.org/10.3847/1538-4357/aeb25e",
+        "fingerprint": "ffce6e901198df359637ca5de0ed46c07b968643acf50fe157ec59c7d37f4eda",
+        "tier": "watchlist",
+        "relevance_score": 8.74,
+        "topics": "magnetosphere\ninterplanetary_drivers\nmethods_models",
+        "topic_labels": "磁层\n行星际环境驱动\n观测/反演/同化/模型"
+      },
+      "one_sentence": "通过三维前向建模证明，利用1.8米望远镜对水星磁层进行Na i D线偏振成像（1角秒分辨率，曝光约42秒-50分钟）可有效追踪其大尺度磁场结构。"
+    },
+    {
+      "row": {
+        "title": "Spatially Inferred Signatures of Compressive Wave Reflection in the Solar Wind Acceleration Region",
+        "doi": "10.3847/1538-4357/aeb6b6",
+        "authors": "Maoli Ma\nRui Zhuo\nLiangliang Yuan\nZiqi Wu\nJiansen He\nPeijia Li\nG. Molera Calvés\nMing Xiong\nJing Kong\nWenma Jin\nQinghui Liu\nYubo Hou\nZhong Chen\nBo Xia\nDe Wu\nZhanghu Chu\nJasper Edwards\nGiuseppe Cimò\nJonathan Quick\nMikhail Kharinov\nAndrey Mikhailov\nHua Zhang\nLongfei Hao\nJavier J. Gonzòlez\nMarco Morsiani\nAlexander Neidhardt",
+        "published_date": "2026-11-18",
+        "source_name": "The Astrophysical Journal",
+        "journal_title": "The Astrophysical Journal",
+        "url": "https://doi.org/10.3847/1538-4357/aeb6b6",
+        "fingerprint": "3e6d4db554a2fd2f422899ca265a75a40d6377610c3012ec376451737df52ff6",
+        "tier": "watchlist",
+        "relevance_score": 3.78,
+        "topics": "solar_terrestrial_coupling",
+        "topic_labels": "日地耦合"
+      },
+      "one_sentence": "天问一号无线电探测与MHD模拟共同证实了太阳风加速区存在压缩波反射现象，为波-湍流相互作用提供了新约束。"
+    },
+    {
+      "row": {
+        "title": "Detection and Statistics of Large-scale Sector Boundary Crossings in the Solar Wind: The SBCross Catalog",
+        "doi": "10.3847/1538-4357/aeb926",
+        "authors": "Stephan G. Heinemann\nManuela Temmer\nMathew Owens\nEmilia Kilpua\nCharles Farrugia\nDaniel Price",
+        "published_date": "2026-11-19",
+        "source_name": "The Astrophysical Journal",
+        "journal_title": "The Astrophysical Journal",
+        "url": "https://doi.org/10.3847/1538-4357/aeb926",
+        "fingerprint": "564e4762238ab3d3b166fe4a3c9f00f74695fcc3da79b59e78526e48f0b16d58",
+        "tier": "watchlist",
+        "relevance_score": 16.93,
+        "topics": "solar_terrestrial_coupling\nsolar_heliosphere\nmagnetosphere\ninterplanetary_drivers\nspace_weather\nmethods_models",
+        "topic_labels": "日地耦合\n太阳与日球层\n磁层\n行星际环境驱动\n空间天气\n观测/反演/同化/模型"
+      },
+      "one_sentence": "基于30年原位观测数据，构建了包含1076个事件的太阳风大尺度扇区边界穿越目录，发现约15%的事件与CME相互作用，且高速SBC事件均由CME驱动。"
+    },
+    {
+      "row": {
+        "title": "Fast-magnetosonic/Whistler Waves Associated with Parallel Firehose Instability during the 2024 May Superstorm",
+        "doi": "10.3847/1538-4357/aebc74",
+        "authors": "Zhijie Qin\nWenqing Ma\nWenya Li\nZhihong Zhong\nYingying Zhao\nHuicong Chen\nZhenghao She\nHui Zhu",
+        "published_date": "2026-11-19",
+        "source_name": "The Astrophysical Journal",
+        "journal_title": "The Astrophysical Journal",
+        "url": "https://doi.org/10.3847/1538-4357/aebc74",
+        "fingerprint": "e4c4c23ad66619af0ff004005823b0a7c9db3f8b48f470e569f633f962f2e5af",
+        "tier": "watchlist",
+        "relevance_score": 10.83,
+        "topics": "solar_terrestrial_coupling\nmagnetosphere\nwaves_particles\nmethods_models",
+        "topic_labels": "日地耦合\n磁层\n波粒相互作用\n观测/反演/同化/模型"
+      },
+      "one_sentence": "利用MMS和Wind数据证实2024年5月超级磁暴期间CME鞘层内的快磁声波/哨声波由质子平行火枪不稳定性局部激发。"
+    },
+    {
+      "row": {
+        "title": "First Detection of a Gamma-Ray Ground-level Enhancement on 2025 November 11 from the Antarctic and Arctic Stations",
+        "doi": "10.3847/2041-8213/aeaee7",
+        "authors": "Pranali Thakur\nGeeta Vichare\nNat Gopalswamy\nSelvaraj Chelliah",
+        "published_date": "2026-11-19",
+        "source_name": "The Astrophysical Journal Letters",
+        "journal_title": "The Astrophysical Journal Letters",
+        "url": "https://doi.org/10.3847/2041-8213/aeaee7",
+        "fingerprint": "62902ea97461c687b60f1de6b8ebdcdb57da15ab787f595e1a0a53c405a1cab8",
+        "tier": "watchlist",
+        "relevance_score": 9.47,
+        "topics": "solar_terrestrial_coupling\nsolar_heliosphere\nmethods_models",
+        "topic_labels": "日地耦合\n太阳与日球层\n观测/反演/同化/模型"
+      },
+      "one_sentence": "利用极地伽马射线探测器首次记录2025年11月11日GLE #77事件，发现南极响应幅度比北极强一个数量级，且与不同能段SEP通量峰值时间吻合。"
+    },
+    {
+      "row": {
+        "title": "The Effects of Energy Conservation in Simulating Solar Eruptions",
+        "doi": "10.3847/2041-8213/aebdff",
+        "authors": "Xianyu Liu\nSpiro K. Antiochos\nNishtha Sachdeva\nGábor Tóth\nWard B. Manchester\nBart van der Holst\nIgor V. Sokolov\nTamas I. Gombosi\nLulu Zhao",
+        "published_date": "2026-11-19",
+        "source_name": "The Astrophysical Journal Letters",
+        "journal_title": "The Astrophysical Journal Letters",
+        "url": "https://doi.org/10.3847/2041-8213/aebdff",
+        "fingerprint": "d84b89690e8bc5bb0173d7573b4a44d15a9c53077a240306ca426d581fd4ada1",
+        "tier": "watchlist",
+        "relevance_score": 14.23,
+        "topics": "solar_terrestrial_coupling\nsolar_heliosphere\nmagnetosphere\nspace_weather\nmethods_models",
+        "topic_labels": "日地耦合\n太阳与日球层\n磁层\n空间天气\n观测/反演/同化/模型"
+      },
+      "one_sentence": "基于AWSoM模型的对比模拟表明，能量方程的守恒方案能更准确地维持耀斑重联过程中的动能演化，非守恒方案会导致重联过早终止且最终动能显著偏低。"
+    },
+    {
+      "row": {
+        "title": "Constraining the Earthquake Magnitude From Ionospheric Observations: An Empirical Approach",
+        "doi": "10.1029/2025ja034745",
+        "authors": "Subrata Kundu\nMala S. Bagiya\nA. P. Dimri",
+        "published_date": "2026-11-17",
+        "source_name": "JGR: Space Physics",
+        "journal_title": "JGR: Space Physics",
+        "url": "https://doi.org/10.1029/2025ja034745",
+        "fingerprint": "79a6a20e1df11a83f48ef18cc4ea27765090f8bc5b248f21cfb4201c780b1822",
+        "tier": "core",
+        "relevance_score": 8.94,
+        "topics": "ionosphere\nmethods_models",
+        "topic_labels": "电离层\n观测/反演/同化/模型"
+      },
+      "one_sentence": "基于2000-2024年75次强震的GNSS-TEC数据，通过经验模型分离非地震参数影响，实现了±0.31不确定度的地震矩震级估算。"
+    },
+    {
+      "row": {
+        "title": "Planetary Wave Signatures in F‐Region Electron Density From COSMIC‐2 Global Ionospheric Specification",
+        "doi": "10.1029/2026gl123835",
+        "authors": "Sona Baiju\nJens Oberheide\nXian Lu\nDeepali Aggarwal",
+        "published_date": "2026-11-15",
+        "source_name": "Geophysical Research Letters",
+        "journal_title": "Geophysical Research Letters",
+        "url": "https://doi.org/10.1029/2026gl123835",
+        "fingerprint": "f17ff0d8c2faec76babc48917acca6595ebce1091f6300dfbd9f3ca5f3a8284a",
+        "tier": "related",
+        "relevance_score": 12.32,
+        "topics": "ionosphere\nlower_atmosphere_wave_coupling\nspace_weather\nmethods_models",
+        "topic_labels": "电离层\n低层大气波动上传\n空间天气\n观测/反演/同化/模型"
+      },
+      "one_sentence": "基于COSMIC-2 GIS数据，研究证实F区电子密度变异性中约40%归因于行星波活动，验证了模型关于纬向对称S0振荡主导PW周期变异的预测。"
+    },
+    {
+      "row": {
+        "title": "Anomalous Polar Cap Temperature Responses to Major Geomagnetic Storms in the Mesosphere and Lower Thermosphere (MLT) Region",
+        "doi": "10.1029/2026ja035523",
+        "authors": "Jingsen Zhao\nJingyuan Li\nShuai Fu\nYufeng Tian\nXiaoping Zhang\nJianyong Lu\nZheng Li\nMing Wang\nHua Zhang\nGuanchun Wei\nNingtao Huang\nMeng Sun\nChenyang Li\nXinhao Chen",
+        "published_date": "2026-11-15",
+        "source_name": "JGR: Space Physics",
+        "journal_title": "JGR: Space Physics",
+        "url": "https://doi.org/10.1029/2026ja035523",
+        "fingerprint": "3425b68c150e14268197017a2a920b98127632feff8da3aad6c787583549bccb",
+        "tier": "core",
+        "relevance_score": 12.08,
+        "topics": "ionosphere\nthermosphere\nspace_weather\nmethods_models",
+        "topic_labels": "电离层\n热层\n空间天气\n观测/反演/同化/模型"
+      },
+      "one_sentence": "基于SABER数据对58次主磁暴的叠加分析揭示了极盖区域MLT温度显著增强及明显的半球与地方时不对称特征。"
+    },
+    {
+      "row": {
+        "title": "Extreme Auroral Electrojet Spikes on the Day and Night Sides During Geomagnetic Storms",
+        "doi": "10.1029/2026ja035817",
+        "authors": "Jia Zhu\nChao Xiong\nYuyang Huang\nShiyong Huang\nBohao Qian",
+        "published_date": "2026-11-14",
+        "source_name": "JGR: Space Physics",
+        "journal_title": "JGR: Space Physics",
+        "url": "https://doi.org/10.1029/2026ja035817",
+        "fingerprint": "c3c6439e649dcb75f65b2fa0ceba0d1784322e0ce9b1001e474a0f4195e77bd2",
+        "tier": "core",
+        "relevance_score": 12.75,
+        "topics": "ionosphere\nsolar_terrestrial_coupling\ninterplanetary_drivers\nspace_weather",
+        "topic_labels": "电离层\n日地耦合\n行星际环境驱动\n空间天气"
+      },
+      "one_sentence": "基于25年SuperMAG数据的统计表明，强磁暴期间极端极光电急流尖峰在日侧和夜侧均存在，且分别由不同的上游行星际条件（如IMF Bz南向与太阳风速度/动压增强）驱动。"
+    },
+    {
+      "row": {
+        "title": "Extrapolating Meteor Radar Winds to 110 and 120 km: Implications for Mid‐Latitude Sporadic E Layers",
+        "doi": "10.1029/2026ja035999",
+        "authors": "Haiyang Zheng\nHanxian Fang\nChao Xiao\nYang Lin\nHongtao Huang\nDie Duan\nHan Wu\nJintai Li\nGanming Ren\nXuhui Shen\nWen Yi",
+        "published_date": "2026-11-14",
+        "source_name": "JGR: Space Physics",
+        "journal_title": "JGR: Space Physics",
+        "url": "https://doi.org/10.1029/2026ja035999",
+        "fingerprint": "b801778d75b77da1f497ee74bc1cfd69553d996d8207e326cb65219736d92445",
+        "tier": "core",
+        "relevance_score": 12.43,
+        "topics": "ionosphere\nlower_atmosphere_wave_coupling\nspace_weather\nmethods_models",
+        "topic_labels": "电离层\n低层大气波动上传\n空间天气\n观测/反演/同化/模型"
+      },
+      "one_sentence": "通过卫星训练的风场外推模型，将流星雷达风场延伸至110-120km，其精度优于HWM2014，且外推风场的日变化振荡与Es层变化特征一致。"
+    },
+    {
+      "row": {
+        "title": "Ionospheric Conductance Paradigms Driven by Auroral Electrons",
+        "doi": "10.1029/2026ja036094",
+        "authors": "George V. Khazanov\nQianli Ma\nMike Chu",
+        "published_date": "2026-11-14",
+        "source_name": "JGR: Space Physics",
+        "journal_title": "JGR: Space Physics",
+        "url": "https://doi.org/10.1029/2026ja036094",
+        "fingerprint": "f406a5a5824a9eb949de85aacbcfe4f6ec3b9384c146264f4803b41201d9dce9",
+        "tier": "core",
+        "relevance_score": 18.09,
+        "topics": "ionosphere\nthermosphere\nmagnetosphere\nwaves_particles\nmit_coupling\nmethods_models",
+        "topic_labels": "电离层\n热层\n磁层\n波粒相互作用\n磁层-电离层-热层耦合\n观测/反演/同化/模型"
+      },
+      "one_sentence": "利用Van Allen Probes观测数据和STET动力学模型，研究揭示了极光电子沉降对高度积分电离层电导率的控制作用，弥补了经验模型在极端空间天气下的不足。"
+    },
+    {
+      "row": {
+        "title": "Quantifying and Modeling the Storm‐Induced Orbital Decay of 11 LEO Satellites During 1–14 May 2024",
+        "doi": "10.1029/2026sw005151",
+        "authors": "V. Mercea\nL. Kleint\nD. Arnold\nM. Temmer\nA. Jäggi\nI. G. Richardson\nC. Möstl",
+        "published_date": "2026-11-14",
+        "source_name": "Space Weather",
+        "journal_title": "Space Weather",
+        "url": "https://doi.org/10.1029/2026sw005151",
+        "fingerprint": "016237b365b7f8703e58f69adf32463c967af6f3854107bdecdda9c06cd54cdb",
+        "tier": "core",
+        "relevance_score": 12.43,
+        "topics": "thermosphere\nsolar_terrestrial_coupling\nspace_weather\nmethods_models",
+        "topic_labels": "热层\n日地耦合\n空间天气\n观测/反演/同化/模型"
+      },
+      "one_sentence": "研究量化了2024年5月磁暴期间11颗低轨卫星的轨道衰减，发现低轨卫星衰减速率增加4-12倍，并验证了基于太阳风和地磁指数的预测模型在极端磁暴下的有效性。"
+    },
+    {
+      "row": {
+        "title": "A remote-sensing framework for interpreting coronal mass ejection transit effects",
+        "doi": "10.1051/0004-6361/202662581",
+        "authors": "S. Stamkos\nA. Vourlidas\nE. Paouris\nS. Patsourakos",
+        "published_date": "2026-11-16",
+        "source_name": "Astronomy & Astrophysics",
+        "journal_title": "Astronomy & Astrophysics",
+        "url": "https://doi.org/10.1051/0004-6361/202662581",
+        "fingerprint": "9041da0916dbf7d41012877dabb455b3bfe86b7c4fdd83321db154ab1441a6ba",
+        "tier": "watchlist",
+        "relevance_score": 9.82,
+        "topics": "ionosphere\nsolar_terrestrial_coupling\nsolar_heliosphere",
+        "topic_labels": "电离层\n日地耦合\n太阳与日球层"
+      },
+      "one_sentence": "本研究提出了一种基于自相似参考壳层和压缩模型的远程探测方法，通过对比STEREO和SOHO日冕仪观测与GCS合成剖面，揭示了2012年1月27日CME前沿密度演化的非均匀性，区分了压缩主导区域与潜在的局部侵蚀或耗散区域。"
+    },
+    {
+      "row": {
+        "title": "Deriving Interplanetary Sector Boundary Crossings Using Potential Field Source Surface Modeling",
+        "doi": "10.3847/1538-4357/aeb5f0",
+        "authors": "Stephan G. Heinemann\nManuela Temmer\nJens Pomoell\nMathew Owens\nEmilia Kilpua\nMatti ala-Lahti\nAndreas Wagner",
+        "published_date": "2026-11-16",
+        "source_name": "The Astrophysical Journal",
+        "journal_title": "The Astrophysical Journal",
+        "url": "https://doi.org/10.3847/1538-4357/aeb5f0",
+        "fingerprint": "c77211097b9e93632cc700948b0a2971f8195439d5b742728c1aec3d00592cbf",
+        "tier": "watchlist",
+        "relevance_score": 13.63,
+        "topics": "solar_terrestrial_coupling\nsolar_heliosphere\ninterplanetary_drivers\nmethods_models",
+        "topic_labels": "日地耦合\n太阳与日球层\n行星际环境驱动\n观测/反演/同化/模型"
+      },
+      "one_sentence": "静态PFSS模型可直接映射行星际扇区边界穿越至1 au，HMI数据探测概率达0.76，且预报技能在太阳活动极大期显著优于极小期。"
+    },
+    {
+      "row": {
+        "title": "Localized Boundary Data Assimilation for Three-dimensional MHD Reconstruction of the Background Solar Wind",
+        "doi": "10.3847/1538-4357/aeb939",
+        "authors": "Hanke Zhang\nFang Shen\nXinyi Tao\nYi Yang\nJiansen He\nWeiguo Zong",
+        "published_date": "2026-11-16",
+        "source_name": "The Astrophysical Journal",
+        "journal_title": "The Astrophysical Journal",
+        "url": "https://doi.org/10.3847/1538-4357/aeb939",
+        "fingerprint": "7b111515e4680b3b76edad36bb8a99b1ba39ab40dc5471c6df794da18681ee68",
+        "tier": "watchlist",
+        "relevance_score": 11.18,
+        "topics": "solar_terrestrial_coupling\nsolar_heliosphere\ninterplanetary_drivers\nmethods_models",
+        "topic_labels": "日地耦合\n太阳与日球层\n行星际环境驱动\n观测/反演/同化/模型"
+      },
+      "one_sentence": "通过在高斯定位最优插值框架下局部同化OMNI的速度和磁场模量数据，IN-TVD MHD模型在2022-2025年间显著降低了背景太阳风重建的RMSE并提高了与OMNI及STEREO-A观测的相关性。"
+    },
+    {
+      "row": {
+        "title": "Does Diffusive Shock Acceleration Reach Steady State? Insights from a Near-Sun Shock Observed by Parker Solar Probe",
+        "doi": "10.3847/2041-8213/aeb92d",
+        "authors": "I. C. Jebaraj\nM. A. Malkov\nN. Wijsen\nO. V. Agapitov\nA. Kouloumvakos\nA. Afanasiev\nF. Fraschetti\nE. Husidic\nC. M. S. Cohen\nR. Vainio",
+        "published_date": "2026-11-17",
+        "source_name": "The Astrophysical Journal Letters",
+        "journal_title": "The Astrophysical Journal Letters",
+        "url": "https://doi.org/10.3847/2041-8213/aeb92d",
+        "fingerprint": "6ea9ddd15bbacbef757ea09317c7f6c47681c12ef3fe85885bea73a1c7c9d6d3",
+        "tier": "watchlist",
+        "relevance_score": 6.48,
+        "topics": "interplanetary_drivers\nmethods_models",
+        "topic_labels": "行星际环境驱动\n观测/反演/同化/模型"
+      },
+      "one_sentence": "PSP观测显示，在太阳激波前缘，2.3–6 MeV质子的约束失效，其平行平均自由程随距离和能量的增长偏离稳态自生成波理论预测。"
+    },
+    {
+      "row": {
+        "title": "A Methodology for Generating Hours of Geoelectric Field Data From an FDTD‐Calculated Partial Transfer Function",
+        "doi": "10.1029/2026ja035647",
+        "authors": "Prashanna S. Paneru\nJamesina J. Simpson\nMark B. Moldwin",
+        "published_date": "2026-11-14",
+        "source_name": "JGR: Space Physics",
+        "journal_title": "JGR: Space Physics",
+        "url": "https://doi.org/10.1029/2026ja035647",
+        "fingerprint": "9a58d60ee7a40230d3129dd736e336358fd7880b0f8a5825d61e0000553f01b3",
+        "tier": "core",
+        "relevance_score": 12.34,
+        "topics": "ionosphere\nthermosphere\nsolar_terrestrial_coupling\nspace_weather",
+        "topic_labels": "电离层\n热层\n日地耦合\n空间天气"
+      },
+      "one_sentence": "提出一种基于FDTD部分传递函数的方法，以解决地磁暴期间长时间尺度地电场计算中因时间步长限制导致的计算不可行问题。"
+    },
+    {
+      "row": {
+        "title": "MMS Observations of Ion Pressure–Strain Interaction and Energy Conversion in the Ion Flow Reversal Region of Magnetotail Reconnection",
+        "doi": "10.1029/2026ja035964",
+        "authors": "Kailai Wang\nLei Dai\nYong Ren\nMinghui Zhu\nXu Wang\nTonghui Wang\nChi Wang",
+        "published_date": "2026-11-14",
+        "source_name": "JGR: Space Physics",
+        "journal_title": "JGR: Space Physics",
+        "url": "https://doi.org/10.1029/2026ja035964",
+        "fingerprint": "7b63e37532992e9d917dcf85291789f4314489a6007f94df8334aa8ee8c29233",
+        "tier": "core",
+        "relevance_score": 8.08,
+        "topics": "magnetosphere\nmethods_models",
+        "topic_labels": "磁层\n观测/反演/同化/模型"
+      },
+      "one_sentence": "MMS观测统计显示，磁尾重联离子流反转区中压力-膨胀项主导离子压力-应变相互作用，且其量级通常超过电磁功，揭示了动能向热能转换的观测特征。"
+    },
+    {
+      "row": {
+        "title": "Effects of Additional Ionization From a High‐Altitude Nuclear Explosion on High Frequency Multipath Propagation and Link Availability",
+        "doi": "10.1029/2026rs008841",
+        "authors": "Jing Zhang\nZiming Wang\nHantian Zhang\nTianbo Shang\nZhekai Luo\nWei Yang",
+        "published_date": "2026-11-14",
+        "source_name": "Radio Science",
+        "journal_title": "Radio Science",
+        "url": "https://doi.org/10.1029/2026rs008841",
+        "fingerprint": "98a68ff58bbcd251bbfd072218558edaa43b8c6a0e9ff9872294e74c8778aa4b",
+        "tier": "related",
+        "relevance_score": 4.98,
+        "topics": "ionosphere",
+        "topic_labels": "电离层"
+      },
+      "one_sentence": "研究通过射线追踪和链路预算分析表明，高空核爆后的附加电离显著压缩HF通信可用频段，且因吸收增强导致部分多径路径信噪比低于通信阈值。"
+    }
+  ],
+  "sections": {
+    "overview": [
+      {
+        "text": "ROCSAT-1观测到中纬顶侧电离层存在两类等离子体流振荡，Type II与亚暴/磁暴期间的磁层快波-阿尔文波转换有关，Type I则与夜间Perkins不稳定性理论相关。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2025ja034847",
+            "fragment_id": "one_sentence:814f1efc7496fe52"
+          }
+        ]
+      },
+      {
+        "text": "利用更新相互作用势的第一性原理计算表明，离子-中性碰撞频率系数随离子漂移速度变化，非共振碰撞在强流下高于传统值，共振碰撞系数随速度增加且Burnside因子与观测一致。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026gl123452",
+            "fragment_id": "one_sentence:c29c78e021058bd8"
+          }
+        ]
+      },
+      {
+        "text": "基于全球中子监测仪数据，分析了2025年9月6-7日一次具有显著各向异性和时间偏移特征的福布什下降事件，并推测其成因与磁通绳结构有关。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026gl125182",
+            "fragment_id": "one_sentence:950bc1990bcc6b08"
+          }
+        ]
+      },
+      {
+        "text": "研究揭示在近地等离子体片多离子环境中，冷质子通过调节色散关系促进准平行电子火枪不稳定性增长，而非作为主要阻尼源。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026gl125591",
+            "fragment_id": "one_sentence:f4013582f6bb0d24"
+          }
+        ]
+      },
+      {
+        "text": "研究证实了在稳态对流期间，太阳电子填充磁尾等离子体片，其各向同性边界位置与TA15模型预测一致，且在夜侧闭合漂移壳层区域可观测到来自外辐射带的强高能电子沉降。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja036054",
+            "fragment_id": "one_sentence:3a6950deebf4ab0c"
+          }
+        ]
+      },
+      {
+        "text": "作者开发了MissionDPT工具，整合最新辐射输运代码与太阳粒子事件预测模型，用于模拟和预报LEO及深空任务的辐射剂量与急性健康风险，并验证了其在Artemis I和ISS任务中的准确性。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026sw005084",
+            "fragment_id": "one_sentence:5ac4593983821ffa"
+          }
+        ]
+      },
+      {
+        "text": "研究对比了TIE-GCM、WACCM-X模型与电离层仪观测数据，发现模型未能准确再现中高纬度foF2长期趋势的季节和日变化特征，特别是高纬度地区的日变化模拟存在偏差。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026sw005306",
+            "fragment_id": "one_sentence:5b8e434d2e53014c"
+          }
+        ]
+      },
+      {
+        "text": "研究冕流束中斜向传播横波特性，发现忽略斜向传播效应会导致阿尔文速度反演值低估高达1.5倍。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeaa41",
+            "fragment_id": "one_sentence:34c0c0f9635ca905"
+          }
+        ]
+      },
+      {
+        "text": "通过三维前向建模证明，利用1.8米望远镜对水星磁层进行Na i D线偏振成像（1角秒分辨率，曝光约42秒-50分钟）可有效追踪其大尺度磁场结构。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb25e",
+            "fragment_id": "one_sentence:d5b2678761040673"
+          }
+        ]
+      },
+      {
+        "text": "天问一号无线电探测与MHD模拟共同证实了太阳风加速区存在压缩波反射现象，为波-湍流相互作用提供了新约束。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb6b6",
+            "fragment_id": "one_sentence:98b2ea6238327a38"
+          }
+        ]
+      },
+      {
+        "text": "基于30年原位观测数据，构建了包含1076个事件的太阳风大尺度扇区边界穿越目录，发现约15%的事件与CME相互作用，且高速SBC事件均由CME驱动。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb926",
+            "fragment_id": "one_sentence:a196bdb9c7253077"
+          }
+        ]
+      },
+      {
+        "text": "利用MMS和Wind数据证实2024年5月超级磁暴期间CME鞘层内的快磁声波/哨声波由质子平行火枪不稳定性局部激发。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aebc74",
+            "fragment_id": "one_sentence:65365cfe6404cd91"
+          }
+        ]
+      },
+      {
+        "text": "利用极地伽马射线探测器首次记录2025年11月11日GLE #77事件，发现南极响应幅度比北极强一个数量级，且与不同能段SEP通量峰值时间吻合。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/2041-8213/aeaee7",
+            "fragment_id": "one_sentence:1f07d474b553f68c"
+          }
+        ]
+      },
+      {
+        "text": "基于AWSoM模型的对比模拟表明，能量方程的守恒方案能更准确地维持耀斑重联过程中的动能演化，非守恒方案会导致重联过早终止且最终动能显著偏低。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/2041-8213/aebdff",
+            "fragment_id": "one_sentence:3c7d0e6b08d808ea"
+          }
+        ]
+      },
+      {
+        "text": "基于2000-2024年75次强震的GNSS-TEC数据，通过经验模型分离非地震参数影响，实现了±0.31不确定度的地震矩震级估算。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2025ja034745",
+            "fragment_id": "one_sentence:0b6c66e39847872d"
+          }
+        ]
+      },
+      {
+        "text": "基于COSMIC-2 GIS数据，研究证实F区电子密度变异性中约40%归因于行星波活动，验证了模型关于纬向对称S0振荡主导PW周期变异的预测。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026gl123835",
+            "fragment_id": "one_sentence:e13b855d177ef24a"
+          }
+        ]
+      },
+      {
+        "text": "基于SABER数据对58次主磁暴的叠加分析揭示了极盖区域MLT温度显著增强及明显的半球与地方时不对称特征。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035523",
+            "fragment_id": "one_sentence:c4c1bb8c2540e33c"
+          }
+        ]
+      },
+      {
+        "text": "基于25年SuperMAG数据的统计表明，强磁暴期间极端极光电急流尖峰在日侧和夜侧均存在，且分别由不同的上游行星际条件（如IMF Bz南向与太阳风速度/动压增强）驱动。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035817",
+            "fragment_id": "one_sentence:de6607e3091fe441"
+          }
+        ]
+      },
+      {
+        "text": "通过卫星训练的风场外推模型，将流星雷达风场延伸至110-120km，其精度优于HWM2014，且外推风场的日变化振荡与Es层变化特征一致。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035999",
+            "fragment_id": "one_sentence:b770e406f605bdcc"
+          }
+        ]
+      },
+      {
+        "text": "利用Van Allen Probes观测数据和STET动力学模型，研究揭示了极光电子沉降对高度积分电离层电导率的控制作用，弥补了经验模型在极端空间天气下的不足。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja036094",
+            "fragment_id": "one_sentence:ef633cd091567fa8"
+          }
+        ]
+      },
+      {
+        "text": "研究量化了2024年5月磁暴期间11颗低轨卫星的轨道衰减，发现低轨卫星衰减速率增加4-12倍，并验证了基于太阳风和地磁指数的预测模型在极端磁暴下的有效性。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026sw005151",
+            "fragment_id": "one_sentence:a259c7e4c3c4c18e"
+          }
+        ]
+      },
+      {
+        "text": "本研究提出了一种基于自相似参考壳层和压缩模型的远程探测方法，通过对比STEREO和SOHO日冕仪观测与GCS合成剖面，揭示了2012年1月27日CME前沿密度演化的非均匀性，区分了压缩主导区域与潜在的局部侵蚀或耗散区域。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1051/0004-6361/202662581",
+            "fragment_id": "one_sentence:5a747cfaf2856080"
+          }
+        ]
+      },
+      {
+        "text": "静态PFSS模型可直接映射行星际扇区边界穿越至1 au，HMI数据探测概率达0.76，且预报技能在太阳活动极大期显著优于极小期。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb5f0",
+            "fragment_id": "one_sentence:74c739f0725a0df5"
+          }
+        ]
+      },
+      {
+        "text": "通过在高斯定位最优插值框架下局部同化OMNI的速度和磁场模量数据，IN-TVD MHD模型在2022-2025年间显著降低了背景太阳风重建的RMSE并提高了与OMNI及STEREO-A观测的相关性。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb939",
+            "fragment_id": "one_sentence:7666e46c4c2bdd82"
+          }
+        ]
+      },
+      {
+        "text": "PSP观测显示，在太阳激波前缘，2.3–6 MeV质子的约束失效，其平行平均自由程随距离和能量的增长偏离稳态自生成波理论预测。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/2041-8213/aeb92d",
+            "fragment_id": "one_sentence:2ef86c258d688167"
+          }
+        ]
+      },
+      {
+        "text": "提出一种基于FDTD部分传递函数的方法，以解决地磁暴期间长时间尺度地电场计算中因时间步长限制导致的计算不可行问题。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035647",
+            "fragment_id": "one_sentence:08614148e4c53914"
+          }
+        ]
+      },
+      {
+        "text": "MMS观测统计显示，磁尾重联离子流反转区中压力-膨胀项主导离子压力-应变相互作用，且其量级通常超过电磁功，揭示了动能向热能转换的观测特征。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035964",
+            "fragment_id": "one_sentence:285efe6bfb3de3b4"
+          }
+        ]
+      },
+      {
+        "text": "研究通过射线追踪和链路预算分析表明，高空核爆后的附加电离显著压缩HF通信可用频段，且因吸收增强导致部分多径路径信噪比低于通信阈值。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026rs008841",
+            "fragment_id": "one_sentence:6cb51e14c6c12056"
+          }
+        ]
+      }
+    ],
+    "daily_suggestions": [
+      {
+        "text": "ROCSAT-1观测到中纬顶侧电离层存在两类等离子体流振荡，Type II与亚暴/磁暴期间的磁层快波-阿尔文波转换有关，Type I则与夜间Perkins不稳定性理论相关。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2025ja034847",
+            "fragment_id": "one_sentence:814f1efc7496fe52"
+          }
+        ]
+      },
+      {
+        "text": "利用更新相互作用势的第一性原理计算表明，离子-中性碰撞频率系数随离子漂移速度变化，非共振碰撞在强流下高于传统值，共振碰撞系数随速度增加且Burnside因子与观测一致。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026gl123452",
+            "fragment_id": "one_sentence:c29c78e021058bd8"
+          }
+        ]
+      },
+      {
+        "text": "基于全球中子监测仪数据，分析了2025年9月6-7日一次具有显著各向异性和时间偏移特征的福布什下降事件，并推测其成因与磁通绳结构有关。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026gl125182",
+            "fragment_id": "one_sentence:950bc1990bcc6b08"
+          }
+        ]
+      },
+      {
+        "text": "研究揭示在近地等离子体片多离子环境中，冷质子通过调节色散关系促进准平行电子火枪不稳定性增长，而非作为主要阻尼源。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026gl125591",
+            "fragment_id": "one_sentence:f4013582f6bb0d24"
+          }
+        ]
+      },
+      {
+        "text": "研究证实了在稳态对流期间，太阳电子填充磁尾等离子体片，其各向同性边界位置与TA15模型预测一致，且在夜侧闭合漂移壳层区域可观测到来自外辐射带的强高能电子沉降。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja036054",
+            "fragment_id": "one_sentence:3a6950deebf4ab0c"
+          }
+        ]
+      },
+      {
+        "text": "作者开发了MissionDPT工具，整合最新辐射输运代码与太阳粒子事件预测模型，用于模拟和预报LEO及深空任务的辐射剂量与急性健康风险，并验证了其在Artemis I和ISS任务中的准确性。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026sw005084",
+            "fragment_id": "one_sentence:5ac4593983821ffa"
+          }
+        ]
+      },
+      {
+        "text": "研究对比了TIE-GCM、WACCM-X模型与电离层仪观测数据，发现模型未能准确再现中高纬度foF2长期趋势的季节和日变化特征，特别是高纬度地区的日变化模拟存在偏差。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026sw005306",
+            "fragment_id": "one_sentence:5b8e434d2e53014c"
+          }
+        ]
+      },
+      {
+        "text": "研究冕流束中斜向传播横波特性，发现忽略斜向传播效应会导致阿尔文速度反演值低估高达1.5倍。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeaa41",
+            "fragment_id": "one_sentence:34c0c0f9635ca905"
+          }
+        ]
+      },
+      {
+        "text": "通过三维前向建模证明，利用1.8米望远镜对水星磁层进行Na i D线偏振成像（1角秒分辨率，曝光约42秒-50分钟）可有效追踪其大尺度磁场结构。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb25e",
+            "fragment_id": "one_sentence:d5b2678761040673"
+          }
+        ]
+      },
+      {
+        "text": "天问一号无线电探测与MHD模拟共同证实了太阳风加速区存在压缩波反射现象，为波-湍流相互作用提供了新约束。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb6b6",
+            "fragment_id": "one_sentence:98b2ea6238327a38"
+          }
+        ]
+      },
+      {
+        "text": "基于30年原位观测数据，构建了包含1076个事件的太阳风大尺度扇区边界穿越目录，发现约15%的事件与CME相互作用，且高速SBC事件均由CME驱动。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb926",
+            "fragment_id": "one_sentence:a196bdb9c7253077"
+          }
+        ]
+      },
+      {
+        "text": "利用MMS和Wind数据证实2024年5月超级磁暴期间CME鞘层内的快磁声波/哨声波由质子平行火枪不稳定性局部激发。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aebc74",
+            "fragment_id": "one_sentence:65365cfe6404cd91"
+          }
+        ]
+      },
+      {
+        "text": "利用极地伽马射线探测器首次记录2025年11月11日GLE #77事件，发现南极响应幅度比北极强一个数量级，且与不同能段SEP通量峰值时间吻合。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/2041-8213/aeaee7",
+            "fragment_id": "one_sentence:1f07d474b553f68c"
+          }
+        ]
+      },
+      {
+        "text": "基于AWSoM模型的对比模拟表明，能量方程的守恒方案能更准确地维持耀斑重联过程中的动能演化，非守恒方案会导致重联过早终止且最终动能显著偏低。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/2041-8213/aebdff",
+            "fragment_id": "one_sentence:3c7d0e6b08d808ea"
+          }
+        ]
+      },
+      {
+        "text": "基于2000-2024年75次强震的GNSS-TEC数据，通过经验模型分离非地震参数影响，实现了±0.31不确定度的地震矩震级估算。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2025ja034745",
+            "fragment_id": "one_sentence:0b6c66e39847872d"
+          }
+        ]
+      },
+      {
+        "text": "基于COSMIC-2 GIS数据，研究证实F区电子密度变异性中约40%归因于行星波活动，验证了模型关于纬向对称S0振荡主导PW周期变异的预测。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026gl123835",
+            "fragment_id": "one_sentence:e13b855d177ef24a"
+          }
+        ]
+      },
+      {
+        "text": "基于SABER数据对58次主磁暴的叠加分析揭示了极盖区域MLT温度显著增强及明显的半球与地方时不对称特征。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035523",
+            "fragment_id": "one_sentence:c4c1bb8c2540e33c"
+          }
+        ]
+      },
+      {
+        "text": "基于25年SuperMAG数据的统计表明，强磁暴期间极端极光电急流尖峰在日侧和夜侧均存在，且分别由不同的上游行星际条件（如IMF Bz南向与太阳风速度/动压增强）驱动。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035817",
+            "fragment_id": "one_sentence:de6607e3091fe441"
+          }
+        ]
+      },
+      {
+        "text": "通过卫星训练的风场外推模型，将流星雷达风场延伸至110-120km，其精度优于HWM2014，且外推风场的日变化振荡与Es层变化特征一致。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035999",
+            "fragment_id": "one_sentence:b770e406f605bdcc"
+          }
+        ]
+      },
+      {
+        "text": "利用Van Allen Probes观测数据和STET动力学模型，研究揭示了极光电子沉降对高度积分电离层电导率的控制作用，弥补了经验模型在极端空间天气下的不足。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja036094",
+            "fragment_id": "one_sentence:ef633cd091567fa8"
+          }
+        ]
+      },
+      {
+        "text": "研究量化了2024年5月磁暴期间11颗低轨卫星的轨道衰减，发现低轨卫星衰减速率增加4-12倍，并验证了基于太阳风和地磁指数的预测模型在极端磁暴下的有效性。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026sw005151",
+            "fragment_id": "one_sentence:a259c7e4c3c4c18e"
+          }
+        ]
+      },
+      {
+        "text": "本研究提出了一种基于自相似参考壳层和压缩模型的远程探测方法，通过对比STEREO和SOHO日冕仪观测与GCS合成剖面，揭示了2012年1月27日CME前沿密度演化的非均匀性，区分了压缩主导区域与潜在的局部侵蚀或耗散区域。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1051/0004-6361/202662581",
+            "fragment_id": "one_sentence:5a747cfaf2856080"
+          }
+        ]
+      },
+      {
+        "text": "静态PFSS模型可直接映射行星际扇区边界穿越至1 au，HMI数据探测概率达0.76，且预报技能在太阳活动极大期显著优于极小期。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb5f0",
+            "fragment_id": "one_sentence:74c739f0725a0df5"
+          }
+        ]
+      },
+      {
+        "text": "通过在高斯定位最优插值框架下局部同化OMNI的速度和磁场模量数据，IN-TVD MHD模型在2022-2025年间显著降低了背景太阳风重建的RMSE并提高了与OMNI及STEREO-A观测的相关性。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/1538-4357/aeb939",
+            "fragment_id": "one_sentence:7666e46c4c2bdd82"
+          }
+        ]
+      },
+      {
+        "text": "PSP观测显示，在太阳激波前缘，2.3–6 MeV质子的约束失效，其平行平均自由程随距离和能量的增长偏离稳态自生成波理论预测。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.3847/2041-8213/aeb92d",
+            "fragment_id": "one_sentence:2ef86c258d688167"
+          }
+        ]
+      },
+      {
+        "text": "提出一种基于FDTD部分传递函数的方法，以解决地磁暴期间长时间尺度地电场计算中因时间步长限制导致的计算不可行问题。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035647",
+            "fragment_id": "one_sentence:08614148e4c53914"
+          }
+        ]
+      },
+      {
+        "text": "MMS观测统计显示，磁尾重联离子流反转区中压力-膨胀项主导离子压力-应变相互作用，且其量级通常超过电磁功，揭示了动能向热能转换的观测特征。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026ja035964",
+            "fragment_id": "one_sentence:285efe6bfb3de3b4"
+          }
+        ]
+      },
+      {
+        "text": "研究通过射线追踪和链路预算分析表明，高空核爆后的附加电离显著压缩HF通信可用频段，且因吸收增强导致部分多径路径信噪比低于通信阈值。",
+        "evidence": [
+          {
+            "paper_id": "doi:10.1029/2026rs008841",
+            "fragment_id": "one_sentence:6cb51e14c6c12056"
+          }
+        ]
+      }
+    ]
+  },
+  "parts": {
+    "38296ed4fef8b671d0467e63.json": {
+      "claims": [
+        {
+          "text": "ROCSAT-1观测到中纬顶侧电离层存在两类等离子体流振荡，Type II与亚暴/磁暴期间的磁层快波-阿尔文波转换有关，Type I则与夜间Perkins不稳定性理论相关。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2025ja034847",
+              "fragment_id": "one_sentence:814f1efc7496fe52"
+            }
+          ]
+        },
+        {
+          "text": "利用更新相互作用势的第一性原理计算表明，离子-中性碰撞频率系数随离子漂移速度变化，非共振碰撞在强流下高于传统值，共振碰撞系数随速度增加且Burnside因子与观测一致。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026gl123452",
+              "fragment_id": "one_sentence:c29c78e021058bd8"
+            }
+          ]
+        },
+        {
+          "text": "基于全球中子监测仪数据，分析了2025年9月6-7日一次具有显著各向异性和时间偏移特征的福布什下降事件，并推测其成因与磁通绳结构有关。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026gl125182",
+              "fragment_id": "one_sentence:950bc1990bcc6b08"
+            }
+          ]
+        },
+        {
+          "text": "研究揭示在近地等离子体片多离子环境中，冷质子通过调节色散关系促进准平行电子火枪不稳定性增长，而非作为主要阻尼源。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026gl125591",
+              "fragment_id": "one_sentence:f4013582f6bb0d24"
+            }
+          ]
+        },
+        {
+          "text": "研究证实了在稳态对流期间，太阳电子填充磁尾等离子体片，其各向同性边界位置与TA15模型预测一致，且在夜侧闭合漂移壳层区域可观测到来自外辐射带的强高能电子沉降。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026ja036054",
+              "fragment_id": "one_sentence:3a6950deebf4ab0c"
+            }
+          ]
+        },
+        {
+          "text": "作者开发了MissionDPT工具，整合最新辐射输运代码与太阳粒子事件预测模型，用于模拟和预报LEO及深空任务的辐射剂量与急性健康风险，并验证了其在Artemis I和ISS任务中的准确性。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026sw005084",
+              "fragment_id": "one_sentence:5ac4593983821ffa"
+            }
+          ]
+        },
+        {
+          "text": "研究对比了TIE-GCM、WACCM-X模型与电离层仪观测数据，发现模型未能准确再现中高纬度foF2长期趋势的季节和日变化特征，特别是高纬度地区的日变化模拟存在偏差。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026sw005306",
+              "fragment_id": "one_sentence:5b8e434d2e53014c"
+            }
+          ]
+        },
+        {
+          "text": "研究冕流束中斜向传播横波特性，发现忽略斜向传播效应会导致阿尔文速度反演值低估高达1.5倍。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/1538-4357/aeaa41",
+              "fragment_id": "one_sentence:34c0c0f9635ca905"
+            }
+          ]
+        },
+        {
+          "text": "通过三维前向建模证明，利用1.8米望远镜对水星磁层进行Na i D线偏振成像（1角秒分辨率，曝光约42秒-50分钟）可有效追踪其大尺度磁场结构。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/1538-4357/aeb25e",
+              "fragment_id": "one_sentence:d5b2678761040673"
+            }
+          ]
+        },
+        {
+          "text": "天问一号无线电探测与MHD模拟共同证实了太阳风加速区存在压缩波反射现象，为波-湍流相互作用提供了新约束。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/1538-4357/aeb6b6",
+              "fragment_id": "one_sentence:98b2ea6238327a38"
+            }
+          ]
+        },
+        {
+          "text": "基于30年原位观测数据，构建了包含1076个事件的太阳风大尺度扇区边界穿越目录，发现约15%的事件与CME相互作用，且高速SBC事件均由CME驱动。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/1538-4357/aeb926",
+              "fragment_id": "one_sentence:a196bdb9c7253077"
+            }
+          ]
+        },
+        {
+          "text": "利用MMS和Wind数据证实2024年5月超级磁暴期间CME鞘层内的快磁声波/哨声波由质子平行火枪不稳定性局部激发。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/1538-4357/aebc74",
+              "fragment_id": "one_sentence:65365cfe6404cd91"
+            }
+          ]
+        },
+        {
+          "text": "利用极地伽马射线探测器首次记录2025年11月11日GLE #77事件，发现南极响应幅度比北极强一个数量级，且与不同能段SEP通量峰值时间吻合。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/2041-8213/aeaee7",
+              "fragment_id": "one_sentence:1f07d474b553f68c"
+            }
+          ]
+        },
+        {
+          "text": "基于AWSoM模型的对比模拟表明，能量方程的守恒方案能更准确地维持耀斑重联过程中的动能演化，非守恒方案会导致重联过早终止且最终动能显著偏低。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/2041-8213/aebdff",
+              "fragment_id": "one_sentence:3c7d0e6b08d808ea"
+            }
+          ]
+        }
+      ]
+    },
+    "3b450d0fa116a8aff1f6991b.json": {
+      "claims": [
+        {
+          "text": "基于2000-2024年75次强震的GNSS-TEC数据，通过经验模型分离非地震参数影响，实现了±0.31不确定度的地震矩震级估算。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2025ja034745",
+              "fragment_id": "one_sentence:0b6c66e39847872d"
+            }
+          ]
+        },
+        {
+          "text": "基于COSMIC-2 GIS数据，研究证实F区电子密度变异性中约40%归因于行星波活动，验证了模型关于纬向对称S0振荡主导PW周期变异的预测。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026gl123835",
+              "fragment_id": "one_sentence:e13b855d177ef24a"
+            }
+          ]
+        },
+        {
+          "text": "基于SABER数据对58次主磁暴的叠加分析揭示了极盖区域MLT温度显著增强及明显的半球与地方时不对称特征。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026ja035523",
+              "fragment_id": "one_sentence:c4c1bb8c2540e33c"
+            }
+          ]
+        },
+        {
+          "text": "基于25年SuperMAG数据的统计表明，强磁暴期间极端极光电急流尖峰在日侧和夜侧均存在，且分别由不同的上游行星际条件（如IMF Bz南向与太阳风速度/动压增强）驱动。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026ja035817",
+              "fragment_id": "one_sentence:de6607e3091fe441"
+            }
+          ]
+        },
+        {
+          "text": "通过卫星训练的风场外推模型，将流星雷达风场延伸至110-120km，其精度优于HWM2014，且外推风场的日变化振荡与Es层变化特征一致。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026ja035999",
+              "fragment_id": "one_sentence:b770e406f605bdcc"
+            }
+          ]
+        },
+        {
+          "text": "利用Van Allen Probes观测数据和STET动力学模型，研究揭示了极光电子沉降对高度积分电离层电导率的控制作用，弥补了经验模型在极端空间天气下的不足。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026ja036094",
+              "fragment_id": "one_sentence:ef633cd091567fa8"
+            }
+          ]
+        },
+        {
+          "text": "研究量化了2024年5月磁暴期间11颗低轨卫星的轨道衰减，发现低轨卫星衰减速率增加4-12倍，并验证了基于太阳风和地磁指数的预测模型在极端磁暴下的有效性。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026sw005151",
+              "fragment_id": "one_sentence:a259c7e4c3c4c18e"
+            }
+          ]
+        },
+        {
+          "text": "本研究提出了一种基于自相似参考壳层和压缩模型的远程探测方法，通过对比STEREO和SOHO日冕仪观测与GCS合成剖面，揭示了2012年1月27日CME前沿密度演化的非均匀性，区分了压缩主导区域与潜在的局部侵蚀或耗散区域。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1051/0004-6361/202662581",
+              "fragment_id": "one_sentence:5a747cfaf2856080"
+            }
+          ]
+        },
+        {
+          "text": "静态PFSS模型可直接映射行星际扇区边界穿越至1 au，HMI数据探测概率达0.76，且预报技能在太阳活动极大期显著优于极小期。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/1538-4357/aeb5f0",
+              "fragment_id": "one_sentence:74c739f0725a0df5"
+            }
+          ]
+        },
+        {
+          "text": "通过在高斯定位最优插值框架下局部同化OMNI的速度和磁场模量数据，IN-TVD MHD模型在2022-2025年间显著降低了背景太阳风重建的RMSE并提高了与OMNI及STEREO-A观测的相关性。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/1538-4357/aeb939",
+              "fragment_id": "one_sentence:7666e46c4c2bdd82"
+            }
+          ]
+        },
+        {
+          "text": "PSP观测显示，在太阳激波前缘，2.3–6 MeV质子的约束失效，其平行平均自由程随距离和能量的增长偏离稳态自生成波理论预测。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.3847/2041-8213/aeb92d",
+              "fragment_id": "one_sentence:2ef86c258d688167"
+            }
+          ]
+        }
+      ]
+    },
+    "d8d0b76f8f6166e0607f0f57.json": {
+      "claims": [
+        {
+          "text": "基于FDTD部分传递函数的方法可解决地磁暴期间长时间尺度地电场计算中因时间步长限制导致的计算不可行问题。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026ja035647",
+              "fragment_id": "one_sentence:08614148e4c53914"
+            }
+          ]
+        },
+        {
+          "text": "MMS观测统计显示，磁尾重联离子流反转区中压力-膨胀项主导离子压力-应变相互作用，且其量级通常超过电磁功。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026ja035964",
+              "fragment_id": "one_sentence:285efe6bfb3de3b4"
+            }
+          ]
+        },
+        {
+          "text": "高空核爆后的附加电离显著压缩HF通信可用频段，且因吸收增强导致部分多径路径信噪比低于通信阈值。",
+          "evidence": [
+            {
+              "paper_id": "doi:10.1029/2026rs008841",
+              "fragment_id": "one_sentence:6cb51e14c6c12056"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "original_batch_diagnostics": [
+    {
+      "section": "preference_overview",
+      "reason": [
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text"
+      ],
+      "fallback": true
+    },
+    {
+      "section": "work_implication",
+      "reason": [
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text"
+      ],
+      "fallback": true
+    },
+    {
+      "section": "topic:d77b6fc28a6163e1",
+      "reason": [
+        "foreign_fragment_or_unsupported_text"
+      ],
+      "fallback": true
+    },
+    {
+      "section": "topic:3527d1dfc77a935d",
+      "reason": [
+        "foreign_fragment_or_unsupported_text"
+      ],
+      "fallback": true
+    },
+    {
+      "section": "journal:ApJ",
+      "reason": [
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text"
+      ],
+      "fallback": true
+    },
+    {
+      "section": "journal:SW",
+      "reason": [
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text"
+      ],
+      "fallback": true
+    },
+    {
+      "section": "journal:A&A",
+      "reason": [
+        "foreign_fragment_or_unsupported_text"
+      ],
+      "fallback": true
+    },
+    {
+      "section": "journal:Ann. Geophys.",
+      "reason": [
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text",
+        "foreign_fragment_or_unsupported_text"
+      ],
+      "fallback": true
+    },
+    {
+      "section": "journal:RS",
+      "reason": [
+        "foreign_fragment_or_unsupported_text"
+      ],
+      "fallback": true
+    }
+  ]
+}

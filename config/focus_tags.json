@@ -667,6 +667,20 @@
       "category": "research_object"
     },
     {
+      "id": "tag_25",
+      "label": "对象/太阳/极区磁场",
+      "category": "research_object",
+      "aliases": [
+        "太阳磁场/极区",
+        "太阳极区磁场",
+        "solar polar field"
+      ],
+      "patterns": [
+        "\\bsolar polar (?:magnetic )?fields?\\b",
+        "太阳极区磁场"
+      ]
+    },
+    {
       "id": "tag_28",
       "label": "对象/太阳/日冕",
       "category": "research_object"

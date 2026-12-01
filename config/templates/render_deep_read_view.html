@@ -1,0 +1,51 @@
+
+      <section class="view" data-view="deep-read">
+        <div class="section-grid fixed-layout">
+          {{slot_0}}
+          {{slot_1}}
+          <form class="card span-12" data-ui-panel="deep-read-single" method="post" action="{{slot_2}}" enctype="multipart/form-data">
+            {{slot_3}}
+            <h4>深度解读任务面板</h4>
+            <div class="form-stack">
+              {{slot_4}}
+              {{slot_5}}
+              <div class="row">
+                {{slot_6}}
+                {{slot_7}}
+              </div>
+              <div class="row">
+                {{slot_8}}
+                {{slot_9}}
+              </div>
+              {{slot_10}}
+              <div class="actions">
+                <button type="submit" title="按当前输入生成一篇深度解读。" data-task-trigger="deep-read">开始深度解读</button>
+              </div>
+            </div>
+          </form>
+          <form class="card span-12" data-ui-panel="deep-read-folder" method="post" action="{{slot_11}}" enctype="multipart/form-data">
+            {{slot_12}}
+            <h4>PDF 文件夹批量深度解读</h4>
+            <div class="form-stack">
+              {{slot_13}}
+              {{slot_14}}
+              <div class="row">
+                {{slot_15}}
+                {{slot_16}}
+              </div>
+              <div class="actions">
+                <button type="submit" title="按文件名顺序批量生成深度解读。" data-task-trigger="deep-read-folder">开始批量深度解读</button>
+              </div>
+            </div>
+          </form>
+          <div class="card span-12" data-ui-panel="deep-read-stats">
+            <h4>深度解读文章数量统计</h4>
+            <div class="info-lines">
+              <div class="info-line"><strong>已生成深度解读</strong><span>{{slot_17}} 篇</span></div>
+              <div class="info-line"><strong>当前 PDF 页数限制</strong><span>{{slot_18}}</span></div>
+              <div class="info-line"><strong>路径说明</strong><span>{{slot_19}}</span></div>
+            </div>
+          </div>
+          {{slot_20}}
+        </div>
+      </section>

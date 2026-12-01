@@ -22,29 +22,7 @@ from .research_preferences import (
 )
 
 
-DEFAULT_RUNTIME_CONFIG = {
-    "features": {
-        "weekly_report_enabled": True,
-    },
-    "cli_defaults": {
-        "daily_days_back": 7,
-        "daily_max_per_source": 20,
-        "update_days_back": 7,
-        "update_max_per_source": 20,
-        "update_hydrate": True,
-        "report_window_days": 7,
-        "summaries_window_days": 7,
-        "audit_window_days": 7,
-        "audit_max_per_source": 100,
-    },
-    "deep_read": {
-        "search_full_text_when_pdf_missing": True,
-        "pdf_page_limit": 40,
-    },
-    "safety": {
-        "allow_output_deletions": False,
-    },
-}
+DEFAULT_RUNTIME_CONFIG = json.loads((Path(__file__).resolve().parents[2] / 'config/defaults/runtime.json').read_text())
 
 PROJECT_CONFIG_SYNC_TARGETS = (
     "config/runtime.json",

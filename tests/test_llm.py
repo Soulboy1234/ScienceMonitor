@@ -14,6 +14,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from sciencemonitor import llm as llm_module
+from sciencemonitor.llm_api_support import resolve_api_key, resolve_api_key_source, resolve_base_url
 from sciencemonitor.llm import AnalysisEngine, AnalysisProviderInvalidOutput, AnalysisProviderTimeout, AnalysisQuotaExceeded
 from sciencemonitor.llm_api_support import _parse_structured_output
 from sciencemonitor.tags import infer_preferred_tags_from_text
@@ -209,8 +210,8 @@ class LLMProviderResolutionTest(unittest.TestCase):
                 {"SCIENCEMONITOR_OPENAI_API_KEY": "env-token", "OPENAI_API_KEY": ""},
                 clear=False,
             ):
-                self.assertEqual(engine._resolve_openai_api_key(settings), "env-token")
-                self.assertEqual(engine._resolve_openai_api_key_source(settings), "SCIENCEMONITOR_OPENAI_API_KEY")
+                self.assertEqual(resolve_api_key(settings, env_name="SCIENCEMONITOR_OPENAI_API_KEY", fallback_env_name="OPENAI_API_KEY"), "env-token")
+                self.assertEqual(resolve_api_key_source(settings, env_name="SCIENCEMONITOR_OPENAI_API_KEY", fallback_env_name="OPENAI_API_KEY"), "SCIENCEMONITOR_OPENAI_API_KEY")
 
     def test_codex_executable_falls_back_to_codex_app_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -238,15 +239,15 @@ class LLMProviderResolutionTest(unittest.TestCase):
                 {"SCIENCEMONITOR_OPENAI_API_KEY": "", "OPENAI_API_KEY": "fallback-token"},
                 clear=False,
             ):
-                self.assertEqual(engine._resolve_openai_api_key(settings), "fallback-token")
-                self.assertEqual(engine._resolve_openai_api_key_source(settings), "OPENAI_API_KEY")
+                self.assertEqual(resolve_api_key(settings, env_name="SCIENCEMONITOR_OPENAI_API_KEY", fallback_env_name="OPENAI_API_KEY"), "fallback-token")
+                self.assertEqual(resolve_api_key_source(settings, env_name="SCIENCEMONITOR_OPENAI_API_KEY", fallback_env_name="OPENAI_API_KEY"), "OPENAI_API_KEY")
 
     def test_openai_base_url_rejects_insecure_remote_http(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = self._prepare_root(tmpdir)
             engine = AnalysisEngine(root)
             with self.assertRaises(RuntimeError):
-                engine._resolve_openai_base_url({"base_url": "http://example.com/v1/responses"})
+                resolve_base_url({"base_url": "http://example.com/v1/responses"}, default_url="https://api.openai.com/v1/responses", provider_name="openai_api")
 
     def test_article_cache_key_changes_with_source_kind_and_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -283,6 +284,45 @@ class LLMProviderResolutionTest(unittest.TestCase):
             self.assertIn("资料来源：本地PDF全文整理稿", prompt)
             self.assertIn("来源文本：Full text excerpt with methods and results.", prompt)
             self.assertNotIn("摘要：", prompt)
+
+    def test_fulltext_provider_policy_preserves_middle_and_tail(self) -> None:
+        from sciencemonitor.article_fetch import SummarySourceMaterial
+        from sciencemonitor.article_summaries import apply_summary_source_material
+
+        full_text = "Introduction\n" + "evidence " * 3000 + "MIDDLE_MARKER " + "result " * 3000 + "TAIL_MARKER"
+        row = apply_summary_source_material({
+            "title": "Example", "doi": "10.1000/example", "fingerprint": "example",
+            "source_name": "JGR", "published_date": "2026-11-18", "authors": "A", "topic_labels": "",
+        }, SummarySourceMaterial(summary_text="SHORT_PACKET", scientific_text=full_text, source_kind="provided_pdf"))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            engine = AnalysisEngine(self._prepare_root(tmpdir))
+            for provider in ("ollama_api", "openai_api", "openrouter_api"):
+                engine.provider = provider
+                with self.subTest(provider=provider):
+                    prompt = engine._build_article_prompt(row)
+                    self.assertIn("MIDDLE_MARKER", prompt)
+                    self.assertIn("TAIL_MARKER", prompt)
+                    retry = engine._build_article_prompt(engine._short_article_retry_row(row))
+                    self.assertIn("TAIL_MARKER", retry)
+                    changed = {**row, "summary_full_text": full_text + " changed"}
+                    self.assertNotEqual(engine._article_cache_key(row), engine._article_cache_key(changed))
+            engine.provider = "codex_local"
+            self.assertIn("SHORT_PACKET", engine._build_article_prompt(row))
+            self.assertNotIn("TAIL_MARKER", engine._build_article_prompt(row))
+            long_row = {**row, "abstract": full_text}
+            self.assertLess(len(engine._build_article_prompt(long_row)), 10000)
+
+    def test_ollama_deep_read_keeps_fulltext_in_all_contexts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            engine = AnalysisEngine(self._prepare_root(tmpdir))
+            engine.provider = "ollama_api"
+            text = "Introduction\n" + "evidence " * 4000 + "MIDDLE_MARKER " + "result " * 4000 + "TAIL_MARKER"
+            self.assertEqual(engine._ollama_deep_read_final_context_v2(text), text)
+            self.assertEqual(engine._ollama_deep_read_retry_context(text, max_chars=9000), text)
+            self.assertEqual(engine._ollama_deep_read_final_text(text), text)
+            prompt = engine._build_ollama_deep_read_evidence_retry_prompt_v2({"title": "Example"}, text, None)
+            self.assertIn("MIDDLE_MARKER", prompt)
+            self.assertIn("TAIL_MARKER", prompt)
 
     def test_usage_limit_raises_recoverable_quota_exception(self) -> None:
         stderr_path = ROOT / "log" / "llm_tmp" / "sample.stderr.log"
@@ -392,7 +432,7 @@ class LLMProviderResolutionTest(unittest.TestCase):
             self.assertIn("事件/磁暴", analysis.tags)
             self.assertEqual(analysis.supplement, "")
 
-    def test_ollama_article_invalid_json_retries_with_short_prompt(self) -> None:
+    def test_ollama_article_invalid_json_retries_without_dropping_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = self._prepare_root(tmpdir)
             engine = AnalysisEngine(root)
@@ -450,7 +490,7 @@ class LLMProviderResolutionTest(unittest.TestCase):
                 analysis = engine.analyze_article(row, 0)
 
             self.assertEqual(analysis.chinese_title, "太阳风耦合研究")
-            self.assertLess(len(retry.call_args.args[0]), 5000)
+            self.assertIn(row["abstract"].strip(), retry.call_args.args[0])
 
     def test_run_ollama_structured_posts_schema_and_records_usage(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -591,6 +631,7 @@ class LLMProviderResolutionTest(unittest.TestCase):
             engine.provider = "ollama_api"
             engine.config["provider"] = "ollama_api"
             engine.config["ollama_api"]["deep_read_quality_mode"] = True
+            engine.config["ollama_api"]["num_ctx"] = 131072  # isolate quality stages; chunk coverage tested separately
             calls: list[tuple[str, str]] = []
             dense = "这条判断包含具体对象、方法、证据边界和后续复核要求。" * 80
 
@@ -666,10 +707,10 @@ class LLMProviderResolutionTest(unittest.TestCase):
                 "4. Conclusions\nThe conclusion states the boundary."
             )
 
-            self.assertIn("摘要/引言", context)
-            self.assertIn("方法/数据", context)
-            self.assertIn("结果/讨论", context)
-            self.assertIn("结论/总结", context)
+            self.assertIn("1. Introduction", context)
+            self.assertIn("2. Data and Methods", context)
+            self.assertIn("3. Results", context)
+            self.assertIn("4. Conclusions", context)
             self.assertIn("research gap", context)
 
     def test_ollama_deep_read_final_context_keeps_ai_method_case_sections(self) -> None:
@@ -690,7 +731,7 @@ class LLMProviderResolutionTest(unittest.TestCase):
                 max_chars=2400,
             )
 
-            self.assertIn("案例/验证", context)
+            self.assertIn("5. Case studies", context)
             self.assertIn("Kirsch stress concentration", context)
             self.assertIn("cantilever beam XAI", context)
             self.assertIn("sensitivity analysis", context)

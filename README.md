@@ -48,7 +48,7 @@ ScienceMonitor/
 
 推荐环境：
 - macOS 或 Linux
-- Python `3.10+`
+- Python `3.10–3.12`，推荐 `3.12`（当前配置面板依赖 `cgi`，不支持 Python 3.13+）
 - 可联网
 - 可写本地磁盘
 
@@ -58,7 +58,7 @@ ScienceMonitor/
 - OpenRouter 或兼容聚合 API：如果使用 `openrouter_api`
 - Ollama 本地服务：如果使用 `ollama_api`
 - ChatGPT 网页：如果使用人工中转工作流
-- `poppler`：如果系统已安装，项目会优先复用；如果没有，项目会回退到本地 PDF 包装器
+- Homebrew 和 Poppler 均不是必需依赖；项目通过本地 Python 包装器提供 PDF 工具
 
 当前项目不是打包发布形态，没有 `pyproject.toml`。默认通过虚拟环境 + `scripts/requirements/requirements-local.txt` 运行。
 
@@ -81,9 +81,7 @@ PDF 命令行工具优先使用：
 - `pdfinfo`
 - `pdftoppm`
 
-如果系统没有这些命令，[scripts/bootstrap_local_env.sh](scripts/bootstrap_local_env.sh) 会尝试：
-1. 通过 `brew install poppler` 安装
-2. 如果失败，则在 `.venv/bin/` 下安装本地 Python 包装器
+[scripts/bootstrap_local_env.sh](scripts/bootstrap_local_env.sh) 会在 `.venv/bin/` 中生成这三个命令的 Python 包装器，不调用 Homebrew，也不修改系统 PDF 工具。
 
 ## 部署步骤
 
@@ -106,19 +104,24 @@ cd ScienceMonitor
 ./scripts/bootstrap_local_env.sh
 ```
 
-这个脚本会：
-- 创建 `.venv`
-- 升级 `pip`
-- 安装 [scripts/requirements/requirements-local.txt](scripts/requirements/requirements-local.txt)
-- 补齐或包装 PDF 工具
+脚本按以下顺序选择 Python：显式 `PYTHON` → 项目内 `data/runtime/python312/bin/python3` → 已有 `.venv/bin/python` → 兼容的 `python3`。仅接受 Python 3.10–3.12；本机已准备项目内 Python 3.12 副本。
 
-如果你要手动安装，也可以：
+首次部署若没有兼容解释器，应先准备 Python 3.12，再显式指定：
 
 ```bash
-python3 -m venv .venv
-./.venv/bin/python -m pip install --upgrade pip
-./.venv/bin/python -m pip install -r scripts/requirements/requirements-local.txt
+PYTHON=/absolute/path/to/python3.12 ./scripts/bootstrap_local_env.sh
 ```
+
+这个脚本会：
+- 创建 `.venv`，或复用已有的有效环境；损坏的旧环境需先改名备份
+- 仅在项目 `.venv` 中升级 pip 并安装锁定依赖
+- 生成项目 PDF 包装器
+- 将 pip 缓存写入 `tmp/pip-cache`，将 Chromium 安装到 `tmp/playwright-browsers`
+- 安装失败时返回非零状态，便于识别未完成的部署
+
+运行入口会自动设置同一浏览器路径，因此可直接运行 `./scripts/run_science_monitor.sh harness-check --profile ui`。如显式设置 `PLAYWRIGHT_BROWSERS_PATH`，初始化和运行入口都保留该覆盖；使用自定义位置时，两次应设置相同值。直接调用 `.venv/bin/python` 做浏览器测试时，需要自行传入此变量。
+
+`data/runtime/python312` 是本机运行态，不随 Git 分发。复制仓库到新电脑时，不应直接复用旧 `.venv`；应在新电脑重新初始化。脚本不会安装 Homebrew 或修改系统 Python。
 
 ### 3. 配置项目
 
@@ -168,13 +171,13 @@ cp config/local.paths.example.json config/local.paths.json
 
 ### 4. 配置 LLM 后端
 
-当前默认配置是 `codex_local`，见 [config/analysis.json](config/analysis.json)。
+当前默认配置是 `ollama_api`，模型为 `qwen3.8:27b-mxfp8`；`codex_local` 保留为可选后端。见 [config/analysis.json](config/analysis.json)。
 
 可选自动模式：
 - `codex_local`：调用本地 Codex
 - `openai_api`：调用 OpenAI Responses API
 - `openrouter_api`：调用 OpenRouter 或兼容聚合 API
-- `ollama_api`：调用本机 Ollama，例如 `gemma4:26b`
+- `ollama_api`：调用本机 Ollama，例如 `qwen3.8:27b-mxfp8`
 
 人工中转模式：
 - `chatgpt_web_manual`：生成人工中转请求包，由你在 ChatGPT 网页完成分析后再导回结果
@@ -209,7 +212,7 @@ export SCIENCEMONITOR_OPENAI_API_KEY="YOUR_API_KEY"
 如果目标是在本机完全离线运行 LLM 分析，可以使用：
 
 - `provider=ollama_api`
-- `ollama_api.model=gemma4:26b`
+- `ollama_api.model=qwen3.8:27b-mxfp8`
 - 已启动的 Ollama 服务
 
 如果你的目标是“尽量减少 Codex 与 API 消耗”，更推荐直接走人工中转工作流：
@@ -354,9 +357,22 @@ export SCIENCEMONITOR_LOG_ROOT="$HOME/Library/Application Support/ScienceMonitor
 4. 如果没拿到可用全文，则明确返回失败并提示提供 PDF
 
 单篇总结与周报在无 PDF 场景下的策略是：
-1. 优先尝试网页全文
-2. 如果拿不到全文，则退回摘要继续生成
-3. 仅基于摘要生成的单篇总结会显式打上 `#信息来源/仅摘要`
+1. 优先复用全文缓存、读取本地 PDF 或出版社网页正文。
+2. 缺正文时下载已发现的 PDF，再通过 OpenAlex / Semantic Scholar 按 DOI 找公开版本，通过 arXiv 严格匹配题目找预印本。
+3. 校验论文身份和正文结构后，保存到项目 `data/article_source_cache/`、`data/fulltext_pdfs/`；公开副本可能是预印本或作者稿，应核对来源 URL 和版本。
+4. 失败退回摘要并保留 `#信息来源/仅摘要`。失败诊断保存在 `data/fulltext_attempts/`，自动重试冷却24小时。
+5. 后续运行总结或周报时，已有摘要级总结若补到全文，会重新分析并更新；已有全文总结继续复用。补取失败时保留原总结。
+
+只补取来源、不调用模型、不修改输出笔记：
+
+```bash
+./scripts/run_science_monitor.sh fulltext --date 2026-11-11 --window-days 7
+./scripts/run_science_monitor.sh fulltext --doi 10.1029/2026JA035601 --retry
+```
+
+`--doi` 可重复指定；`--retry` 跳过失败冷却，成功全文缓存仍会复用。命令打印逐篇状态，仍有未获取全文的条目时退出码为1。补取之后，下一次总结/周报运行才会更新摘要级笔记；本命令本身不会写 Obsidian 输出。
+
+新增开放版本检索每篇最多尝试6个候选页面/PDF，单请求超时至多8秒，按40秒预算停止发起新请求；它不包含前面的 Crossref 元数据和出版社页面阶段。文件限制沿用25MB下载上限，自动 PDF 最多80页；扫描件或身份不匹配的文档不会标成全文。403、限流或无公开副本仍可能需要你提供有权限下载的 PDF。深读仍可用 `deep-read --pdf`；单篇总结会复用深读写入的全文缓存。
 
 常用命令示例：
 
@@ -447,3 +463,21 @@ export SCIENCEMONITOR_LOG_ROOT="$HOME/Library/Application Support/ScienceMonitor
 5. PDF 工具是否能正常用
 - Harness 审计：`./scripts/run_science_monitor.sh harness-audit`
 - Harness 优化：`./scripts/run_science_monitor.sh harness-optimize`
+
+
+## 周报可靠性与诊断
+
+新周报结论绑定到单篇总结的原始片段，作者引用和链接由程序生成；旧响应中的组外 Paper 编号会使该主题回退。期刊分析按论文去重，统计名称为“窗口内文章数”。现有总结不足时直接说明，不用标签补造发现。
+
+总结运行参数可分别控制复用和摘要升级：
+
+```bash
+./scripts/run_science_monitor.sh report --date 2026-11-16 --no-upgrade-abstract-summaries
+./scripts/run_science_monitor.sh summaries --no-reuse-existing-summaries
+```
+
+默认值在 PROJECT_CONFIG.md 的 `summary_execution` 同步段。关闭升级只影响复用中的摘要笔记；关闭复用会重新走分析流程，有效分析缓存仍可命中。补取失败继续保留旧笔记。来源 API 的 429 遵守 Retry-After；403 先缓存具体 URL，连续同范围拒绝才短暂冷却，其他来源继续尝试。
+
+每次 CLI/面板任务都有 run_id；事件写入有效 log_root 下的 `run_events/`，模型响应诊断在 `model_diagnostics/`。面板分别显示复用/新建/更新/失败、全文/仅摘要/未知，心跳不等于业务进展；样本不足时不提供虚构 ETA。
+
+自动模型容量不足时，全部可用正文按区间分块，保留 `data/analysis_manifests/` 和 `data/analysis_chunks/` 以恢复失败块。这里只承诺已获取文本的输入覆盖，不把拿到 PDF 当作完整分析，也不声称模型一次同时看到了全部原文。输出达到长度限制时明确失败。

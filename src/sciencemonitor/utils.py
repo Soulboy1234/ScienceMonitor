@@ -81,3 +81,10 @@ def first_non_empty(*values: str) -> str:
         if value and value.strip():
             return value.strip()
     return ""
+
+
+def int_value(value: object) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0

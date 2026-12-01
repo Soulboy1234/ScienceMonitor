@@ -1,0 +1,58 @@
+{
+  "provenance": "Observed titles for JANUS, FRB and JENI; other abstracts/titles are synthetic boundary cases.",
+  "cases": [
+    {
+      "doi": "10.5194/angeo-44-1369-2026",
+      "title": "Energetic neutral atom images of the Earth's magnetosphere from the JENI instrument on board the JUICE mission during the lunar and earth gravity assist",
+      "abstract": "",
+      "decision": "include"
+    },
+    {
+      "doi": "10.5194/angeo-44-1331-2026",
+      "title": "Morphological and spectrophotometric exploitation of JANUS LEGA dataset: Langrenus impact crater characterization and evolution of the highland “isthmus” between Mare Fecunditatis and Mare Tranquillitatis",
+      "abstract": "",
+      "decision": "exclude"
+    },
+    {
+      "doi": "10.3847/1538-4357/aeb6a9",
+      "title": "The Role of Scintillation in Detecting H I Absorption in FRB Spectra",
+      "abstract": "",
+      "decision": "exclude"
+    },
+    {
+      "title": "Solar wind interaction with the Martian magnetosphere",
+      "abstract": "Global hybrid simulations of ion escape.",
+      "decision": "include"
+    },
+    {
+      "title": "GNSS ionospheric scintillation during a geomagnetic storm",
+      "abstract": "Total electron content disturbances.",
+      "decision": "include"
+    },
+    {
+      "title": "Thermospheric density and satellite drag",
+      "abstract": "Orbit decay during a geomagnetic storm.",
+      "decision": "include"
+    },
+    {
+      "title": "Using pulsar timing to probe the terrestrial ionosphere",
+      "abstract": "Ionospheric plasma measurements.",
+      "decision": "include"
+    },
+    {
+      "title": "Ionospheric disturbances during a lunar mission",
+      "abstract": "Rocket launch perturbs the terrestrial ionosphere.",
+      "decision": "include"
+    },
+    {
+      "title": "FRB radio emission",
+      "abstract": "The terrestrial ionosphere is unrelated to this study of galactic sources.",
+      "decision": "exclude"
+    },
+    {
+      "title": "Prediction of operational performance",
+      "abstract": "",
+      "decision": "uncertain"
+    }
+  ]
+}

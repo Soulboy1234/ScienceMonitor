@@ -9,8 +9,9 @@ from urllib.parse import urlencode
 
 from .analysis_providers import ALL_PROVIDER_LABELS, automatic_provider_choices
 from .chatgpt_web_manual import ManualRequestStatus
+from .prompt_assets import render_inline_asset
 from .config import config_ui_state_path, formal_tags_markdown_path, pending_tags_markdown_path
-from .config_ui_result_cards import render_deep_read_status_card, render_latest_result_card, render_weekly_report_status_card
+from .config_ui_result_cards import render_summary_upgrade_option, render_deep_read_status_card, render_latest_result_card, render_weekly_report_status_card
 
 
 def render_sidebar(project: Path, runtime: dict, analysis: dict, paths: dict, doctor: dict, nav_items: list[tuple[str, str]], ui_state: dict | None = None) -> str:
@@ -73,17 +74,6 @@ def _sidebar_runtime_status(ui_state: dict, manual_pending: int) -> tuple[str, s
         suffix = "个请求待导入" if manual_pending > 1 else "个请求待导入"
         return "人工中转待处理", f"当前有 {manual_pending} {suffix}。"
     return "当前无运行任务", "没有正在执行的后台任务。"
-
-
-def _active_task_text(ui_state: dict) -> str:
-    active_task = ui_state.get("active_task", {})
-    if not isinstance(active_task, dict) or not active_task:
-        return "当前无运行任务"
-    label = str(active_task.get("label", "任务") or "任务")
-    step = str(active_task.get("step", "") or "")
-    if step:
-        return f"{label} · {step}"
-    return label
 
 
 def render_topbar() -> str:
@@ -192,40 +182,22 @@ def render_weekly_report_view(project: Path, runtime: dict, status: dict[str, st
         f'<div class="text-group"><strong>{html.escape(str(group.get("label", "")))}</strong><div class="plain-text-list">{html.escape(chr(10).join(group.get("items", [])))}</div></div>'
         for group in journal_groups
     ) or '<p class="muted">当前没有期刊配置。</p>'
-    return f"""
-      <section class="view" data-view="weekly-report">
-        <div class="section-grid fixed-layout equal-height weekly-report-grid">
-          <form class="card span-9 card-fill weekly-report-form-card" data-ui-panel="weekly-report-form" method="post" action="{html.escape(_post_action('/run-report', ui_token))}">
-            {_token_input(ui_token)}
-            <h4>周报生成参数</h4>
-            <div class="form-stack">
-              <div class="row">
-                {_date_input("report_date", date.today().isoformat(), "报告日期", "这是本次周报的目标日期。程序会把它当作统计锚点，决定向前回看哪些文献；改到更早的日期，生成的周报会回到更早的观察窗口。")}
-                {_number("report_window_days_run", runtime.get("cli_defaults", {}).get("report_window_days", 7), "统计窗口（天）", "这个参数定义周报统计多少天内的文献。它只在“不先更新再生成”时生效；数字越大，纳入周报的历史文献越多，周报覆盖面更宽。")}
-              </div>
-              <div class="row">
-                {_number("report_update_days_back", runtime.get("cli_defaults", {}).get("daily_days_back", 7), "更新回看天数", "这个参数决定抓取流程向前回看多少天内的新文献。值越大，漏抓风险越低，但抓取范围更广、耗时也更长。")}
-                {_number("report_max_per_source_run", runtime.get("cli_defaults", {}).get("daily_max_per_source", 20), "每源抓取上限", "这个参数限制每个期刊源单次最多抓取多少条候选。值越大，覆盖更全；值越小，运行更快，但可能漏掉高峰期的新文献。")}
-              </div>
-              {_text("report_source_ids", "", "限定期刊 source_ids（可选，逗号分隔）", "这个字段用于临时缩小本次周报的抓取范围。只在“先更新再生成”时生效；填写后，程序只处理指定期刊源，适合做局部测试或专题监测。")}
-              <div class="checks">
-                {_checkbox("run_update_before_report", True, "先更新再生成", "这个开关决定周报是否先执行抓取流程。勾选后，程序会先更新数据库中的最新文献再生成周报；取消勾选则只基于当前数据库已有内容重建周报。")}
-                {_checkbox("report_update_hydrate", runtime.get("cli_defaults", {}).get("update_hydrate", True), "抓取时自动补摘要", "这个开关控制抓取阶段是否主动补全文摘要。勾选后，程序会在元数据缺摘要时尝试用 DOI 或网页补全摘要；这样总结质量通常更好，但抓取会更慢。")}
-                {_checkbox("reuse_existing_summaries", True, "跳过已生成总结", "这个开关控制周报任务是否复用已存在的单篇总结。勾选后，程序会按 DOI 查找现有总结并直接复用，节省 token；取消勾选则强制重做单篇总结，但仍会尽量复用同一输出文件路径。")}
-              </div>
-              <div class="actions">
-                <button type="submit" title="根据当前参数执行周报流程。" data-task-trigger="weekly-report">开始生成周报</button>
-              </div>
-            </div>
-          </form>
-          <div class="card span-3 card-fill weekly-report-journals-card" data-ui-panel="weekly-report-journals">
-            <h4>当前监测期刊</h4>
-            <div class="scroll-fill">{journal_items}</div>
-          </div>
-          {render_weekly_report_status_card(report_job)}
-          {render_latest_result_card(project, "周报最新结果", latest_report, empty_text="当前没有周报结果。", result_key="weekly_report", ui_token=ui_token)}
-        </div>
-      </section>"""
+    return render_inline_asset('render_weekly_report_view.html', {
+        'slot_0': html.escape(_post_action('/run-report', ui_token)),
+        'slot_1': _token_input(ui_token),
+        'slot_2': render_summary_upgrade_option(runtime, _checkbox),
+        'slot_3': _date_input("report_date", date.today().isoformat(), "报告日期", "这是本次周报的目标日期。程序会把它当作统计锚点，决定向前回看哪些文献；改到更早的日期，生成的周报会回到更早的观察窗口。"),
+        'slot_4': _number("report_window_days_run", runtime.get("cli_defaults", {}).get("report_window_days", 7), "统计窗口（天）", "这个参数定义周报统计多少天内的文献。它只在“不先更新再生成”时生效；数字越大，纳入周报的历史文献越多，周报覆盖面更宽。"),
+        'slot_5': _number("report_update_days_back", runtime.get("cli_defaults", {}).get("daily_days_back", 7), "更新回看天数", "这个参数决定抓取流程向前回看多少天内的新文献。值越大，漏抓风险越低，但抓取范围更广、耗时也更长。"),
+        'slot_6': _number("report_max_per_source_run", runtime.get("cli_defaults", {}).get("daily_max_per_source", 20), "每源抓取上限", "这个参数限制每个期刊源单次最多抓取多少条候选。值越大，覆盖更全；值越小，运行更快，但可能漏掉高峰期的新文献。"),
+        'slot_7': _text("report_source_ids", "", "限定期刊 source_ids（可选，逗号分隔）", "这个字段用于临时缩小本次周报的抓取范围。只在“先更新再生成”时生效；填写后，程序只处理指定期刊源，适合做局部测试或专题监测。"),
+        'slot_8': _checkbox("run_update_before_report", True, "先更新再生成", "这个开关决定周报是否先执行抓取流程。勾选后，程序会先更新数据库中的最新文献再生成周报；取消勾选则只基于当前数据库已有内容重建周报。"),
+        'slot_9': _checkbox("report_update_hydrate", runtime.get("cli_defaults", {}).get("update_hydrate", True), "抓取时自动补摘要", "这个开关控制抓取阶段是否主动补全文摘要。勾选后，程序会在元数据缺摘要时尝试用 DOI 或网页补全摘要；这样总结质量通常更好，但抓取会更慢。"),
+        'slot_10': _checkbox("reuse_existing_summaries", runtime.get("summary_execution", {}).get("reuse_existing_summaries", True), "跳过已生成总结", "这个开关控制周报任务是否复用已存在的单篇总结。勾选后，程序会按 DOI 查找现有总结并直接复用，节省 token；取消勾选则强制重做单篇总结，但仍会尽量复用同一输出文件路径。"),
+        'slot_11': journal_items,
+        'slot_12': render_weekly_report_status_card(report_job),
+        'slot_13': render_latest_result_card(project, "周报最新结果", latest_report, empty_text="当前没有周报结果。", result_key="weekly_report", ui_token=ui_token),
+    })
 
 
 def render_deep_read_view(project: Path, runtime: dict, paths: dict, status: dict[str, str], ui_state: dict, *, ui_token: str = "") -> str:
@@ -242,57 +214,29 @@ def render_deep_read_view(project: Path, runtime: dict, paths: dict, status: dic
     status_alert = _render_action_status_alert(status, title_prefixes=("深度解读", "批量深度解读"), ui_token=ui_token)
     deep_read_job = ui_state.get("deep_read_job", {})
     page_limit_label = _display_pdf_page_limit(runtime.get("deep_read", {}).get("pdf_page_limit", 40))
-    return f"""
-      <section class="view" data-view="deep-read">
-        <div class="section-grid fixed-layout">
-          {status_alert}
-          {render_deep_read_status_card(deep_read_job)}
-          <form class="card span-12" data-ui-panel="deep-read-single" method="post" action="{html.escape(_post_action('/run-deep-read', ui_token))}" enctype="multipart/form-data">
-            {_token_input(ui_token)}
-            <h4>深度解读任务面板</h4>
-            <div class="form-stack">
-              {_file_input("deep_read_pdf", "deep_read_pdf", "拖拽或选择 PDF", "这是深度解读最可靠的输入材料。上传 PDF 后，程序会优先基于全文组织解读；如果不提供，系统只能做简单网页定位，拿不到全文时会要求补 PDF。")}
-              {_text("deep_read_pdf_path", "", "或填写本地 PDF 路径（可选）", "这个字段和上传 PDF 作用相同，适用于文件已在本机磁盘的情况。填写后程序会直接读取该路径，避免重复上传。")}
-              <div class="row">
-                {_text("deep_read_doi", "", "DOI（可选）", "DOI 是论文的稳定标识。程序会把它作为定位线索，用于网页搜索和元数据补全；但仅有 DOI 不能保证一定拿到全文。")}
-                {_text("deep_read_title", "", "论文题目（可选）", "题目用于辅助定位论文和标注输出结果。在没有 DOI 时尤其重要；题目越准确，搜索和人工中转的命中率越高。")}
-              </div>
-              <div class="row">
-                {_text("deep_read_journal", "", "期刊名（可选）", "期刊名用于缩小定位范围，并改善输出标题和引用信息。填写缩写或正式刊名都可以。")}
-                {_text("deep_read_url", "", "落地页 URL（可选）", "如果你已经知道论文网页地址，填这里可以直接减少搜索步骤。程序会优先使用这个地址做定位。")}
-              </div>
-              {_number("deep_read_pdf_page_limit", runtime.get("deep_read", {}).get("pdf_page_limit", 40), "PDF 最多读取页数（0 = 全部）", "这个参数控制本次深度解读最多读取多少页 PDF。0 表示读完整篇；值越大，覆盖越完整，但全文抽取和后续分析更慢。")}
-              <div class="actions">
-                <button type="submit" title="按当前输入生成一篇深度解读。" data-task-trigger="deep-read">开始深度解读</button>
-              </div>
-            </div>
-          </form>
-          <form class="card span-12" data-ui-panel="deep-read-folder" method="post" action="{html.escape(_post_action('/run-deep-read-folder', ui_token))}" enctype="multipart/form-data">
-            {_token_input(ui_token)}
-            <h4>PDF 文件夹批量深度解读</h4>
-            <div class="form-stack">
-              {_directory_input("deep_read_pdf_folder_uploads", "deep_read_pdf_folder_uploads", "选择或拖拽 PDF 文件夹", "这里用于从浏览器直接选择或拖拽一个 PDF 文件夹；提交后文件会先进入本地临时目录，再按批量深度解读流程处理。")}
-              {_text("deep_read_pdf_folder_path", "", "PDF 文件夹路径", "这个字段用于批量深度解读。程序会按文件名顺序处理该文件夹内的 PDF，每篇仍走单篇深度解读、标签审核和报告格式审核；路径越大，运行时间和模型消耗越高。")}
-              <div class="row">
-                {_number("deep_read_folder_pdf_page_limit", runtime.get("deep_read", {}).get("pdf_page_limit", 40), "PDF 最多读取页数（0 = 全部）", "这个参数只影响本次文件夹批处理。0 表示每篇都读完整篇；如果 PDF 很长，设定页数可以缩短抽取和分析时间，但可能损失正文信息。")}
-                {_checkbox("deep_read_pdf_folder_recursive", False, "包含子文件夹", "勾选后会递归扫描所有子文件夹中的 PDF；不勾选时只处理当前文件夹第一层，避免误扫归档大目录。")}
-              </div>
-              <div class="actions">
-                <button type="submit" title="按文件名顺序批量生成深度解读。" data-task-trigger="deep-read-folder">开始批量深度解读</button>
-              </div>
-            </div>
-          </form>
-          <div class="card span-12" data-ui-panel="deep-read-stats">
-            <h4>深度解读文章数量统计</h4>
-            <div class="info-lines">
-              <div class="info-line"><strong>已生成深度解读</strong><span>{int(ui_state.get("counts", {}).get("deep_reads", 0) or 0)} 篇</span></div>
-              <div class="info-line"><strong>当前 PDF 页数限制</strong><span>{html.escape(page_limit_label)}</span></div>
-              <div class="info-line"><strong>路径说明</strong><span>{html.escape(local_hint)}</span></div>
-            </div>
-          </div>
-          {render_latest_result_card(project, "最新深度解读报告", latest_deep_read, empty_text="当前没有深度解读结果。", result_key="deep_read", ui_token=ui_token)}
-        </div>
-      </section>"""
+    return render_inline_asset('render_deep_read_view.html', {
+        'slot_0': status_alert,
+        'slot_1': render_deep_read_status_card(deep_read_job),
+        'slot_2': html.escape(_post_action('/run-deep-read', ui_token)),
+        'slot_3': _token_input(ui_token),
+        'slot_4': _file_input("deep_read_pdf", "deep_read_pdf", "拖拽或选择 PDF", "这是深度解读最可靠的输入材料。上传 PDF 后，程序会优先基于全文组织解读；如果不提供，系统只能做简单网页定位，拿不到全文时会要求补 PDF。"),
+        'slot_5': _text("deep_read_pdf_path", "", "或填写本地 PDF 路径（可选）", "这个字段和上传 PDF 作用相同，适用于文件已在本机磁盘的情况。填写后程序会直接读取该路径，避免重复上传。"),
+        'slot_6': _text("deep_read_doi", "", "DOI（可选）", "DOI 是论文的稳定标识。程序会把它作为定位线索，用于网页搜索和元数据补全；但仅有 DOI 不能保证一定拿到全文。"),
+        'slot_7': _text("deep_read_title", "", "论文题目（可选）", "题目用于辅助定位论文和标注输出结果。在没有 DOI 时尤其重要；题目越准确，搜索和人工中转的命中率越高。"),
+        'slot_8': _text("deep_read_journal", "", "期刊名（可选）", "期刊名用于缩小定位范围，并改善输出标题和引用信息。填写缩写或正式刊名都可以。"),
+        'slot_9': _text("deep_read_url", "", "落地页 URL（可选）", "如果你已经知道论文网页地址，填这里可以直接减少搜索步骤。程序会优先使用这个地址做定位。"),
+        'slot_10': _number("deep_read_pdf_page_limit", runtime.get("deep_read", {}).get("pdf_page_limit", 40), "PDF 最多读取页数（0 = 全部）", "这个参数控制本次深度解读最多读取多少页 PDF。0 表示读完整篇；值越大，覆盖越完整，但全文抽取和后续分析更慢。"),
+        'slot_11': html.escape(_post_action('/run-deep-read-folder', ui_token)),
+        'slot_12': _token_input(ui_token),
+        'slot_13': _directory_input("deep_read_pdf_folder_uploads", "deep_read_pdf_folder_uploads", "选择或拖拽 PDF 文件夹", "这里用于从浏览器直接选择或拖拽一个 PDF 文件夹；提交后文件会先进入本地临时目录，再按批量深度解读流程处理。"),
+        'slot_14': _text("deep_read_pdf_folder_path", "", "PDF 文件夹路径", "这个字段用于批量深度解读。程序会按文件名顺序处理该文件夹内的 PDF，每篇仍走单篇深度解读、标签审核和报告格式审核；路径越大，运行时间和模型消耗越高。"),
+        'slot_15': _number("deep_read_folder_pdf_page_limit", runtime.get("deep_read", {}).get("pdf_page_limit", 40), "PDF 最多读取页数（0 = 全部）", "这个参数只影响本次文件夹批处理。0 表示每篇都读完整篇；如果 PDF 很长，设定页数可以缩短抽取和分析时间，但可能损失正文信息。"),
+        'slot_16': _checkbox("deep_read_pdf_folder_recursive", False, "包含子文件夹", "勾选后会递归扫描所有子文件夹中的 PDF；不勾选时只处理当前文件夹第一层，避免误扫归档大目录。"),
+        'slot_17': int(ui_state.get("counts", {}).get("deep_reads", 0) or 0),
+        'slot_18': html.escape(page_limit_label),
+        'slot_19': html.escape(local_hint),
+        'slot_20': render_latest_result_card(project, "最新深度解读报告", latest_deep_read, empty_text="当前没有深度解读结果。", result_key="deep_read", ui_token=ui_token),
+    })
 
 
 def render_manual_view(project: Path, status: dict[str, str], manual_requests: list[ManualRequestStatus], ui_state: dict, *, ui_token: str = "") -> str:
@@ -303,47 +247,23 @@ def render_manual_view(project: Path, status: dict[str, str], manual_requests: l
         f"<li>{html.escape(item.display_label)}</li>" for item in manual_requests[:3]
     ) or "<li>当前没有人工中转活动。</li>"
     prompt_actions = _render_prompt_actions(prompt_path, ui_token=ui_token)
-    return f"""
-      <section class="view" data-view="manual-llm">
-        <div class="section-grid fixed-layout">
-          <div class="card span-12" data-ui-panel="manual-activity">
-            <h4>人工中转最近活动</h4>
-            <ul class="activity-list compact">{request_items}</ul>
-          </div>
-          <form class="card span-12" data-ui-panel="manual-create" method="post" action="{html.escape(_post_action('/manual-llm-create', ui_token))}">
-            {_token_input(ui_token)}
-            <h4>请求生成面板</h4>
-            <div class="form-stack">
-              {_select("manual_create_kind", "article_summary", [("article_summary", "文章总结"), ("deep_read", "深度解读")], "任务类型", "这个字段决定程序要生成哪种人工中转请求。选“文章总结”会生成轻量分析 prompt；选“深度解读”会生成更长、更强调方法和证据的 prompt。")}
-              <div class="row">
-                {_text("manual_create_title", "", "论文题目（可选）", "题目是人工中转请求最直接的定位信息。程序会用它生成 `prompt.md`、请求标签和结果标题；题目越准确，网页端定位越稳定。")}
-                {_text("manual_create_doi", "", "DOI（可选）", "DOI 会写进请求文件，供网页端模型直接检索论文。提供 DOI 通常能降低定位歧义。")}
-              </div>
-              <div class="row">
-                {_text("manual_create_journal", "", "期刊缩写 / 名称（可选）", "期刊信息用于进一步限定请求上下文，减少重名论文或同题材料带来的干扰。")}
-                {_text("manual_create_url", "", "网页 URL（可选）", "如果你已经知道落地页，把它写进请求能减少网页端模型自行搜索的工作量。")}
-              </div>
-              <div class="actions">
-                <button type="submit" title="生成 prompt.md、request.md 和 metadata.json。" data-task-trigger="manual-create">生成请求文件</button>
-                {prompt_actions}
-              </div>
-            </div>
-            {_render_prompt_preview_card(prompt_path, prompt_preview)}
-          </form>
-          <form class="card span-12" data-ui-panel="manual-import" method="post" action="{html.escape(_post_action('/manual-llm-import-upload', ui_token))}" enctype="multipart/form-data">
-            {_token_input(ui_token)}
-            <h4>ChatGPT 响应文件解读面板</h4>
-            <div class="form-stack">
-              {_file_input("manual_response_upload", "manual_response_upload", "拖拽或上传 ChatGPT 返回的 JSON 文件", "这里接收网页端生成的 JSON 响应文件。程序会解析其中的结构化结果，自动继续完成文章总结或深度解读。", accept=".json,application/json")}
-              {_text("manual_request_id", "", "request_id（仅在自动识别失败时填写）", "这个字段是人工中转任务的内部关联键。正常情况下程序会自动识别；只有文件名或 JSON 内容无法匹配时，才需要手动填写。")}
-              <div class="actions">
-                <button type="submit" title="导入 JSON 并自动继续生成对应结果。" data-task-trigger="manual-import">解读响应文件</button>
-              </div>
-            </div>
-          </form>
-          {render_latest_result_card(project, "通过响应文件生成的最新结果", latest_manual_result, empty_text="当前没有人工中转生成结果。", result_key="manual_result", ui_token=ui_token)}
-        </div>
-      </section>"""
+    return render_inline_asset('render_manual_view.html', {
+        'slot_0': request_items,
+        'slot_1': html.escape(_post_action('/manual-llm-create', ui_token)),
+        'slot_2': _token_input(ui_token),
+        'slot_3': _select("manual_create_kind", "article_summary", [("article_summary", "文章总结"), ("deep_read", "深度解读")], "任务类型", "这个字段决定程序要生成哪种人工中转请求。选“文章总结”会生成轻量分析 prompt；选“深度解读”会生成更长、更强调方法和证据的 prompt。"),
+        'slot_4': _text("manual_create_title", "", "论文题目（可选）", "题目是人工中转请求最直接的定位信息。程序会用它生成 `prompt.md`、请求标签和结果标题；题目越准确，网页端定位越稳定。"),
+        'slot_5': _text("manual_create_doi", "", "DOI（可选）", "DOI 会写进请求文件，供网页端模型直接检索论文。提供 DOI 通常能降低定位歧义。"),
+        'slot_6': _text("manual_create_journal", "", "期刊缩写 / 名称（可选）", "期刊信息用于进一步限定请求上下文，减少重名论文或同题材料带来的干扰。"),
+        'slot_7': _text("manual_create_url", "", "网页 URL（可选）", "如果你已经知道落地页，把它写进请求能减少网页端模型自行搜索的工作量。"),
+        'slot_8': prompt_actions,
+        'slot_9': _render_prompt_preview_card(prompt_path, prompt_preview),
+        'slot_10': html.escape(_post_action('/manual-llm-import-upload', ui_token)),
+        'slot_11': _token_input(ui_token),
+        'slot_12': _file_input("manual_response_upload", "manual_response_upload", "拖拽或上传 ChatGPT 返回的 JSON 文件", "这里接收网页端生成的 JSON 响应文件。程序会解析其中的结构化结果，自动继续完成文章总结或深度解读。", accept=".json,application/json"),
+        'slot_13': _text("manual_request_id", "", "request_id（仅在自动识别失败时填写）", "这个字段是人工中转任务的内部关联键。正常情况下程序会自动识别；只有文件名或 JSON 内容无法匹配时，才需要手动填写。"),
+        'slot_14': render_latest_result_card(project, "通过响应文件生成的最新结果", latest_manual_result, empty_text="当前没有人工中转生成结果。", result_key="manual_result", ui_token=ui_token),
+    })
 
 
 def render_settings_view(project: Path, runtime: dict, analysis: dict, paths: dict, *, ui_token: str = "") -> str:
@@ -374,64 +294,41 @@ def _render_llm_settings_card(analysis: dict, provider: str, *, span: str = "spa
     openai_class = "provider-only active" if provider == "openai_api" else "provider-only"
     openrouter_class = "provider-only active" if provider == "openrouter_api" else "provider-only"
     ollama_class = "provider-only active" if provider == "ollama_api" else "provider-only"
-    return f"""
-            <div class="card {span}" data-ui-panel="provider-settings">
-              <h4>分析后端与服务</h4>
-              <div class="form-stack">
-                {_select("provider", provider, automatic_provider_choices(), "分析后端", "这是项目默认使用的自动分析后端。它决定单篇总结、周报和深度解读优先调用哪类模型服务；切换后会改变程序走本地 Codex、OpenAI API、OpenRouter API 或 Ollama 本地服务。", extra_attrs='data-provider-select')}
-                <div class="{codex_class}" data-provider-only="codex_local">
-                  <div class="form-stack">
-                    {_text("codex_model", analysis.get("codex_local", {}).get("model", ""), "Codex 模型名（留空则使用本机默认）", "这个字段指定本地 Codex 调用的模型名。留空时程序使用本机默认模型；填具体模型名时，会把后续自动分析固定到该模型。")}
-                    {_text("codex_executable", analysis.get("codex_local", {}).get("executable", ""), "codex 可执行文件路径（可留空）", "这个字段指定 `codex` 可执行文件位置。正常情况下程序会自动发现；只有自动发现失败时，才需要手动填路径。")}
-                    <div class="row">
-                      {_select("codex_sandbox", analysis.get("codex_local", {}).get("sandbox", "read-only"), [("read-only", "read-only"), ("workspace-write", "workspace-write"), ("danger-full-access", "danger-full-access")], "Codex sandbox", "这个字段只控制 ScienceMonitor 启动的 `codex exec` 子进程权限，不控制 ScienceMonitor 主程序写出报告。`read-only` 表示 Codex 分析进程不能主动改项目文件；本项目仍会按输出目录正常写 Markdown、JSON 和日志。")}
-                      {_number("codex_timeout_seconds", analysis.get("codex_local", {}).get("timeout_seconds", 300), "Codex 超时秒数", "这个字段控制单次本地模型分析最多等待多久。值越大，长任务更容易完成；值越小，失败会更快暴露。")}
-                    </div>
-                    <div class="row">
-                      {_select("article_summaries_reasoning_effort", analysis.get("article_summaries", {}).get("reasoning_effort", "medium"), [("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh")], "单篇总结推理强度", "这个字段控制单篇总结调用本地 Codex 时的推理强度。强度越高，理解更深，但 token 和时间消耗更高。")}
-                      {_select("report_reasoning_effort", analysis.get("report", {}).get("reasoning_effort", "medium"), [("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh")], "周报推理强度", "这个字段控制周报生成时的推理强度。提高强度会增加综合归纳能力，但也会增加耗时和消耗。")}
-                    </div>
-                    {_select("deep_reads_reasoning_effort", analysis.get("deep_reads", {}).get("reasoning_effort", "high"), [("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh")], "深度解读推理强度", "这个字段控制深度解读调用本地 Codex 时的分析深度。提高强度通常能提升结构化判断，但会明显增加时间和 token 消耗。")}
-                  </div>
-                </div>
-                <div class="{openai_class}" data-provider-only="openai_api">
-                  <div class="form-stack">
-                    {_text("openai_model", analysis.get("openai_api", {}).get("model", "gpt-5-mini"), "OpenAI 模型名", "这个字段指定通过 OpenAI 接口调用的模型。改成更强模型通常会提升质量，但也会提高成本。")}
-                    {_text("openai_base_url", analysis.get("openai_api", {}).get("base_url", "https://api.openai.com/v1/responses"), "OpenAI base_url", "这个字段定义 OpenAI 兼容接口地址。默认是官方 Responses API；如果你使用代理或兼容层，需要改成对应服务地址。")}
-                    {_text("openai_api_key_env", analysis.get("openai_api", {}).get("api_key_env", "SCIENCEMONITOR_OPENAI_API_KEY"), "API key 环境变量名", "这个字段告诉程序去哪个环境变量里取 API key。优先使用环境变量，可以避免把密钥直接写进项目配置。")}
-                    {_text("openai_api_key", analysis.get("openai_api", {}).get("api_key", ""), "直接写入配置的 API key（不推荐）", "这个字段允许直接把 key 写进本机配置。只有环境变量不可用时才建议使用，因为它的泄露风险更高。")}
-                    {_number("openai_timeout_seconds", analysis.get("openai_api", {}).get("timeout_seconds", 120), "API 超时秒数", "这个字段控制单次 OpenAI API 请求允许等待多久。值越大，长任务成功率更高；值越小，失败暴露更快。")}
-                  </div>
-                </div>
-                <div class="{openrouter_class}" data-provider-only="openrouter_api">
-                  <div class="form-stack">
-                    {_text("openrouter_model", analysis.get("openrouter_api", {}).get("model", "openai/gpt-5-mini"), "OpenRouter 模型名", "这个字段指定通过 OpenRouter 路由的模型标识，例如 `openai/gpt-5-mini`。切换后会改变后续请求实际命中的上游模型。")}
-                    {_text("openrouter_base_url", analysis.get("openrouter_api", {}).get("base_url", "https://openrouter.ai/api/v1/chat/completions"), "OpenRouter base_url", "这个字段定义 OpenRouter 兼容接口地址。默认使用官方地址；如果你走自建代理，需要改成代理地址。")}
-                    {_text("openrouter_api_key_env", analysis.get("openrouter_api", {}).get("api_key_env", "SCIENCEMONITOR_OPENROUTER_API_KEY"), "API key 环境变量名", "这个字段定义程序从哪个环境变量读取 OpenRouter key。优先使用环境变量，便于公开仓库和本机私有密钥分离。")}
-                    {_text("openrouter_api_key", analysis.get("openrouter_api", {}).get("api_key", ""), "直接写入配置的 API key（不推荐）", "这个字段允许把 OpenRouter key 直接写进本机配置。只有环境变量不方便时才建议使用。")}
-                    <div class="row">
-                      {_text("openrouter_site_url", analysis.get("openrouter_api", {}).get("site_url", ""), "HTTP-Referer（可选）", "这个字段会写进请求头的站点来源信息。有些路由会用它做统计、鉴权辅助或配额识别。")}
-                      {_text("openrouter_app_name", analysis.get("openrouter_api", {}).get("app_name", "ScienceMonitor"), "X-Title（可选）", "这个字段会写进请求头的应用名称。它主要用于平台侧识别你的应用来源，不影响分析内容本身。")}
-                    </div>
-                    {_number("openrouter_timeout_seconds", analysis.get("openrouter_api", {}).get("timeout_seconds", 120), "API 超时秒数", "这个字段控制单次 OpenRouter 请求允许等待多久。值越大，更适合长响应；值越小，更适合快速失败和排查。")}
-                  </div>
-                </div>
-                <div class="{ollama_class}" data-provider-only="ollama_api">
-                  <div class="form-stack">
-                    {_text("ollama_model", analysis.get("ollama_api", {}).get("model", "gemma4:26b"), "Ollama 模型名", "这个字段指定本机 Ollama 使用的模型名，例如 `gemma4:26b`。切换后，单篇总结、周报和深度解读都会请求这个本地模型。")}
-                    {_text("ollama_base_url", analysis.get("ollama_api", {}).get("base_url", "http://127.0.0.1:11434/api/chat"), "Ollama base_url", "这个字段定义 Ollama chat API 地址。默认是本机 `/api/chat`；如果 Ollama 运行在其他端口或机器，需要改成对应地址。")}
-                    {_number("ollama_timeout_seconds", analysis.get("ollama_api", {}).get("timeout_seconds", 900), "Ollama 超时秒数", "这个字段控制单次 Ollama 本地请求允许等待多久。本地大模型首 token 和长 JSON 输出可能较慢，建议保留较长超时。")}
-                    <div class="row">
-                      {_number("ollama_num_ctx", analysis.get("ollama_api", {}).get("num_ctx", 32768), "Ollama num_ctx", "这个字段控制 Ollama 单次请求的上下文窗口。深度解读需要读全文，值太小会导致正文被模型内部截断；值越大越占内存，过大可能降低本机稳定性。")}
-                      {_number("ollama_num_predict", analysis.get("ollama_api", {}).get("num_predict", 4096), "Ollama num_predict", "这个字段控制 Ollama 最多生成多少 token。深度解读结构较长，值太小容易输出半截 JSON；值越大越慢，也更占用本机推理资源。")}
-                    </div>
-                    {_number("ollama_deep_read_num_predict", analysis.get("ollama_api", {}).get("deep_read_num_predict", 8192), "Ollama 深度解读 num_predict", "这个字段只覆盖 Ollama 深度解读请求的最大输出 token。它不影响单篇总结、周报、Codex 或其他 API provider。")}
-                    {_text("ollama_keep_alive", analysis.get("ollama_api", {}).get("keep_alive", 0), "Ollama keep_alive", "这个字段控制 Ollama 在请求结束后保留模型内存多久。填 `0` 表示每篇文章生成后立即卸载模型；留空表示使用 Ollama 默认策略；填 `5m` 表示保留 5 分钟；填 `-1` 表示尽量常驻内存。它不控制对话历史，本项目每篇文章本来就是单独请求。")}
-                    {_checkbox("ollama_deep_read_quality_mode", bool(analysis.get("ollama_api", {}).get("deep_read_quality_mode", True)), "深度解读质量模式", "这个开关只影响 Ollama 深度解读。开启后，程序会先用全文做一次证据预分析，再生成最终深度解读，以提高接近 Codex 的内容完整度；单篇摘要总结不会因此强行读取全文。")}
-                  </div>
-                </div>
-              </div>
-            </div>"""
+    return render_inline_asset('render_llm_settings_card.html', {
+        'slot_0': span,
+        'slot_1': _select("provider", provider, automatic_provider_choices(), "分析后端", "这是项目默认使用的自动分析后端。它决定单篇总结、周报和深度解读优先调用哪类模型服务；切换后会改变程序走本地 Codex、OpenAI API、OpenRouter API 或 Ollama 本地服务。", extra_attrs='data-provider-select'),
+        'slot_2': codex_class,
+        'slot_3': _text("codex_model", analysis.get("codex_local", {}).get("model", ""), "Codex 模型名（留空则使用本机默认）", "这个字段指定本地 Codex 调用的模型名。留空时程序使用本机默认模型；填具体模型名时，会把后续自动分析固定到该模型。"),
+        'slot_4': _text("codex_executable", analysis.get("codex_local", {}).get("executable", ""), "codex 可执行文件路径（可留空）", "这个字段指定 `codex` 可执行文件位置。正常情况下程序会自动发现；只有自动发现失败时，才需要手动填路径。"),
+        'slot_5': _select("codex_sandbox", analysis.get("codex_local", {}).get("sandbox", "read-only"), [("read-only", "read-only"), ("workspace-write", "workspace-write"), ("danger-full-access", "danger-full-access")], "Codex sandbox", "这个字段只控制 ScienceMonitor 启动的 `codex exec` 子进程权限，不控制 ScienceMonitor 主程序写出报告。`read-only` 表示 Codex 分析进程不能主动改项目文件；本项目仍会按输出目录正常写 Markdown、JSON 和日志。"),
+        'slot_6': _number("codex_timeout_seconds", analysis.get("codex_local", {}).get("timeout_seconds", 300), "Codex 超时秒数", "这个字段控制单次本地模型分析最多等待多久。值越大，长任务更容易完成；值越小，失败会更快暴露。"),
+        'slot_7': _select("article_summaries_reasoning_effort", analysis.get("article_summaries", {}).get("reasoning_effort", "medium"), [("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh")], "单篇总结推理强度", "这个字段控制单篇总结调用本地 Codex 时的推理强度。强度越高，理解更深，但 token 和时间消耗更高。"),
+        'slot_8': _select("report_reasoning_effort", analysis.get("report", {}).get("reasoning_effort", "medium"), [("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh")], "周报推理强度", "这个字段控制周报生成时的推理强度。提高强度会增加综合归纳能力，但也会增加耗时和消耗。"),
+        'slot_9': _select("deep_reads_reasoning_effort", analysis.get("deep_reads", {}).get("reasoning_effort", "high"), [("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh")], "深度解读推理强度", "这个字段控制深度解读调用本地 Codex 时的分析深度。提高强度通常能提升结构化判断，但会明显增加时间和 token 消耗。"),
+        'slot_10': openai_class,
+        'slot_11': _text("openai_model", analysis.get("openai_api", {}).get("model", "gpt-5-mini"), "OpenAI 模型名", "这个字段指定通过 OpenAI 接口调用的模型。改成更强模型通常会提升质量，但也会提高成本。"),
+        'slot_12': _text("openai_base_url", analysis.get("openai_api", {}).get("base_url", "https://api.openai.com/v1/responses"), "OpenAI base_url", "这个字段定义 OpenAI 兼容接口地址。默认是官方 Responses API；如果你使用代理或兼容层，需要改成对应服务地址。"),
+        'slot_13': _text("openai_api_key_env", analysis.get("openai_api", {}).get("api_key_env", "SCIENCEMONITOR_OPENAI_API_KEY"), "API key 环境变量名", "这个字段告诉程序去哪个环境变量里取 API key。优先使用环境变量，可以避免把密钥直接写进项目配置。"),
+        'slot_14': _text("openai_api_key", analysis.get("openai_api", {}).get("api_key", ""), "直接写入配置的 API key（不推荐）", "这个字段允许直接把 key 写进本机配置。只有环境变量不可用时才建议使用，因为它的泄露风险更高。"),
+        'slot_15': _number("openai_timeout_seconds", analysis.get("openai_api", {}).get("timeout_seconds", 120), "API 超时秒数", "这个字段控制单次 OpenAI API 请求允许等待多久。值越大，长任务成功率更高；值越小，失败暴露更快。"),
+        'slot_16': openrouter_class,
+        'slot_17': _text("openrouter_model", analysis.get("openrouter_api", {}).get("model", "openai/gpt-5-mini"), "OpenRouter 模型名", "这个字段指定通过 OpenRouter 路由的模型标识，例如 `openai/gpt-5-mini`。切换后会改变后续请求实际命中的上游模型。"),
+        'slot_18': _text("openrouter_base_url", analysis.get("openrouter_api", {}).get("base_url", "https://openrouter.ai/api/v1/chat/completions"), "OpenRouter base_url", "这个字段定义 OpenRouter 兼容接口地址。默认使用官方地址；如果你走自建代理，需要改成代理地址。"),
+        'slot_19': _text("openrouter_api_key_env", analysis.get("openrouter_api", {}).get("api_key_env", "SCIENCEMONITOR_OPENROUTER_API_KEY"), "API key 环境变量名", "这个字段定义程序从哪个环境变量读取 OpenRouter key。优先使用环境变量，便于公开仓库和本机私有密钥分离。"),
+        'slot_20': _text("openrouter_api_key", analysis.get("openrouter_api", {}).get("api_key", ""), "直接写入配置的 API key（不推荐）", "这个字段允许把 OpenRouter key 直接写进本机配置。只有环境变量不方便时才建议使用。"),
+        'slot_21': _text("openrouter_site_url", analysis.get("openrouter_api", {}).get("site_url", ""), "HTTP-Referer（可选）", "这个字段会写进请求头的站点来源信息。有些路由会用它做统计、鉴权辅助或配额识别。"),
+        'slot_22': _text("openrouter_app_name", analysis.get("openrouter_api", {}).get("app_name", "ScienceMonitor"), "X-Title（可选）", "这个字段会写进请求头的应用名称。它主要用于平台侧识别你的应用来源，不影响分析内容本身。"),
+        'slot_23': _number("openrouter_timeout_seconds", analysis.get("openrouter_api", {}).get("timeout_seconds", 120), "API 超时秒数", "这个字段控制单次 OpenRouter 请求允许等待多久。值越大，更适合长响应；值越小，更适合快速失败和排查。"),
+        'slot_24': ollama_class,
+        'slot_25': _text("ollama_model", analysis.get("ollama_api", {}).get("model", "gemma4:26b"), "Ollama 模型名", "这个字段指定本机 Ollama 使用的模型名，例如 `gemma4:26b`。切换后，单篇总结、周报和深度解读都会请求这个本地模型。"),
+        'slot_26': _text("ollama_base_url", analysis.get("ollama_api", {}).get("base_url", "http://127.0.0.1:11434/api/chat"), "Ollama base_url", "这个字段定义 Ollama chat API 地址。默认是本机 `/api/chat`；如果 Ollama 运行在其他端口或机器，需要改成对应地址。"),
+        'slot_27': _number("ollama_timeout_seconds", analysis.get("ollama_api", {}).get("timeout_seconds", 900), "Ollama 超时秒数", "这个字段控制单次 Ollama 本地请求允许等待多久。本地大模型首 token 和长 JSON 输出可能较慢，建议保留较长超时。"),
+        'slot_28': _number("ollama_num_ctx", analysis.get("ollama_api", {}).get("num_ctx", 32768), "Ollama num_ctx", "这个字段控制 Ollama 单次请求的上下文窗口。深度解读需要读全文，值太小会导致正文被模型内部截断；值越大越占内存，过大可能降低本机稳定性。"),
+        'slot_29': _number("ollama_num_predict", analysis.get("ollama_api", {}).get("num_predict", 4096), "Ollama num_predict", "这个字段控制 Ollama 最多生成多少 token。深度解读结构较长，值太小容易输出半截 JSON；值越大越慢，也更占用本机推理资源。"),
+        'slot_30': _number("ollama_deep_read_num_predict", analysis.get("ollama_api", {}).get("deep_read_num_predict", 8192), "Ollama 深度解读 num_predict", "这个字段只覆盖 Ollama 深度解读请求的最大输出 token。它不影响单篇总结、周报、Codex 或其他 API provider。"),
+        'slot_31': _text("ollama_keep_alive", analysis.get("ollama_api", {}).get("keep_alive", 0), "Ollama keep_alive", "这个字段控制 Ollama 在请求结束后保留模型内存多久。填 `0` 表示独立请求后卸载；总结批任务和周报任务内默认保留 5 分钟，任务结束释放（由配置 batch_keep_alive 控制）；留空表示使用 Ollama 默认策略；填 `5m` 表示保留 5 分钟；填 `-1` 表示尽量常驻内存。它不控制对话历史，本项目每篇文章本来就是单独请求。"),
+        'slot_32': _checkbox("ollama_deep_read_quality_mode", bool(analysis.get("ollama_api", {}).get("deep_read_quality_mode", True)), "深度解读质量模式", "这个开关只影响 Ollama 深度解读。开启后，程序会先用全文做一次证据预分析，再生成最终深度解读，以提高接近 Codex 的内容完整度；单篇摘要总结不会因此强行读取全文。"),
+    })
 
 
 def _render_paths_settings_card(paths: dict, *, span: str = "span-4") -> str:
@@ -686,20 +583,6 @@ def _render_prompt_preview_card(prompt_path: str, preview_text: str) -> str:
       </div>"""
 
 
-def _render_status_entry(status: dict[str, str], *, ui_token: str = "") -> str:
-    if not status.get("kind"):
-        return '<div class="log-entry"><strong>最近操作</strong><p>本次加载没有新的操作结果。</p></div>'
-    banner_class = "ok" if status.get("kind") == "ok" else "error"
-    title = html.escape(status.get("title", ""))
-    message = html.escape(status.get("message", ""))
-    details = [f"<p>{message}</p>"] if message else []
-    primary = status.get("path", "").strip()
-    secondary = status.get("extra_path", "").strip()
-    if primary:
-        details.append(f'<p><span class="mono">输出：</span>{_render_file_link(Path(primary), label=Path(primary).name, ui_token=ui_token)}</p>')
-    if secondary:
-        details.append(f'<p><span class="mono">资源：</span>{_render_file_link(Path(secondary), label=Path(secondary).name, ui_token=ui_token)}</p>')
-    return f'<div class="log-entry {banner_class}"><strong>{title}</strong>{"".join(details)}</div>'
 
 
 def _render_prompt_actions(prompt_path: str, *, ui_token: str = "") -> str:
@@ -827,6 +710,7 @@ def _load_text_preview(path_value: str, limit: int = 4000) -> str:
     if len(cleaned) <= limit:
         return cleaned
     return cleaned[:limit].rstrip() + "\n..."
+
 
 
 def _checkbox(name: str, checked: bool, label: str, help_text: str = "") -> str:

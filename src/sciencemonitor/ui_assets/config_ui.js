@@ -107,6 +107,12 @@
     return `${seconds}s`;
   }
 
+  function formatLocalTimestamp(value) {
+    const parsed = new Date(String(value || ""));
+    if (Number.isNaN(parsed.getTime())) return String(value || "");
+    return `${parsed.toLocaleString("zh-CN", { hour12: false })}（本地）`;
+  }
+
   function escapeHtml(value) {
     return String(value || "")
       .replaceAll("&", "&amp;")
@@ -120,6 +126,42 @@
     if (!uiToken) return path;
     const separator = path.includes("?") ? "&" : "?";
     return `${path}${separator}token=${encodeURIComponent(uiToken)}`;
+  }
+
+  function statusMetric(label, value, help) {
+    return { label, value: String(value), help };
+  }
+
+  function renderStatusMetricGroup(title, description, metrics) {
+    if (!metrics.length) return "";
+    const cards = metrics.map((metric) => `
+      <div class="status-metric">
+        <div class="status-metric-head"><span>${escapeHtml(metric.label)}</span><strong>${escapeHtml(metric.value)}</strong></div>
+        <p>${escapeHtml(metric.help)}</p>
+      </div>`).join("");
+    return `
+      <section class="status-metric-group">
+        <div class="status-metric-group-heading"><h4>${escapeHtml(title)}</h4><p>${escapeHtml(description)}</p></div>
+        <div class="status-metric-grid">${cards}</div>
+      </section>`;
+  }
+
+  function renderStatusSplitMetricGroup(title, description, left, right) {
+    const renderColumn = (column) => `
+      <div class="status-metric-column ${escapeHtml(column.tone)}">
+        <div class="status-metric-column-heading"><h5>${escapeHtml(column.title)}</h5><p>${escapeHtml(column.description)}</p></div>
+        <div class="status-metric-grid">${column.metrics.map((metric) => `
+          <div class="status-metric">
+            <div class="status-metric-head"><span>${escapeHtml(metric.label)}</span><strong>${escapeHtml(metric.value)}</strong></div>
+            <p>${escapeHtml(metric.help)}</p>
+          </div>`).join("")}</div>
+      </div>`;
+    if (!left.metrics.length && !right.metrics.length) return "";
+    return `
+      <section class="status-metric-group">
+        <div class="status-metric-group-heading"><h4>${escapeHtml(title)}</h4><p>${escapeHtml(description)}</p></div>
+        <div class="status-metric-columns">${renderColumn(left)}${renderColumn(right)}</div>
+      </section>`;
   }
 
   function renderWeeklyReportStatus(reportJob) {
@@ -137,28 +179,138 @@
       : reportJob.status === "error"
         ? "status-check-item error"
         : "status-check-item";
-    const lines = [];
     const elapsed = formatDuration(reportJob.elapsed_seconds);
-    const estimated = formatDuration(reportJob.estimated_total_seconds);
-    if (elapsed) lines.push(`运行时长：${elapsed}`);
-    if (reportJob.status === "paused_quota") lines.push("状态：等待额度恢复后继续");
-    if (reportJob.status === "paused_timeout") lines.push("状态：本地模型超时，可调整超时后继续");
-    if (estimated) lines.push(`预计总时长：${estimated}`);
-    if (Number(reportJob.fetched_count || 0) > 0) lines.push(`已抓取：${reportJob.fetched_count}`);
-    if (Number(reportJob.kept_count || 0) > 0) lines.push(`已保留：${reportJob.kept_count}`);
-    if (Number(reportJob.paper_count || 0) > 0) lines.push(`周报论文：${reportJob.paper_count}`);
-    if (Number(reportJob.journal_count || 0) > 0) lines.push(`期刊数：${reportJob.journal_count}`);
-    if (Number(reportJob.source_total || 0) > 0) lines.push(`来源进度：${reportJob.source_index || 0}/${reportJob.source_total}`);
-    if (Number(reportJob.summary_total || 0) > 0) lines.push(`单篇总结：${reportJob.summary_completed || 0}/${reportJob.summary_total}`);
-    if (Number(reportJob.summary_skipped || 0) > 0) lines.push(`未完成单篇：${reportJob.summary_skipped}`);
-    if (reportJob.summary_model) lines.push(`模型：${reportJob.summary_model}`);
-    else if (reportJob.summary_provider) lines.push(`后端：${reportJob.summary_provider}`);
-    if (reportJob.summary_provider === "codex_local" && reportJob.summary_reasoning_effort) lines.push(`推理强度：${reportJob.summary_reasoning_effort}`);
-    if (Number(reportJob.summary_avg_tokens || 0) > 0) lines.push(`平均单篇 token：${reportJob.summary_avg_tokens}`);
-    else if (["codex_local", "openai_api", "openrouter_api", "ollama_api"].includes(reportJob.summary_provider) && Number(reportJob.summary_total || 0) > 0 && Number(reportJob.summary_token_samples || 0) === 0) lines.push("平均单篇 token：本次未新调用");
-    const currentSourceHtml = reportJob.stage === "fetching" && reportJob.current_source
-      ? `<p>当前来源：<span class="mono">${escapeHtml(reportJob.current_source)}</span></p>`
+    const counts = reportJob.run_stats || {};
+    const taskMetrics = [];
+    if (elapsed) taskMetrics.push(statusMetric("运行时长", elapsed, "从本次任务启动到当前状态累计经过的时间。"));
+    if (reportJob.status === "paused_quota") taskMetrics.push(statusMetric("暂停原因", "等待额度恢复", "模型额度不足；已完成结果会保留，恢复后可继续。"));
+    if (reportJob.status === "paused_timeout") taskMetrics.push(statusMetric("暂停原因", "本地模型超时", "单次模型调用超过配置时限，可调大超时后继续。"));
+    if (Number(reportJob.source_total || 0) > 0) taskMetrics.push(statusMetric("来源进度", `${reportJob.source_index || 0}/${reportJob.source_total}`, "已处理的期刊来源数 / 本轮计划处理的来源总数，不是论文数量。"));
+    if (reportJob.run_id) taskMetrics.push(statusMetric("运行 ID", reportJob.run_id.slice(0, 12), "本次任务的唯一标识，用于在运行事件日志中定位问题。"));
+    if (reportJob.heartbeat_at) taskMetrics.push(statusMetric("最后心跳", formatLocalTimestamp(reportJob.heartbeat_at), "后台任务最后一次确认仍在工作的本地时间。"));
+
+    const collectionMetrics = [];
+    if (Number(reportJob.fetched_count || 0) > 0) collectionMetrics.push(statusMetric("已抓取", reportJob.fetched_count, "各期刊返回的候选元数据数量，尚未经过最终范围筛选。"));
+    if (Number(reportJob.kept_count || 0) > 0) collectionMetrics.push(statusMetric("已保留", reportJob.kept_count, "候选中通过范围、相关性和去重后写入数据库的论文数量。"));
+    if (Number(reportJob.paper_count || 0) > 0) collectionMetrics.push(statusMetric("周报论文", reportJob.paper_count, "当前统计窗口最终进入周报清单的论文数量。"));
+    if (Number(reportJob.journal_count || 0) > 0) collectionMetrics.push(statusMetric("期刊数", reportJob.journal_count, "当前周报清单实际覆盖的期刊数量。"));
+
+    const summarySuccessMetrics = [];
+    const summaryProblemMetrics = [];
+    if (counts.results) {
+      const reused = Number(counts.results.reused || 0);
+      const created = Number(counts.results.created || 0);
+      const updated = Number(counts.results.updated || 0);
+      const failed = Number(counts.results.failed || 0);
+      const pending = Number(counts.results.pending || 0);
+      summarySuccessMetrics.push(statusMetric("成功完成", reused + created + updated, "互斥结果中复用、新建和更新的总和。"));
+      summarySuccessMetrics.push(statusMetric("其中：复用", reused, "直接使用已有且仍有效的单篇总结，没有重新调用模型。"));
+      summarySuccessMetrics.push(statusMetric("其中：新建", created, "本轮首次生成并写入单篇总结的论文数量。"));
+      summarySuccessMetrics.push(statusMetric("其中：更新", updated, "已有总结因材料升级等原因被本轮重写的论文数量。"));
+      summaryProblemMetrics.push(statusMetric("未成功", failed + pending, "失败与尚未处理完成的论文总和。"));
+      summaryProblemMetrics.push(statusMetric("其中：失败", failed, "本轮未形成可用总结，可能由缺材料或模型分析失败造成。"));
+      summaryProblemMetrics.push(statusMetric("其中：待处理", pending, "尚未到达复用、新建、更新或失败任一终态。"));
+    } else if (Number(reportJob.summary_total || 0) > 0) {
+      summaryProblemMetrics.push(statusMetric("待处理", Math.max(0, Number(reportJob.summary_total || 0) - Number(reportJob.summary_completed || 0)), "尚未到达最终处理结果的论文数量。"));
+    }
+    if (Number(reportJob.summary_skipped || 0) > 0) summaryProblemMetrics.push(statusMetric("失败中：分析未完成", reportJob.summary_skipped, "已有可分析材料，但单篇模型分析或校验未成功完成；它是“失败”的子集。"));
+
+    const materialSuccessMetrics = [];
+    const materialProblemMetrics = [];
+    if (counts.sources) {
+      const fullText = Number(counts.sources.full_text || 0);
+      const abstract = Number(counts.sources.abstract || 0);
+      const missing = Number(counts.sources.missing || 0);
+      const unknownSource = Number(counts.sources.unknown || 0);
+      materialSuccessMetrics.push(statusMetric("材料可用", fullText + abstract, "全文和仅摘要的总和；两者是材料来源的互斥分项。"));
+      materialSuccessMetrics.push(statusMetric("其中：全文", fullText, "找到并使用了通过正文质量检查的全文材料。"));
+      materialSuccessMetrics.push(statusMetric("其中：仅摘要", abstract, "没有可用全文，本轮只依据摘要生成或复用总结。"));
+      materialProblemMetrics.push(statusMetric("材料异常", missing + unknownSource, "缺材料和来源未知的总和。"));
+      materialProblemMetrics.push(statusMetric("其中：缺材料", missing, "既没有可用全文，也没有足以分析的摘要。"));
+      materialProblemMetrics.push(statusMetric("其中：来源未知", unknownSource, "旧记录或异常路径未能明确标注材料来源。"));
+    }
+    const coverageLabels = {
+      complete: ["完整处理", "可用科学材料已按当前容量规则完成分析。"],
+      incomplete: ["覆盖未完成", "材料缺失、必要分块失败或模型分析失败，不能宣称完整覆盖。"],
+      provider_compressed: ["压缩输入", "材料由 provider 的压缩策略处理，覆盖范围受压缩输入约束。"],
+      manual_material: ["人工材料", "分析使用了人工提供或人工中转的材料。"],
+      unknown: ["覆盖未知", "缺少足够的历史记录来判断分析覆盖程度。"],
+    };
+    Object.entries(counts.coverage || {}).forEach(([key, value]) => {
+      const [label, help] = coverageLabels[key] || [key, "运行事件记录的其他分析覆盖状态。"];
+      const target = ["complete", "provider_compressed", "manual_material"].includes(key) ? materialSuccessMetrics : materialProblemMetrics;
+      const prefix = ["complete", "incomplete", "unknown"].includes(key) ? "覆盖：" : "覆盖方式：";
+      target.push(statusMetric(prefix + label, value, help));
+    });
+
+    const modelMetrics = [];
+    if (reportJob.summary_model) modelMetrics.push(statusMetric("模型", reportJob.summary_model, "本轮单篇总结使用的模型名称。"));
+    else if (reportJob.summary_provider) modelMetrics.push(statusMetric("分析后端", reportJob.summary_provider, "负责单篇总结和周报分析的 provider。"));
+    if (reportJob.summary_provider === "codex_local" && reportJob.summary_reasoning_effort) modelMetrics.push(statusMetric("推理强度", reportJob.summary_reasoning_effort, "仅 Codex 本地 provider 使用的推理强度设置。"));
+    if (Number(reportJob.summary_avg_tokens || 0) > 0) modelMetrics.push(statusMetric("平均单篇 token", reportJob.summary_avg_tokens, "本轮新发生的单篇模型请求中，有 token 记录样本的平均总 token。"));
+    else if (["codex_local", "openai_api", "openrouter_api", "ollama_api"].includes(reportJob.summary_provider) && Number(reportJob.summary_total || 0) > 0 && Number(reportJob.summary_token_samples || 0) === 0) modelMetrics.push(statusMetric("平均单篇 token", "暂无可用统计", "本轮没有新的可计量单篇模型请求，或 provider 未返回 token 用量。"));
+    if (counts.actions) {
+      modelMetrics.push(statusMetric("模型请求", counts.actions.model_requests || 0, "实际发给模型的请求次数；分块、重试和周报综合会使它高于论文数。"));
+      modelMetrics.push(statusMetric("格式修复", counts.actions.model_repairs || 0, "模型结构化输出不合规后触发的修复或重试次数。"));
+      modelMetrics.push(statusMetric("全文搜索", counts.actions.full_text_search || 0, "为论文寻找可用全文或公开副本的搜索次数。"));
+      modelMetrics.push(statusMetric("摘要升级", counts.actions.full_text_upgrades || 0, "已有摘要级总结成功升级为全文级总结的次数。"));
+    }
+
+    const reasonLabels = {rate_limited: "限流", access_denied: "访问被拒绝", skipped_cooldown: "冷却跳过", timeout: "超时", no_open_copy: "无公开副本", invalid_document: "文档不匹配", budget_exhausted: "预算耗尽", http_error: "网络错误"};
+    const reasonHelp = {
+      access_denied: "目标站点返回权限、机器人验证或禁止访问响应。",
+      skipped_cooldown: "同一站点近期已失败，为避免重复请求而在冷却期内跳过。",
+      http_error: "来源请求返回其他 HTTP 错误或网络层异常。",
+      rate_limited: "来源服务要求降低请求频率，通常对应 HTTP 429。",
+      timeout: "来源请求在规定时间内没有完成。",
+      no_open_copy: "发现了论文记录，但没有找到可公开访问的全文副本。",
+      invalid_document: "下载内容未通过论文身份或正文质量校验。",
+      budget_exhausted: "该论文允许尝试的来源或请求预算已经用完。",
+    };
+    const sourceFailures = counts.source_failures || {};
+    const actualRequests = Number((counts.actions && counts.actions.source_requests) || 0);
+    const requestFailureKeys = new Set(["rate_limited", "access_denied", "timeout", "no_open_copy", "http_error"]);
+    const requestFailures = Object.entries(sourceFailures).reduce((total, [key, value]) => total + (requestFailureKeys.has(key) ? Number(value || 0) : 0), 0);
+    const successfulRequests = Math.max(0, actualRequests - requestFailures);
+    const cooldownSkips = Number(sourceFailures.skipped_cooldown || 0);
+    const requestSuccessMetrics = [];
+    const requestProblemMetrics = [];
+    if (actualRequests || Object.keys(sourceFailures).length) {
+      requestSuccessMetrics.push(statusMetric("实际请求", actualRequests, "真正发出的网页/API 请求次数；它等于正常访问与请求失败之和。"));
+      requestSuccessMetrics.push(statusMetric("其中：正常访问", successfulRequests, "实际请求中成功返回、未记录失败原因的次数。"));
+      requestProblemMetrics.push(statusMetric("请求失败", requestFailures, "真正发出后失败的请求总数；下方各失败原因是它的组成。"));
+      requestProblemMetrics.push(statusMetric("未发出：冷却跳过", cooldownSkips, "同一站点近期已失败，为避免重复请求而跳过；不计入实际请求。"));
+    }
+    Object.entries(sourceFailures).forEach(([key, value]) => {
+      if (key !== "skipped_cooldown") requestProblemMetrics.push(statusMetric(`失败中：${reasonLabels[key] || key}`, value, reasonHelp[key] || "来源获取阶段记录的其他诊断计数。"));
+    });
+    const metricGroupsHtml = [
+      renderStatusMetricGroup("任务概况", "任务身份、耗时和期刊来源处理进度。", taskMetrics),
+      renderStatusMetricGroup("采集与筛选", "候选元数据经过范围筛选后如何进入本轮周报。", collectionMetrics),
+      renderStatusSplitMetricGroup(
+        "单篇总结结果", "左右两侧合计为本轮论文结果；“分析未完成”是失败的子集。",
+        { title: "成功输出", description: "复用、新建和更新是互斥的成功归属。", tone: "success", metrics: summarySuccessMetrics },
+        { title: "失败与未完成", description: "失败和待处理是互斥结果；带“失败中”的项目不可再次相加。", tone: "problem", metrics: summaryProblemMetrics },
+      ),
+      renderStatusSplitMetricGroup(
+        "材料来源与分析覆盖", "材料来源和分析覆盖是两个独立维度，请分别阅读，不要跨维度相加。",
+        { title: "可用与完整", description: "左侧包含可用材料及正常完成的覆盖状态。", tone: "success", metrics: materialSuccessMetrics },
+        { title: "缺失与未完成", description: "右侧包含材料异常及未完成或未知的覆盖状态。", tone: "problem", metrics: materialProblemMetrics },
+      ),
+      renderStatusMetricGroup("模型与本轮动作", "模型配置和本轮实际发生的高成本操作。", modelMetrics),
+      renderStatusSplitMetricGroup(
+        "来源请求结果与诊断", "实际请求等于正常访问加请求失败；冷却跳过没有发出请求，单独放在右侧。",
+        { title: "正常访问", description: "左侧显示真正发出的请求及其中成功返回的部分。", tone: "success", metrics: requestSuccessMetrics },
+        { title: "失败与未发出", description: "右侧显示请求失败、失败原因和冷却跳过。", tone: "problem", metrics: requestProblemMetrics },
+      ),
+    ].join("");
+    const hostDetails = Object.entries(counts.source_failures_by_host || {}).map(([host, reasons]) =>
+      `<li><span class="mono">${escapeHtml(host)}</span>：${escapeHtml(Object.entries(reasons).map(([key, n]) => `${reasonLabels[key] || key} ${n}`).join(" / "))}</li>`
+    ).join("");
+    const operationContextHtml = reportJob.stage === "fetching" && reportJob.current_source
+      ? `<div class="status-operation-context"><div class="status-operation-source"><span>当前期刊来源</span><strong class="mono">${escapeHtml(reportJob.current_source)}</strong></div><p>${escapeHtml(reportJob.message || "暂无状态信息。")}</p></div>`
       : "";
+    const messageHtml = operationContextHtml ? "" : `<p class="status-message">${escapeHtml(reportJob.message || "暂无状态信息。")}</p>`;
     const titleAlreadyHasJournal = reportJob.summary_current_journal
       && reportJob.summary_current_title
       && reportJob.summary_current_title.startsWith(`${reportJob.summary_current_journal} · `);
@@ -172,11 +324,12 @@
       : "";
     list.innerHTML = `
       <div class="${statusClass}" data-weekly-report-status-body>
-        <strong>${escapeHtml(reportJob.step || "处理中")}</strong>
-        <p>${escapeHtml(reportJob.message || "暂无状态信息。")}</p>
-        ${lines.length ? `<p>${escapeHtml(lines.join(" · "))}</p>` : ""}
-        ${currentSourceHtml}
+        <strong class="status-step">${escapeHtml(reportJob.step || "处理中")}</strong>
+        ${operationContextHtml}
+        ${messageHtml}
+        ${metricGroupsHtml ? `<div class="status-metric-groups">${metricGroupsHtml}</div>` : ""}
         ${currentSummaryHtml}
+        ${hostDetails ? `<details class="status-host-details"><summary>按主机查看失败与跳过诊断</summary><ul>${hostDetails}</ul></details>` : ""}
       </div>`;
   }
 

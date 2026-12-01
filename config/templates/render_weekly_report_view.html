@@ -1,0 +1,35 @@
+
+      <section class="view" data-view="weekly-report">
+        <div class="section-grid fixed-layout equal-height weekly-report-grid">
+          <form class="card span-9 card-fill weekly-report-form-card" data-ui-panel="weekly-report-form" method="post" action="{{slot_0}}">
+            {{slot_1}}
+            <h4>周报生成参数</h4>
+            <div class="form-stack">
+              {{slot_2}}
+              <div class="row">
+                {{slot_3}}
+                {{slot_4}}
+              </div>
+              <div class="row">
+                {{slot_5}}
+                {{slot_6}}
+              </div>
+              {{slot_7}}
+              <div class="checks">
+                {{slot_8}}
+                {{slot_9}}
+                {{slot_10}}
+              </div>
+              <div class="actions">
+                <button type="submit" title="根据当前参数执行周报流程。" data-task-trigger="weekly-report">开始生成周报</button>
+              </div>
+            </div>
+          </form>
+          <div class="card span-3 card-fill weekly-report-journals-card" data-ui-panel="weekly-report-journals">
+            <h4>当前监测期刊</h4>
+            <div class="scroll-fill">{{slot_11}}</div>
+          </div>
+          {{slot_12}}
+          {{slot_13}}
+        </div>
+      </section>

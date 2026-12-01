@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shutil
@@ -16,9 +15,11 @@ from .article_source_text import (
     compact_scientific_text_for_summary,
     prepare_scientific_source_text,
 )
-from .config import data_root
+# Compatibility re-export for existing callers of article_fetch.
+from .article_source_cache import PDF_TEXT_EXTRACTOR_VERSION, load_article_source_cache, obsolete_html_source, write_article_source_cache
+from .full_text_acquisition import acquire_full_text, cached_material, retry_due
 from .crossref import CrossrefClient
-from .html_extract import extract_full_text_from_html, extract_page_metadata, extract_pdf_urls, extract_redirect_urls
+from .html_extract import extract_full_text_from_html, extract_page_metadata, extract_pdf_urls, extract_redirect_urls, html_text_has_web_code, is_scientific_html_text
 from .http import HTTPClient
 from .utils import clean_abstract_text, clean_title_text
 
@@ -31,7 +32,6 @@ INVALID_PAGE_TITLES = {
     "access denied",
     "please wait",
 }
-PDF_TEXT_EXTRACTOR_VERSION = "pdf_text_v2"
 
 
 @dataclass(frozen=True)
@@ -121,6 +121,12 @@ def fetch_article_page_snapshot(http: HTTPClient, candidate_urls: list[str]) -> 
             if redirect_url not in seen and redirect_url not in pending:
                 pending.append(redirect_url)
         full_text, is_full_text = extract_full_text_from_html(html)
+        full_text = prepare_scientific_source_text(full_text) if is_full_text else full_text
+        is_full_text = is_full_text and is_scientific_html_text(full_text)
+        if html_text_has_web_code(abstract) or page_title.strip(" .!").lower() in INVALID_PAGE_TITLES:
+            abstract = ""
+        if not is_full_text and full_text and len(full_text) >= 3000:
+            diagnostics.append(f"{_diagnostic_host(candidate)}: 网页未通过正文质量验证")
         current = ArticlePageSnapshot(
             source_url=candidate,
             page_title=page_title,
@@ -135,7 +141,7 @@ def fetch_article_page_snapshot(http: HTTPClient, candidate_urls: list[str]) -> 
             return current
         if _page_snapshot_score(current) > _page_snapshot_score(best):
             best = current
-    if diagnostics and not best.diagnostics:
+    if diagnostics != best.diagnostics:
         best = ArticlePageSnapshot(
             source_url=best.source_url,
             page_title=best.page_title,
@@ -163,11 +169,21 @@ def resolve_summary_source_material(
     local_pdf_path: Path | None = None,
     project_root: Path | None = None,
     local_pdf_page_limit: int = 6,
+    retry_full_text: bool = False,
 ) -> SummarySourceMaterial:
-    diagnostics: list[str] = []
-    crossref_meta = crossref.lookup_work_by_doi(doi) if doi.strip() else None
-    if crossref_meta is None and title.strip():
-        crossref_meta = crossref.lookup_work_by_title(title)
+    cached = cached_material(project_root, doi, title) if local_pdf_path is None else None
+    if cached:
+        return SummarySourceMaterial(doi=doi, title=title, journal=journal, url=cached["source_url"],
+            authors=list(authors or []), published_date=published_date, abstract=abstract,
+            summary_text=build_summary_packet_from_scientific_text(cached["scientific_text"], abstract_override=abstract),
+            scientific_text=cached["scientific_text"], source_kind=cached["source_kind"], cache_path=cached.get("cache_path", ""))
+    obsolete_html = project_root is not None and obsolete_html_source(project_root, doi, title)
+    if (cooldown := _summary_cooldown_material(project_root, local_pdf_path, retry_full_text, doi, title, journal, url, authors, published_date, abstract)) is not None:
+        return cooldown
+    if isinstance(http, HTTPClient):
+        http._paper_diagnostic_start = len(http.source_policy.diagnostics)
+    diagnostics = ["历史网页全文抽取需复验"] if obsolete_html else []
+    crossref_meta = _lookup_source_metadata(crossref, doi, title, diagnostics)
 
     local_pdf_full_text, local_pdf_summary = _extract_local_pdf_text(
         local_pdf_path,
@@ -190,14 +206,7 @@ def resolve_summary_source_material(
     crossref_abstract = clean_abstract_text(str((crossref_meta or {}).get("abstract", "") or ""))
     best_abstract = _prefer_longer(page_snapshot.abstract, clean_stored_abstract, crossref_abstract)
     diagnostics.extend(page_snapshot.diagnostics)
-    if crossref_meta is None:
-        diagnostics.append("Crossref: not found")
-    elif crossref_abstract:
-        diagnostics.append("Crossref: abstract")
-    else:
-        diagnostics.append("Crossref: no abstract")
-    if page_snapshot.redirect_urls:
-        diagnostics.append("Publisher redirect: " + ", ".join(page_snapshot.redirect_urls[:2]))
+    diagnostics.extend(_metadata_diagnostics(page_snapshot, crossref_meta, crossref_abstract))
     external_material = None
     if not best_abstract and doi.strip():
         external_material = resolve_external_abstract_material(
@@ -217,29 +226,24 @@ def resolve_summary_source_material(
         abstract_only = False
     elif page_snapshot.is_full_text:
         source_kind = "html_full_text"
-        scientific_text = prepare_scientific_source_text(page_snapshot.full_text)
+        scientific_text = page_snapshot.full_text
         summary_text = build_summary_packet_from_scientific_text(scientific_text, abstract_override=best_abstract)
         abstract_only = False
-    elif page_snapshot.abstract:
-        source_kind = "page_abstract"
-        summary_text = best_abstract
-        abstract_only = True
-    elif crossref_abstract:
-        source_kind = "crossref_abstract"
-        summary_text = best_abstract
-        abstract_only = True
-    elif clean_stored_abstract:
-        source_kind = "stored_abstract"
-        summary_text = clean_stored_abstract
-        abstract_only = True
-    elif external_material and external_material.abstract:
-        source_kind = external_material.source_kind
-        summary_text = external_material.abstract
-        abstract_only = True
     else:
-        source_kind = "publisher_redirect_only" if page_snapshot.redirect_urls else "missing"
-        summary_text = ""
-        abstract_only = False
+        source_kind, summary_text = _abstract_fallback(page_snapshot, crossref_abstract, clean_stored_abstract, external_material, best_abstract)
+        abstract_only = bool(summary_text)
+
+    acquired = {}
+    if not scientific_text and project_root is not None:
+        acquired = acquire_full_text(project_root, doi, title, http,
+            list((crossref_meta or {}).get("pdf_urls", []) or []) + page_snapshot.pdf_urls,
+            journal=journal, diagnostics=diagnostics, retry=retry_full_text)
+        diagnostics = acquired.get("diagnostics", diagnostics)
+        if acquired.get("scientific_text"):
+            scientific_text = acquired["scientific_text"]
+            source_kind, abstract_only = acquired["source_kind"], False
+            summary_text = build_summary_packet_from_scientific_text(scientific_text, abstract_override=best_abstract)
+            cache_path = acquired.get("cache_path", "")
 
     resolved_title = _prefer_title(
         page_snapshot.page_title,
@@ -250,7 +254,7 @@ def resolve_summary_source_material(
         str((crossref_meta or {}).get("journal", "") or "") or journal
     )
     resolved_url = (
-        page_snapshot.source_url
+        acquired.get("source_url", "") or page_snapshot.source_url
         or (external_material.source_url if external_material else "")
         or str((crossref_meta or {}).get("url", "") or "")
         or url.strip()
@@ -272,7 +276,7 @@ def resolve_summary_source_material(
         url=resolved_url,
         extra_urls=page_snapshot.redirect_urls,
     )
-    if project_root is not None and scientific_text:
+    if project_root is not None and scientific_text and not cache_path:
         cache_path = write_article_source_cache(
             project_root,
             doi=str((crossref_meta or {}).get("doi", "") or doi).strip(),
@@ -303,6 +307,30 @@ def resolve_summary_source_material(
         diagnostics=_dedupe_text_items(diagnostics),
         manual_search_urls=manual_search_urls,
     )
+
+
+def _lookup_source_metadata(crossref, doi, title, diagnostics):
+    try:
+        crossref_meta = crossref.lookup_work_by_doi(doi) if doi.strip() else None
+        if crossref_meta is None and not doi.strip() and title.strip():
+            crossref_meta = crossref.lookup_work_by_title(title)
+    except Exception as exc:
+        crossref_meta = None
+        diagnostics.append(f"Crossref: {type(exc).__name__} {getattr(exc, 'code', '')}")
+
+    return crossref_meta
+
+
+def _abstract_fallback(snapshot, crossref_abstract, stored, external, best):
+    if snapshot.abstract:
+        return "page_abstract", best
+    if crossref_abstract:
+        return "crossref_abstract", best
+    if stored:
+        return "stored_abstract", stored
+    if external and external.abstract:
+        return external.source_kind, external.abstract
+    return ("publisher_redirect_only" if snapshot.redirect_urls else "missing"), ""
 
 
 @dataclass(frozen=True)
@@ -667,51 +695,16 @@ def _is_invalid_page_title(value: str) -> bool:
     return clean in INVALID_PAGE_TITLES or clean.startswith("redirecting")
 
 
-def article_source_cache_root(project_root: Path) -> Path:
-    path = data_root(project_root) / "article_source_cache"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def write_article_source_cache(
-    project_root: Path,
-    *,
-    doi: str,
-    title: str,
-    journal: str,
-    source_kind: str,
-    source_url: str,
-    pdf_path: str,
-    scientific_text: str,
-    summary_packet: str,
-    pdf_page_limit: int | None = None,
-) -> str:
-    cache_path = article_source_cache_root(project_root) / f"{_article_source_cache_key(doi, title)}.json"
-    payload = {
-        "doi": doi,
-        "title": title,
-        "journal": journal,
-        "source_kind": source_kind,
-        "source_url": source_url,
-        "pdf_path": pdf_path,
-        "scientific_text": scientific_text,
-        "summary_packet": summary_packet,
-    }
-    if pdf_page_limit is not None:
-        payload["pdf_page_limit"] = pdf_page_limit
-        payload["text_extractor_version"] = PDF_TEXT_EXTRACTOR_VERSION
-    cache_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return str(cache_path)
-
-
-def load_article_source_cache(project_root: Path, *, doi: str = "", title: str = "") -> dict | None:
-    cache_path = article_source_cache_root(project_root) / f"{_article_source_cache_key(doi, title)}.json"
-    if not cache_path.exists():
+def _summary_cooldown_material(root, local_pdf_path, retry, doi, title, journal, url, authors, published_date, abstract):
+    if root is None or local_pdf_path is not None or retry or retry_due(root, doi, title):
         return None
-    return json.loads(cache_path.read_text(encoding="utf-8"))
+    return SummarySourceMaterial(doi=doi,title=title,journal=journal,url=url,authors=list(authors or []),published_date=published_date,
+        abstract=abstract,summary_text=abstract,source_kind="stored_abstract" if abstract else "missing",abstract_only=bool(abstract),
+        diagnostics=["skipped_cooldown: paper-level failed acquisition; successful cache checked first"])
 
 
-def _article_source_cache_key(doi: str, title: str) -> str:
-    identity = clean_abstract_text(doi).lower() or clean_title_text(title).lower()
-    identity = f"source_v4|{identity}"
-    return hashlib.sha1(identity.encode("utf-8")).hexdigest()[:24]
+def _metadata_diagnostics(snapshot, metadata, abstract):
+    messages = ["Crossref: " + ("not found" if metadata is None else "abstract" if abstract else "no abstract")]
+    if snapshot.redirect_urls:
+        messages.append("Publisher redirect: " + ", ".join(snapshot.redirect_urls[:2]))
+    return messages

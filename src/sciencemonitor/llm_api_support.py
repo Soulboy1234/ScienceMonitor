@@ -1,20 +1,25 @@
 from __future__ import annotations
 
+from .utils import int_value as _int_value
+
 import json
 import os
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from urllib import request
 from urllib.parse import urlparse
 from urllib.error import URLError
 
 from .http import DEFAULT_HEADERS
+from .run_events import active_run
 
 
 @dataclass(frozen=True)
 class StructuredApiResponse:
     payload: dict
     usage: dict[str, int]
+    metadata: dict = field(default_factory=dict)
 
 
 class StructuredOutputParseError(RuntimeError):
@@ -23,6 +28,8 @@ class StructuredOutputParseError(RuntimeError):
         self.detail = detail
         self.output_text = output_text
         self.output_preview = output_text[:1200]
+        self.usage = None
+        self.metadata = {}
         super().__init__(f"{provider} returned invalid structured JSON: {detail}")
 
 
@@ -100,7 +107,7 @@ def run_openai_structured(settings: dict, prompt: str, schema: dict) -> Structur
     )
     payload = {
         "model": str(settings.get("model", "gpt-5-mini") or "gpt-5-mini"),
-        "instructions": "你是 Space Physics 文献分析助手。只根据给定标题、摘要和元数据输出中文分析，不要编造全文细节。",
+        "instructions": settings.get("system_prompt", "你是 Space Physics 文献分析助手。只根据给定标题、摘要和元数据输出中文分析，不要编造全文细节。"),
         "input": prompt,
         "text": {
             "format": {
@@ -122,6 +129,7 @@ def run_openai_structured(settings: dict, prompt: str, schema: dict) -> Structur
         },
         method="POST",
     )
+    _record_model_request()
     with request.urlopen(req, timeout=int(settings.get("timeout_seconds", 120) or 120)) as resp:
         data = json.loads(resp.read().decode("utf-8"))
 
@@ -136,12 +144,8 @@ def run_openai_structured(settings: dict, prompt: str, schema: dict) -> Structur
                     break
             if output_text:
                 break
-    if not output_text:
-        raise RuntimeError("OpenAI response did not include output_text")
-    return StructuredApiResponse(
-        payload=_parse_structured_output("openai_api", output_text),
-        usage=_extract_openai_usage(data.get("usage", {})),
-    )
+    return _finalize_response("openai_api", output_text, _extract_openai_usage(data.get("usage", {})),
+                              {"usage_available":bool(data.get("usage")), "model":data.get("model"), "done_reason":data.get("status"), "incomplete_details":data.get("incomplete_details")})
 
 
 def run_openrouter_structured(settings: dict, prompt: str, schema: dict) -> StructuredApiResponse:
@@ -165,7 +169,7 @@ def run_openrouter_structured(settings: dict, prompt: str, schema: dict) -> Stru
         "messages": [
             {
                 "role": "system",
-                "content": "你是 Space Physics 文献分析助手。只根据给定标题、摘要和元数据输出中文分析，不要编造全文细节。",
+                "content": settings.get("system_prompt", "你是 Space Physics 文献分析助手。只根据给定标题、摘要和元数据输出中文分析，不要编造全文细节。"),
             },
             {"role": "user", "content": prompt},
         ],
@@ -196,15 +200,12 @@ def run_openrouter_structured(settings: dict, prompt: str, schema: dict) -> Stru
         headers=headers,
         method="POST",
     )
+    _record_model_request()
     with request.urlopen(req, timeout=int(settings.get("timeout_seconds", 120) or 120)) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     output_text = extract_chat_completion_text(data)
-    if not output_text:
-        raise RuntimeError("OpenRouter response did not include structured text content")
-    return StructuredApiResponse(
-        payload=_parse_structured_output("openrouter_api", output_text),
-        usage=_extract_openrouter_usage(data.get("usage", {})),
-    )
+    return _finalize_response("openrouter_api", output_text, _extract_openrouter_usage(data.get("usage", {})),
+                              {"usage_available":bool(data.get("usage")), "model":data.get("model"), "done_reason":(data.get("choices") or [{}])[0].get("finish_reason")})
 
 
 def run_ollama_structured(
@@ -251,7 +252,9 @@ def run_ollama_structured(
         method="POST",
     )
     timeout_seconds = int(settings.get("timeout_seconds", 900) or 900)
+    started_ns = time.monotonic_ns()
     try:
+        _record_model_request()
         with request.urlopen(req, timeout=timeout_seconds) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except URLError as exc:
@@ -263,17 +266,23 @@ def run_ollama_structured(
     output_text = str((data.get("message") or {}).get("content", "") or "").strip()
     if not output_text:
         output_text = str(data.get("response", "") or "").strip()
-    if not output_text:
-        raw_text = json.dumps(data, ensure_ascii=False, indent=2)
-        raise StructuredOutputParseError(
-            "ollama_api",
-            "empty structured text content",
-            raw_text,
-        )
-    return StructuredApiResponse(
-        payload=_parse_structured_output("ollama_api", output_text, schema=schema),
-        usage=_extract_ollama_usage(data),
-    )
+    return _finalize_response("ollama_api", output_text,
+        {**_extract_ollama_usage(data), "request_duration_ns":time.monotonic_ns()-started_ns},
+        {"usage_available": "prompt_eval_count" in data or "eval_count" in data, "model":data.get("model"), "model_version":data.get("model_version"), "done_reason":data.get("done_reason"),
+         "done":data.get("done"), "num_ctx":settings.get("num_ctx"), "num_predict":settings.get("num_predict")}, schema)
+
+
+def _finalize_response(provider, text, usage, metadata, schema=None):
+    try:
+        if metadata.get("done_reason") in {"length", "max_tokens", "incomplete"} or metadata.get("incomplete_details"):
+            raise StructuredOutputParseError(provider, "output_length_limit_or_incomplete", text)
+        if not text:
+            raise StructuredOutputParseError(provider, "empty structured text content", text)
+        payload = _parse_structured_output(provider, text, schema=schema)
+    except StructuredOutputParseError as exc:
+        exc.usage, exc.metadata = usage or None, metadata
+        raise
+    return StructuredApiResponse(payload=payload, usage=usage, metadata=metadata)
 
 
 def _parse_structured_output(provider: str, output_text: str, *, schema: dict | None = None) -> dict:
@@ -316,6 +325,7 @@ def _repair_structured_payload_aliases(payload: dict, schema: dict | None) -> di
         aliases.update(
             {
                 "one_sentence_overview": ("one_sentence", "overview", "一句话总述"),
+                "final_conclusion": ("conclusion", "overall_conclusion", "最终结论"),
                 "relation_to_my_work": ("my_work_relation", "relation_to_current_work", "和我已有工作的关系"),
                 "follow_up_questions": (
                     "follow_up_args",
@@ -327,9 +337,12 @@ def _repair_structured_payload_aliases(payload: dict, schema: dict | None) -> di
                 "needs_manual_review": ("manual_review", "need_manual_review", "需要人工复核"),
             }
         )
+    if schema_name == "ollama_deep_read_evidence_v2":
+        aliases.update({"open_questions": ("_open_questions", "open_question", "open_issues"),
+                        "secondary_findings": ("ers_findings", "secondaryfindings", "secondary_findings_list")})
     repaired = dict(payload)
     for canonical, candidates in aliases.items():
-        if canonical in repaired:
+        if canonical in repaired and repaired.get(canonical) not in (None, ""):
             continue
         for candidate in candidates:
             if candidate not in repaired:
@@ -611,6 +624,8 @@ def _ollama_options(settings: dict) -> dict:
 
 def _ollama_system_prompt(request_name: str) -> str:
     name = str(request_name or "").lower()
+    if name.startswith(("source_chunk", "source_reduce")):
+        return "Extract verbatim scientific evidence in its original language. Never translate quotations or invent facts. Return only JSON."
     if name.startswith("deep_read_evidence"):
         return (
             "你是 Space Physics 文献深度解读证据整理助手。必须根据给定全文或全文级长文本提取研究问题、"
@@ -667,11 +682,12 @@ def _extract_ollama_usage(raw_usage: dict) -> dict[str, int]:
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "total_tokens": total_tokens,
+        **{key + "_ns": max(0, _int_value(usage[key])) for key in
+           ("total_duration", "load_duration", "prompt_eval_duration", "eval_duration") if key in usage},
     }
 
 
-def _int_value(value: object) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0
+def _record_model_request():
+    run=active_run()
+    if run:
+        run.actions['model_requests'] += 1

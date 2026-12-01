@@ -1,0 +1,24 @@
+{
+  "provenance": "Synthetic deterministic replay based on observed Semantic Scholar 429 and publisher 403; no private URLs.",
+  "sequence": [
+    {
+      "host": "api.semanticscholar.org",
+      "status": 429,
+      "retry_after": "120"
+    },
+    {
+      "host": "publisher.example",
+      "path": "/pdf/a",
+      "status": 403
+    },
+    {
+      "host": "publisher.example",
+      "path": "/article/b",
+      "status": 200
+    },
+    {
+      "host": "open.example",
+      "status": 200
+    }
+  ]
+}

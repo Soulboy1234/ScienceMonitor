@@ -72,7 +72,7 @@ TAG_GROUP_IDS = (
     "status",
 )
 
-FULL_TEXT_SOURCE_KINDS = {"html_full_text", "local_pdf_full_text", "chatgpt_web_manual_search"}
+FULL_TEXT_SOURCE_KINDS = {"html_full_text", "local_pdf_full_text", "downloaded_pdf", "provided_pdf", "chatgpt_web_manual_search"}
 
 
 def sanitize_generation_text(text: str) -> str:
@@ -128,7 +128,7 @@ def is_placeholder_title(text: str) -> bool:
 
 def is_generic_sentence(text: str) -> bool:
     cleaned = sanitize_generation_text(text)
-    if not cleaned:
+    if (not cleaned or any(re.search(pattern, cleaned) for pattern in (r"利用相关数据分析了.{0,50}变化特征", r"^该文主要涉及", r"^建议结合原标题和摘要确认"))):
         return True
     lowered = cleaned.lower()
     if any(snippet in lowered for snippet in INVALID_OUTPUT_SNIPPETS):
@@ -458,9 +458,14 @@ def normalize_summary_supplement(row: Row, supplement: str) -> str:
     if source_kind not in FULL_TEXT_SOURCE_KINDS:
         return clean_supplement
 
-    normalized_prefix = (
-        "程序已读取并缓存全文；当前单篇总结为控制额度，基于从全文抽取的摘要、方法、结果和结论证据整理稿生成。"
-    )
+    legacy_prefix = "程序已读取并缓存全文；当前单篇总结为控制额度，基于从全文抽取的摘要、方法、结果和结论证据整理稿生成。"
+    provider, strategy = row_value(row,"summary_analysis_provider"), row_value(row,"summary_analysis_strategy")
+    normalized_prefix = legacy_prefix if provider == "codex_local" else (
+        "程序已读取并缓存完整可用正文；当前总结基于全部成功分块的证据汇总，最终模型未同时读取完整原文。" if strategy == "chunked" else
+        "程序已读取并缓存完整可用正文；当前总结基于完整可用正文生成。" if strategy == "direct" else
+        "程序已读取并缓存全文；历史分析覆盖信息不足，请以来源与覆盖记录为准。")
+    if provider != "codex_local":
+        clean_supplement = clean_supplement.replace(legacy_prefix, "").strip()
     if not clean_supplement:
         return normalized_prefix
     if normalized_prefix in clean_supplement:

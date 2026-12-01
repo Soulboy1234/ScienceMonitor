@@ -1,0 +1,45 @@
+"""Cross-layer preservation tests: backlinks, cache identity, state and provider calls."""
+from datetime import date
+from pathlib import Path
+import shutil
+from unittest.mock import patch
+
+from sciencemonitor.article_fetch import SummarySourceMaterial
+from sciencemonitor.models import Paper
+from sciencemonitor.pipeline import ScienceMonitor
+from sciencemonitor.summary_coverage import read_coverage_marker, read_summary_fields
+from sciencemonitor.article_summary_markdown import extract_summary_body
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_path, monkeypatch):
+    monkeypatch.setenv('SCIENCEMONITOR_STATE_ROOT',str(tmp_path/'state'))
+    monkeypatch.setenv('SCIENCEMONITOR_OUTPUT_ROOT',str(tmp_path/'out'))
+    shutil.copytree(ROOT/'config',tmp_path/'config',ignore=shutil.ignore_patterns('local.paths.json'))
+    monitor=ScienceMonitor(tmp_path)
+    day=date(2026,11,16)
+    monitor.storage.upsert_papers([Paper('warm','jgr_space_physics','JGR: Space Physics','JGR: Space Physics',
+        'Thermospheric density during a geomagnetic storm','Observations show thermospheric density increased by 30%.',day,'10.1234/warm','https://example.test/warm',authors=['A Author'],topics=['thermosphere'],topic_labels=['热层'],tier='core',mode='full')])
+    payload=dict(chinese_title='磁暴期间热层密度增加的观测',tags=['对象/热层/密度','事件/磁暴','信息来源/仅摘要'],
+                 body='利用卫星观测比较磁暴前后热层密度，发现密度增加30%。',supplement='当前总结仅基于摘要和元数据生成。',
+                 recommendation='卫星观测提供了磁暴期间热层密度变化的具体约束。',one_sentence='磁暴期间卫星观测的热层密度增加30%。')
+    def model(prompt,schema,name,**kwargs):
+        return payload if schema['name']=='article_analysis' else dict(topic_insights=[],evidence_sections=[])
+    material=SummarySourceMaterial(doi='10.1234/warm',title='Thermospheric density during a geomagnetic storm',
+             journal='JGR: Space Physics',url='https://example.test/warm',authors=['A Author'],published_date=day.isoformat(),
+             abstract='Observations show thermospheric density increased by 30%.',summary_text='Observations show thermospheric density increased by 30%.',source_kind='stored_abstract',abstract_only=True)
+    try:
+        with patch('sciencemonitor.article_summaries.resolve_summary_source_material',return_value=material) as resolver, patch.object(monitor.analysis_engine,'_run_structured',side_effect=model) as calls:
+            _,cold=monitor.generate_windowed_report(day,upgrade_abstract_summaries=False)
+            assert calls.call_count==2
+            note=next((tmp_path/'out/auto/article_summaries').glob('*.md'))
+            text=note.read_text()
+            assert '记录时间戳:' in text and 'sciencemonitor-analysis:' in text and 'sciencemonitor-summary:' in text
+            assert read_summary_fields(text,extract_summary_body(text))['one_sentence']==payload['one_sentence']
+            assert read_coverage_marker(text)['analysis_coverage']=='complete'
+            _,hot=monitor.generate_windowed_report(day,upgrade_abstract_summaries=False)
+            assert calls.call_count==2 and resolver.call_count==1
+            assert hot['run_stats']['results']==dict(reused=1,created=0,updated=0,failed=0,pending=0)
+            assert hot['run_stats']['coverage']=={'complete':1}
+    finally:monitor.close()

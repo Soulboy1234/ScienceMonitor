@@ -11,3 +11,18 @@ TEST_TMPDIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("SCIENCEMONITOR_TEST_TMPDIR", str(TEST_TMPDIR))
 os.environ["TMPDIR"] = str(TEST_TMPDIR)
 tempfile.tempdir = str(TEST_TMPDIR)
+
+
+# Some legacy rendering tests use the repository as their config source. Keep
+# their generated assets outside a developer's configured Obsidian vault.
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolate_repository_output(monkeypatch, tmp_path):
+    from sciencemonitor import config
+    resolve_output = config.output_root
+    def isolated_output(root=None):
+        project = root or config.project_root()
+        return tmp_path / 'repository-output' if project.resolve() == ROOT else resolve_output(root)
+    monkeypatch.setattr(config, 'output_root', isolated_output)

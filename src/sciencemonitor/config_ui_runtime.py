@@ -5,6 +5,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
+from tempfile import NamedTemporaryFile
 from typing import Any, Callable
 
 from .config import config_ui_state_path
@@ -56,11 +57,15 @@ def update_config_ui_runtime_state(project: Path, updater: Callable[[dict[str, A
         return json.loads(json.dumps(payload))
 
 
-def set_weekly_report_job_state(project: Path, updates: dict[str, Any]) -> dict[str, Any]:
+def set_weekly_report_job_state(project: Path, updates: dict[str, Any], *, expected_run_id: str | None = None, running_only: bool = False) -> dict[str, Any]:
     def _apply(payload: dict[str, Any]) -> None:
         job = payload.get("report_job")
         if not isinstance(job, dict):
             job = {}
+        if expected_run_id is not None and job.get("run_id") != expected_run_id:
+            return
+        if running_only and job.get("status") != "running":
+            return
         job.update(updates)
         job["updated_at"] = _now_iso()
         payload["report_job"] = job
@@ -133,7 +138,10 @@ def _read_state_unlocked(path: Path) -> dict[str, Any]:
 
 def _write_state_unlocked(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        stream.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        temp = stream.name
+    os.replace(temp, path)
 
 
 def _now_iso() -> str:

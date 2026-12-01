@@ -158,6 +158,43 @@ code { background: #eef2ff; padding: 2px 6px; border-radius: 6px; word-break: br
 .status-check-item.ok p { color: var(--success-text); }
 .status-check-item.error { background: var(--error-bg); border-color: rgba(159, 18, 57, 0.18); color: var(--error-text); }
 .status-check-item.error p { color: var(--error-text); }
+.status-step { margin-bottom: 6px; }
+.status-message { max-width: 1100px; }
+.status-operation-context { display: grid; grid-template-columns: minmax(190px, 0.34fr) minmax(0, 1fr); align-items: center; gap: 14px; margin: 10px 0 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255, 255, 255, 0.76); color: var(--text); }
+.status-operation-source { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.status-operation-source span { color: var(--muted); font-size: 12px; font-weight: 600; }
+.status-check-item .status-operation-source strong { display: block; margin: 0; color: var(--text); font-size: 15px; overflow-wrap: anywhere; }
+.status-operation-context p,
+.status-check-item.ok .status-operation-context p,
+.status-check-item.error .status-operation-context p { margin: 0; color: var(--text); font-size: 13px; line-height: 1.55; }
+.status-metric-groups { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+.status-metric-group { border: 1px solid var(--border); border-radius: 14px; padding: 14px; background: rgba(255, 255, 255, 0.76); color: var(--text); min-width: 0; }
+.status-metric-group-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.status-metric-group-heading h4 { margin: 0; font-size: 14px; color: var(--text); }
+.status-metric-group-heading p,
+.status-check-item.ok .status-metric-group-heading p,
+.status-check-item.error .status-metric-group-heading p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.status-metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.status-metric-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
+.status-metric-column { border: 1px solid var(--border); border-radius: 12px; padding: 12px; min-width: 0; }
+.status-metric-column.success { background: rgba(240, 253, 244, 0.72); border-color: rgba(22, 101, 52, 0.18); }
+.status-metric-column.problem { background: rgba(255, 247, 237, 0.78); border-color: rgba(194, 65, 12, 0.18); }
+.status-metric-column-heading { margin-bottom: 10px; }
+.status-metric-column-heading h5 { margin: 0 0 4px; color: var(--text); font-size: 13px; }
+.status-metric-column-heading p,
+.status-check-item.ok .status-metric-column-heading p,
+.status-check-item.error .status-metric-column-heading p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.status-metric-column .status-metric-grid { grid-template-columns: 1fr; }
+.status-metric { border: 1px solid var(--border); border-radius: 12px; padding: 11px 12px; background: var(--panel); min-width: 0; }
+.status-metric-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.status-metric-head span { color: var(--muted); font-size: 12px; font-weight: 600; }
+.status-check-item .status-metric-head strong { display: block; margin: 0; color: var(--text); font-size: 17px; line-height: 1.2; text-align: right; overflow-wrap: anywhere; }
+.status-metric p,
+.status-check-item.ok .status-metric p,
+.status-check-item.error .status-metric p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.status-host-details { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; color: var(--text); }
+.status-host-details summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.status-host-details ul { margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .subpanel { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); min-width: 0; }
 .subpanel-title { font-size: 13px; font-weight: 700; margin-bottom: 10px; }
 .file-preview { margin: 0; padding: 14px; border-radius: 14px; background: var(--panel-muted); border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; max-height: 420px; overflow: auto; }
@@ -237,6 +274,25 @@ code { background: #eef2ff; padding: 2px 6px; border-radius: 6px; word-break: br
 @media (max-width: 1100px) {
   .row {
     grid-template-columns: 1fr;
+  }
+
+  .status-metric-group-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .status-metric-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .status-metric-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .status-operation-context {
+    grid-template-columns: 1fr;
+    gap: 8px;
   }
 
 }

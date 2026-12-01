@@ -3,6 +3,7 @@ from __future__ import annotations
 import multiprocessing as mp
 import re
 import time
+from .run_events import active_run, with_run_events, operation
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -29,7 +30,8 @@ from .llm import AnalysisEngine
 from .models import Paper, SkippedArticleSummary, SourceConfig
 from .reporting import build_report, cleanup_unused_report_tag_wordclouds, write_report
 from .storage import Storage
-from .topics import TopicClassifier
+from .ollama_runtime import with_analysis_batch
+from .topics import TopicClassifier, monitor_scope_decision
 from .utils import build_fingerprint, clean_abstract_text
 
 NON_RESEARCH_TITLE_PATTERNS = [
@@ -100,6 +102,7 @@ class ScienceMonitor:
     def close(self) -> None:
         self.storage.close()
 
+    @with_run_events
     def update(
         self,
         report_date: date,
@@ -115,73 +118,33 @@ class ScienceMonitor:
         errors: list[str] = []
         sources = self._iter_sources(source_ids)
 
-        self._emit_progress(
-            progress_callback,
-            stage="fetch_prepare",
-            source_total=len(sources),
-            source_index=0,
-            fetched_count=0,
-            kept_count=0,
-        )
+        def publish(stage, index=0, **updates):
+            values = dict(stage=stage, source_total=len(sources), source_index=index, fetched_count=fetched_total, kept_count=len(kept))
+            self._emit_progress(progress_callback, **{**values, **updates})
 
+        publish("fetch_prepare", 0)
+
+        if active_run():
+            active_run().replace_work("fetch", {"fetch_source": len(sources)})
         for index, source in enumerate(sources, start=1):
-            self._emit_progress(
-                progress_callback,
-                stage="fetching",
-                source_total=len(sources),
-                source_index=index,
-                current_source=source.id,
-                fetched_count=fetched_total,
-                kept_count=len(kept),
-            )
+            publish("fetching", index, current_source=source.id)
             try:
-                papers = self._fetch_recent_works(source, since_date, report_date, max_per_source)
+                with operation("fetch_source", source_id=source.id):
+                    papers = self._fetch_recent_works(source, since_date, report_date, max_per_source)
             except Exception as exc:
                 errors.append(f"{source.id}: {exc}")
-                self._emit_progress(
-                    progress_callback,
-                    stage="fetching",
-                    source_total=len(sources),
-                    source_index=index,
-                    current_source=source.id,
-                    fetched_count=fetched_total,
-                    kept_count=len(kept),
-                    last_error=str(exc),
-                )
+                publish("fetching", index, last_error=str(exc), current_source=source.id)
                 continue
             fetched_total += len(papers)
             kept.extend(self._collect_kept_papers_from_source(papers, source, hydrate))
 
-            self._emit_progress(
-                progress_callback,
-                stage="fetching",
-                source_total=len(sources),
-                source_index=index,
-                current_source=source.id,
-                fetched_count=fetched_total,
-                kept_count=len(kept),
-            )
+            publish("fetching", index, current_source=source.id)
 
         # Deduplicate across sources by DOI first, then title/date.
-        self._emit_progress(
-            progress_callback,
-            stage="deduplicating",
-            source_total=len(sources),
-            source_index=len(sources),
-            fetched_count=fetched_total,
-            kept_count=len(kept),
-        )
+        publish("deduplicating", len(sources))
         deduped = self._deduplicate(kept)
         self.storage.upsert_papers(deduped)
-        self._emit_progress(
-            progress_callback,
-            stage="update_complete",
-            source_total=len(sources),
-            source_index=len(sources),
-            fetched_count=fetched_total,
-            kept_count=len(deduped),
-            error_count=len(errors),
-        )
+        publish("update_complete", len(sources), error_count=len(errors), kept_count=len(deduped))
         return UpdateResult(
             fetched_count=fetched_total,
             kept_count=len(deduped),
@@ -193,15 +156,20 @@ class ScienceMonitor:
     def generate_report(self, report_date: date) -> tuple[Path, dict]:
         return self.generate_windowed_report(report_date=report_date, window_days=7)
 
+    @with_analysis_batch
+    @with_run_events
     def generate_windowed_report(
         self,
         report_date: date,
         window_days: int = 7,
         progress_callback: Callable[[dict], None] | None = None,
-        reuse_existing_summaries: bool = True,
+        reuse_existing_summaries: bool | None = None,
+        upgrade_abstract_summaries: bool | None = None,
     ) -> tuple[Path, dict]:
         if not self.weekly_report_enabled():
             raise RuntimeError("Weekly report generation is disabled in config/runtime.json.")
+        if active_run():
+            active_run().replace_work("report", {"report_synthesis": 1, "index_sync": 1})
         self._emit_progress(progress_callback, stage="summary_generation", report_date=report_date.isoformat(), window_days=window_days)
         skipped_summary_results: list[SkippedArticleSummary] = []
         summary_results = self.generate_article_summary_results(
@@ -209,6 +177,7 @@ class ScienceMonitor:
             window_days=window_days,
             progress_callback=progress_callback,
             reuse_existing_summaries=reuse_existing_summaries,
+            upgrade_abstract_summaries=upgrade_abstract_summaries,
             skipped_summary_results=skipped_summary_results,
         )
         self._emit_progress(
@@ -233,7 +202,8 @@ class ScienceMonitor:
             root=self.root,
             require_analysis=True,
         )
-        report_path = write_report(reports_root(self.root), report_date, markdown)
+        with operation("report_write"):
+            report_path = write_report(reports_root(self.root), report_date, markdown)
         cleanup_unused_report_tag_wordclouds(self.root)
         sync_summary_report_links(summary_results, report_path, root=self.root)
         self.storage.save_report(
@@ -251,25 +221,33 @@ class ScienceMonitor:
             paper_count=stats.get("paper_count", 0),
             journal_count=stats.get("journal_count", 0),
         )
-        sync_out_library(self.root)
+        with operation("index_sync"):
+            sync_out_library(self.root)
+        if active_run():
+            stats["run_id"] = active_run().run_id
+            stats["run_stats"] = active_run().snapshot()
         return report_path, stats
 
-    def generate_article_summary_files(self, report_date: date, window_days: int = 7) -> list[Path]:
-        results = self.generate_article_summary_results(report_date, window_days)
+    def generate_article_summary_files(self, report_date: date, window_days: int = 7, **options) -> list[Path]:
+        results = self.generate_article_summary_results(report_date, window_days, **options)
         sync_out_library(self.root)
         return [item.output_path for item in results]
 
+    @with_analysis_batch
+    @with_run_events
     def generate_article_summary_results(
         self,
         report_date: date,
         window_days: int = 7,
         progress_callback: Callable[[dict], None] | None = None,
-        reuse_existing_summaries: bool = True,
+        reuse_existing_summaries: bool | None = None,
+        upgrade_abstract_summaries: bool | None = None,
         skipped_summary_results: list[SkippedArticleSummary] | None = None,
     ):
         start_date = report_date - timedelta(days=max(window_days - 1, 0))
         rows = self.storage.get_recent_papers(start_date, report_date)
-        rows = [row for row in rows if not self._row_is_non_research(row)]
+        rows = [row for row in rows if not self._row_is_non_research(row)
+                and self._row_in_monitor_scope(row)]
         return generate_article_summary_results(
             rows=rows,
             template_path=config_templates_root(self.root) / "article_summary_template.md",
@@ -280,6 +258,7 @@ class ScienceMonitor:
             require_analysis=True,
             progress_callback=progress_callback,
             reuse_existing_summaries=reuse_existing_summaries,
+            upgrade_abstract_summaries=upgrade_abstract_summaries,
             skipped_summary_results=skipped_summary_results,
         )
 
@@ -291,7 +270,8 @@ class ScienceMonitor:
         skipped_summary_results: list[SkippedArticleSummary] | None = None,
     ) -> list:
         start_date = report_date - timedelta(days=max(window_days - 1, 0))
-        rows = [row for row in self.storage.get_recent_papers(start_date, report_date) if not self._row_is_non_research(row)]
+        rows = [row for row in self.storage.get_recent_papers(start_date, report_date) if not self._row_is_non_research(row)
+                and self._row_in_monitor_scope(row)]
         summarized_dois = {str(item.row["doi"] or "").strip().lower() for item in summary_results if str(item.row["doi"] or "").strip()}
         summarized_titles = {str(item.row["title"] or "").strip().lower() for item in summary_results if str(item.row["title"] or "").strip()}
         skipped_summary_results = skipped_summary_results or []
@@ -352,6 +332,7 @@ class ScienceMonitor:
     def sync_output_library(self):
         return sync_out_library(self.root)
 
+    @with_run_events
     def run_daily(
         self,
         report_date: date,
@@ -360,7 +341,8 @@ class ScienceMonitor:
         hydrate: bool = True,
         source_ids: set[str] | None = None,
         progress_callback: Callable[[dict], None] | None = None,
-        reuse_existing_summaries: bool = True,
+        reuse_existing_summaries: bool | None = None,
+        upgrade_abstract_summaries: bool | None = None,
     ) -> tuple[UpdateResult, Path | None, dict]:
         self._emit_progress(
             progress_callback,
@@ -390,6 +372,7 @@ class ScienceMonitor:
                 window_days=days_back,
                 progress_callback=progress_callback,
                 reuse_existing_summaries=reuse_existing_summaries,
+                upgrade_abstract_summaries=upgrade_abstract_summaries,
             )
             self._emit_progress(progress_callback, stage="sync_output", report_date=report_date.isoformat(), window_days=days_back)
             sync_out_library(self.root)
@@ -417,6 +400,7 @@ class ScienceMonitor:
             window_days=days_back,
             progress_callback=progress_callback,
             reuse_existing_summaries=reuse_existing_summaries,
+            upgrade_abstract_summaries=upgrade_abstract_summaries,
         )
         self._emit_progress(
             progress_callback,
@@ -442,9 +426,10 @@ class ScienceMonitor:
         return [source for source in self.sources if source.id in source_ids]
 
     def _emit_progress(self, callback: Callable[[dict], None] | None, **payload) -> None:
-        if callback is None:
-            return
-        callback(payload)
+        if active_run():
+            active_run().emit(**payload)
+        elif callback:
+            callback(payload)
 
     def _collect_kept_papers_from_source(
         self,
@@ -455,9 +440,13 @@ class ScienceMonitor:
         kept: list[Paper] = []
         for paper in papers:
             result = self.classifier.classify(paper, source)
+            if result.out_of_scope:
+                self._emit_scope_decision(paper.title, result.scope)
+                continue
             if hydrate and self._should_hydrate_paper(paper, source, result):
                 self._hydrate_paper(paper)
                 result = self.classifier.classify(paper, source)
+            self._emit_scope_decision(paper.title, result.scope)
             if self._should_drop_paper(paper, source, result):
                 continue
             if not self.classifier.should_keep(result, source):
@@ -465,7 +454,7 @@ class ScienceMonitor:
             paper.topics = result.topics
             paper.topic_labels = result.topic_labels
             paper.relevance_score = result.relevance_score
-            paper.notes = result.matched_keywords
+            paper.notes = result.matched_keywords + ([f"scope:{result.scope.rule_version}:{result.scope.decision}", *result.scope.reason_codes] if result.scope else [])
             if paper.doi or paper.title:
                 paper.fingerprint = build_fingerprint(
                     paper.source_id,
@@ -531,6 +520,8 @@ class ScienceMonitor:
         return bool(result.topics) or result.has_domain_anchor or result.has_strong_domain_anchor
 
     def _should_drop_paper(self, paper: Paper, source: SourceConfig, result) -> bool:
+        if result.scope and result.scope.decision != "include":
+            return True
         title = paper.title.strip().lower()
         if any(re.match(pattern, title) for pattern in NON_RESEARCH_TITLE_PATTERNS):
             return True
@@ -541,6 +532,16 @@ class ScienceMonitor:
         if source.mode == "full" and self._only_auxiliary_topics(result.topics) and not result.has_strong_domain_anchor:
             return True
         return False
+
+    def _emit_scope_decision(self, title, decision):
+        self._emit_progress(None, operation="scope_decision", status="completed",
+                            title=title, scope_decision=decision.decision,
+                            reason_codes=list(decision.reason_codes), rule_version=decision.rule_version)
+
+    def _row_in_monitor_scope(self, row) -> bool:
+        decision = monitor_scope_decision(str(row["title"] or ""), str(row["abstract"] or ""))
+        self._emit_scope_decision(str(row["title"] or ""), decision)
+        return decision.decision == "include"
 
     def _row_is_non_research(self, row) -> bool:
         title = str(row["title"] or "").strip().lower()

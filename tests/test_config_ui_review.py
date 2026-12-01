@@ -37,6 +37,13 @@ class ConfigUIReviewTest(unittest.TestCase):
         self.assertIn('window.fetch(withToken(`/latest-result?kind=${encodeURIComponent(kind)}`), { cache: "no-store" })', js_text)
         self.assertIn('window.fetch(withToken("/ui-status"), { cache: "no-store" })', js_text)
         self.assertIn("refreshChangedResults(payload.latest_results || {});", js_text)
+        self.assertIn('statusMetric("其中：正常访问", successfulRequests', js_text)
+        self.assertIn("renderStatusSplitMetricGroup", js_text)
+        self.assertIn("formatLocalTimestamp(reportJob.heartbeat_at)", js_text)
+        self.assertNotIn('statusMetric("预计剩余"', js_text)
+        self.assertNotIn('statusMetric("预计总时长"', js_text)
+        self.assertIn('class="status-operation-context"', js_text)
+        self.assertIn("当前期刊来源", js_text)
         self.assertNotIn("window.location.reload()", js_text)
 
 

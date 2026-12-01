@@ -6,11 +6,11 @@
 
 ## 当前状态
 
-- 当前目标版本：`v2.1.4（待规划）`
-- 当前备份版本：`v2.1.3`
-- 当前结构治理状态：Phase 1 到 Phase 11 已完成；`chatgpt_web_manual` 工作流已完成并记录为 `v1.1.0`；agent skill、私有路径覆盖和格式审核治理已记录为 `v1.2.0`；`v1.3.0` 已完成大检查、provider 语义收束和根文档契约治理；`v1.4.0` 已完成 UI 重构、标签治理重构、token 监测和输出文件保护治理；`v2.0.0` 已完成 Ollama 本地模型接入、周报输出与推荐链路优化、维护预算重校准、entropy 检查修复和完整 gate 复核；`v2.1.0` 已完成 Ollama 长任务稳定性、深度解读批处理与质量模式、周报摘要兜底、标签治理强化和 config-ui 运行反馈修复；`v2.1.1` 已完成稳定性与安全性验证、分层 harness release gate、资源预检和 config-ui 安全边界收束；`v2.1.2` 已完成深度解读恢复、PDF 抽取、标签治理资产同步和发布 gate 复核；`v2.1.3` 已完成标签生成审计、隐私路径清理、稳定性验证和发布 gate 复核
-- 当前 `docs/exec_plans/active/`：无
-- 当前发布阻塞项：无
+- 当前目标版本：`v2.2.1（待规划）`
+- 当前备份版本：`v2.2.0`
+- 当前结构治理状态：Phase 1 到 Phase 11 已完成；`chatgpt_web_manual` 工作流已完成并记录为 `v1.1.0`；agent skill、私有路径覆盖和格式审核治理已记录为 `v1.2.0`；`v1.3.0` 已完成大检查、provider 语义收束和根文档契约治理；`v1.4.0` 已完成 UI 重构、标签治理重构、token 监测和输出文件保护治理；`v2.0.0` 已完成 Ollama 本地模型接入、周报输出与推荐链路优化、维护预算重校准、entropy 检查修复和完整 gate 复核；`v2.1.0` 已完成 Ollama 长任务稳定性、深度解读批处理与质量模式、周报摘要兜底、标签治理强化和 config-ui 运行反馈修复；`v2.1.1` 已完成稳定性与安全性验证、分层 harness release gate、资源预检和 config-ui 安全边界收束；`v2.1.2` 已完成深度解读恢复、PDF 抽取、标签治理资产同步和发布 gate 复核；`v2.1.3` 已完成标签生成审计、隐私路径清理、稳定性验证和发布 gate 复核；`v2.2.0` 已完成全文来源、领域准入、证据覆盖、周报质量、运行事件、UI 可读性和配置治理的阶段性收敛
+- 当前无活跃计划。[v2.2.0 发布收敛](completed/2026-12-01_release_v2_2_0.md) 已完成并归档，发布快照和标签按既有两提交流程固定。[周报状态左右分栏](completed/2026-12-01_weekly_status_columns.md) 已完成并归档，三个高密度面板已拆为成功/异常双列，心跳改为本地时间且移除了不可靠的预计耗时。[周报状态后续修订](completed/2026-12-01_weekly_status_followup.md) 已完成并归档，当前期刊来源已前置，来源请求面板同时展示正常访问、失败和冷却跳过。[周报运行状态可读性](completed/2026-12-01_weekly_status_readability.md) 已完成并归档，UI 周报运行指标现按六类显示标题、数值与口径说明，统计语义未改变。[周报真实运行故障与可读性优化](completed/2026-11-20_weekly_run_quality_optimization.md) S0–S5 已完成并归档。[真实论文漏收修订](completed/2026-11-20_real_paper_scope_fix.md) S0–S4 已完成并归档；此前基于合成边界的草案仍为撤回。[二次修订](completed/2026-11-19_scope_and_coverage_bugfix_round2.md)、[前序修订](completed/2026-11-19_weekly_reliability_bugfix_followup.md) 和 [首轮计划](completed/2026-11-18_weekly_report_reliability.md) 的归档及验收历史保留。
+- 当前已确认的本轮 correctness 项 R1/R2 均已关闭；真实回放恢复原四篇及额外 Cassini 一篇，其余 434 条决定/成员不变。D1/D2 的合成输入仍不作为本轮修改或发布阻塞依据；L1 暂不列必改。未自动发版，正式发布仍须 release checklist。
 
 ## 当前 Gate 状态
 
@@ -44,10 +44,29 @@
 ### 发布阻塞项
 
 - 这里仅记录“会阻止当前目标版本发布”的问题
-- 当前：无
+- 上轮周报可靠性 Q1–Q8 的归档及验收历史：[归档计划](completed/2026-11-18_weekly_report_reliability.md)、[验收记录](../user_guides/weekly_report_reliability_validation.md)。当时记录 461 passed、Golden 3/3、真实 fixture 4/4 及适用 gate 通过；未自动发版。2026-11-19 独立复核重新确认 461 passed，但额外边界测试发现以下问题，原记录不能作为当前无缺陷结论。
+- `已关闭 / High / B1`：证据子串校验允许删除否定或限定后生成反向结论。
+- `已关闭 / High / B2`：full 来源下弱词主题可让无领域证据的 uncertain 论文进入分析。
+- `已关闭 / High / B3`：含科学结果和多条 DOI 引用的混合正文可被判为纯参考材料，空证据计成功。
+- `已关闭 / Medium / B4`：ETA 通用规划键无法匹配实际分桶样本，有样本仍估算中。
+- 四项已由 [后续修订计划](completed/2026-11-19_weekly_reliability_bugfix_followup.md) 完成红测、修复、独立自查和最终验收；[修订验收记录](../user_guides/weekly_reliability_bugfix_validation.md)：525 passed、Golden 3/3、UI/非空 output、真实 fixtures 4/4 及适用治理检查通过。早期测试词云输出副作用和隔离修复亦已记录，不以绿测隐去。
+- 2026-11-19 再次独立复核：525 passed、51 warnings、29.49s，`git diff --check` 通过，但新边界复现以下问题，现由 [二次修订计划](completed/2026-11-19_scope_and_coverage_bugfix_round2.md) 完成修复与验收；上述关闭状态仅表示原反例已修，不能用于宣告所有边界完成。
+- `已关闭 / High / C1`：Results 中作者年份开头、DOI 结尾的科学叙述仍被判 references_only；5887 字符合成多块样例中 5291 字符被跳过，最终仍 complete。
+- `已关闭 / High / C2`：强制领域准入遗漏 solar energetic particles、magnetotail 等明确对象，主题分类正确的相关论文仍被 full 来源过滤。
+- `已关闭 / Medium / C3`：按 not/without/previous 等词删除整句摘要，否定科学结果被误当作无领域证据。
+- 二次修订验收：[验收记录](../user_guides/scope_coverage_round2_validation.md)。最终全量 637 passed、定向 230 passed、Golden 3/3、非空 output 扫描 5 文件、doctor/entropy/audit/default 通过；真实 fixture 经已审响应离线重放与合法热缓存原 CLI 均 4/4，未更新 fixture。额外实际模型冷跑有漂移和非法片段 ID 失败，已单独保留，不能称冷模型通过；全部核心确定性边界与失败保护已验证。
+- 2026-11-19 后续复核曾记录 637 passed、55 warnings、39.19s，C1 原例科学覆盖 5887/5887；另以合成边界提出 D1/D2。2026-11-20 按用户要求改用真实案例，撤回该草案的预设重构与合成输入验收要求，不把撤回写成修复完成。
+- `撤回本轮修改依据 / D1、D2`：热层/黑洞拼接和中文句均不是实际采集论文；本次 439 条记录无中文标题/摘要。保留历史观察，不以它们要求扩大任务。
+- `本次抽样通过 / L1 可用性`：两篇真实来源使用空分析缓存及实际 qwen3.8:27b-mxfp8 分析，共 10 次请求成功，无非法 ID；耗时 50.90/68.32 秒。历史失败不删除，但本轮不强制重构模型选择机制。
+- `已关闭 / Medium / R1`：`10.1029/2025JA034871`、`10.1029/2025JA034436`、`10.1029/2025JA034891` 的地球前震区/MMS 研究原始标题摘要充分；修复前 uncertain，现均 include，原 full 来源新抓取及历史业务读取恢复。
+- `已关闭 / Medium / R2`：`10.1126/sciadv.adw1162` 研究太阳风与月球负离子/等离子体；修复前因 lunar surface 被 exclude，现 include，原 watchlist 及历史读取恢复。旧快照 include→exclude 的回归记录保留。
+- 真实核验范围及证据：[真实论文复核记录](../user_guides/real_case_review_2026_11_20.md)。439 条范围重放中 412 include/16 uncertain/11 exclude；仅确认至少四篇漏收，不把全部 27 条 non-include 视为错误。四篇已在线核对 Crossref 原始标题/摘要，修复已按 [归档计划](completed/2026-11-20_real_paper_scope_fix.md) 执行；基线数字保留为修复前事实。
+- 2026-11-20 真实修订验收：[验收记录](../user_guides/real_paper_scope_fix_validation.md)。439 条回放变为 417 include/12 uncertain/10 exclude；新抓取保留 416、历史准入 417。仅五篇恢复（R1 三篇、R2、原摘要明确 plasma sheet 的 Cassini 土星射电论文 `10.1029/2026JA035653`）；四篇真实负例仍过滤，原三篇热层对照保留，隔离新抓取/历史队列/周报统计一致。最终源码全量 648 passed、Golden 3/3、doctor/entropy/audit/default/diff 通过。没有更新生成 fixture、配置、偏好或预算，没有向私人输出库生成笔记；本轮未调用模型，报告业务测试仅验队列/统计，不冒充冷模型生成。
+- 更广泛科学语义评测与首轮分块成本优化继续在 Todo/tech_debt_tracker 跟踪，不替代后续正式发布 gate。
 
 ### 近期待办
 
+- 2026-11-20 周报运行优化已关闭本期 HTML 污染、选材重复和状态歧义。四篇使用当前模型冷跑恢复，隔离周报显示 34 篇可用总结，分批 24 → 3 次、回退 9 → 0。全量 661 passed、Golden 3/3、默认/UI/非空输出 gate 通过。历史真实案例热缓存 4/4，独立冷跑仍有漂移与分块选择失败。[验收记录](../user_guides/weekly_run_quality_optimization_validation.md)
 - 位置：`docs/exec_plans/Todo.md`
 - 适用：已经明确、但暂不立项的短中期事项
 

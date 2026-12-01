@@ -39,6 +39,7 @@ def _parse_report_form(form: dict[str, list[str]]) -> dict[str, object]:
         "run_update": _bool_field(form, "run_update_before_report"),
         "hydrate": _bool_field(form, "report_update_hydrate"),
         "reuse_existing_summaries": _bool_field(form, "reuse_existing_summaries"),
+        "upgrade_abstract_summaries": _bool_field(form, "upgrade_abstract_summaries") if "summary_options_present" in form else True,
         "max_per_source": _int_field(form, "report_max_per_source_run", minimum=1),
         "update_days_back": _int_field(form, "report_update_days_back", minimum=1),
         "source_ids": _source_ids_field(form, "report_source_ids"),

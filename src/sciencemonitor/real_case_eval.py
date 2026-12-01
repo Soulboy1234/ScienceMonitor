@@ -8,7 +8,8 @@ from pathlib import Path
 
 from .article_summaries import generate_article_summary_results
 from .article_summary_meta import row_value
-from .config import config_templates_root, logs_root, project_root
+from .config import config_templates_root, data_root, logs_root, project_root
+from .ollama_runtime import ollama_batch
 from .deep_reads import run_deep_read
 from .llm import AnalysisEngine
 from .real_case_outputs import (
@@ -75,170 +76,171 @@ def run_real_case_eval(
     analysis_engine = AnalysisEngine(project)
     provider_status = analysis_engine.provider_status()
     results: list[RealCaseEvalResult] = []
-    storage = Storage(project / "data" / "science_monitor.db")
+    storage = Storage(data_root(project) / "science_monitor.db")
 
     try:
-        for case in selected:
-            case_id = str(case.get("id", "") or "")
-            case_title = str(case.get("title", "") or "")
-            case_log_root = log_root / case_id
-            if case_log_root.exists():
-                shutil.rmtree(case_log_root)
-            case_log_root.mkdir(parents=True, exist_ok=True)
-            summary_dir = case_log_root / "article_summaries"
-            seed_row = _build_seed_row(case, project)
+        with ollama_batch(analysis_engine):
+            for case in selected:
+                case_id = str(case.get("id", "") or "")
+                case_title = str(case.get("title", "") or "")
+                case_log_root = log_root / case_id
+                if case_log_root.exists():
+                    shutil.rmtree(case_log_root)
+                case_log_root.mkdir(parents=True, exist_ok=True)
+                summary_dir = case_log_root / "article_summaries"
+                seed_row = _build_seed_row(case, project)
 
-            try:
-                summary_results = generate_article_summary_results(
-                    rows=[seed_row],
-                    template_path=template_path,
-                    output_dir=summary_dir,
-                    analysis_engine=analysis_engine,
-                    root=project,
-                    enable_live_fetch=True,
-                    require_analysis=True,
-                )
-            except Exception as exc:
-                results.append(
-                    RealCaseEvalResult(
-                        case_id=case_id,
-                        title=case_title,
-                        passed=False,
-                        source_kind="error",
-                        abstract_only=False,
-                        summary_path=None,
-                        report_path=None,
-                        deep_read_path=None,
-                        deep_read_pdf_path=None,
-                        metadata_path=None,
-                        message=f"{type(exc).__name__}: {exc}",
+                try:
+                    summary_results = generate_article_summary_results(
+                        rows=[seed_row],
+                        template_path=template_path,
+                        output_dir=summary_dir,
+                        analysis_engine=analysis_engine,
+                        root=project,
+                        enable_live_fetch=True,
+                        require_analysis=True,
                     )
-                )
-                continue
-
-            if not summary_results:
-                results.append(
-                    RealCaseEvalResult(
-                        case_id=case_id,
-                        title=case_title,
-                        passed=False,
-                        source_kind="missing",
-                        abstract_only=False,
-                        summary_path=None,
-                        report_path=None,
-                        deep_read_path=None,
-                        deep_read_pdf_path=None,
-                        metadata_path=None,
-                        message="未生成单篇总结。",
+                except Exception as exc:
+                    results.append(
+                        RealCaseEvalResult(
+                            case_id=case_id,
+                            title=case_title,
+                            passed=False,
+                            source_kind="error",
+                            abstract_only=False,
+                            summary_path=None,
+                            report_path=None,
+                            deep_read_path=None,
+                            deep_read_pdf_path=None,
+                            metadata_path=None,
+                            message=f"{type(exc).__name__}: {exc}",
+                        )
                     )
-                )
-                continue
+                    continue
 
-            summary = summary_results[0]
-            source_kind = str(row_value(summary.row, "summary_source_kind", "") or "missing")
-            abstract_only = "信息来源/仅摘要" in summary.tags
-            report_path: Path | None = None
-            stats: dict = {}
-            if include_report:
-                report_date = _resolve_report_date(summary.row)
-                report_markdown, stats = build_report(
-                    report_date,
-                    summary_results,
-                    analysis_engine=analysis_engine,
-                    root=project,
-                    require_analysis=True,
-                )
-                report_path = case_log_root / f"{report_date.isoformat()}_daily_report.md"
-                report_path.write_text(report_markdown, encoding="utf-8")
+                if not summary_results:
+                    results.append(
+                        RealCaseEvalResult(
+                            case_id=case_id,
+                            title=case_title,
+                            passed=False,
+                            source_kind="missing",
+                            abstract_only=False,
+                            summary_path=None,
+                            report_path=None,
+                            deep_read_path=None,
+                            deep_read_pdf_path=None,
+                            metadata_path=None,
+                            message="未生成单篇总结。",
+                        )
+                    )
+                    continue
 
-            deep_read_path: Path | None = None
-            deep_read_pdf_path: Path | None = None
-            deep_read_source_kind = ""
-            deep_read_message = ""
-            deep_read_success = not include_deep_read
-            if include_deep_read:
-                deep_read_result = run_deep_read(
-                    root=project,
-                    storage=storage,
-                    doi=str(case.get("doi", "") or row_value(summary.row, "doi", "") or ""),
-                    title=str(case.get("title", "") or row_value(summary.row, "title", "") or ""),
-                    pdf_path=str(seed_row.get("local_pdf_path", "") or ""),
-                    journal=str(case.get("journal", "") or row_value(summary.row, "source_name", "") or ""),
-                    url=str(case.get("url", "") or row_value(summary.row, "url", "") or ""),
-                    output_dir_override=case_log_root / "deep_reads",
-                    pdf_dir_override=case_log_root / "deep_reads_pdf",
-                    sync_library=False,
-                    related_summary_override=summary.output_path,
-                )
-                deep_read_success = deep_read_result.success
-                deep_read_path = deep_read_result.output_path
-                deep_read_pdf_path = deep_read_result.pdf_output_path
-                deep_read_source_kind = deep_read_result.source_kind
-                deep_read_message = deep_read_result.message
+                summary = summary_results[0]
+                source_kind = str(row_value(summary.row, "summary_source_kind", "") or "missing")
+                abstract_only = "信息来源/仅摘要" in summary.tags
+                report_path: Path | None = None
+                stats: dict = {}
+                if include_report:
+                    report_date = _resolve_report_date(summary.row)
+                    report_markdown, stats = build_report(
+                        report_date,
+                        summary_results,
+                        analysis_engine=analysis_engine,
+                        root=project,
+                        require_analysis=True,
+                    )
+                    report_path = case_log_root / f"{report_date.isoformat()}_daily_report.md"
+                    report_path.write_text(report_markdown, encoding="utf-8")
 
-            metadata_path = case_log_root / "metadata.json"
-            metadata_path.write_text(
-                json.dumps(
-                    {
-                        "case_id": case_id,
-                        "title": summary.row["title"],
-                        "doi": summary.row["doi"],
-                        "url": summary.row["url"],
-                        "journal": summary.row["source_name"],
-                        "published_date": summary.row["published_date"],
-                        "summary_source_kind": source_kind,
-                        "summary_tags": summary.tags,
-                        "abstract_only": abstract_only,
-                        "source_text_cache_path": str(row_value(summary.row, "source_text_cache_path", "") or ""),
-                        "provider": analysis_engine.provider,
-                        "codex_model": provider_status.get("codex_model", ""),
-                        "openai_model": provider_status.get("openai_model", ""),
-                        "article_reasoning_effort": provider_status.get("article_reasoning_effort", ""),
-                        "article_llm_used": bool(summary.analysis),
-                        "report_stats": stats,
-                        "report_generated": include_report,
-                        "deep_read_generated": bool(deep_read_path),
-                        "deep_read_source_kind": deep_read_source_kind,
-                        "deep_read_output_path": str(deep_read_path or ""),
-                        "deep_read_pdf_output_path": str(deep_read_pdf_path or ""),
-                        "deep_read_message": deep_read_message,
-                        "asset_pdf": case.get("asset_pdf", ""),
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                )
-                + "\n",
-                encoding="utf-8",
-            )
+                deep_read_path: Path | None = None
+                deep_read_pdf_path: Path | None = None
+                deep_read_source_kind = ""
+                deep_read_message = ""
+                deep_read_success = not include_deep_read
+                if include_deep_read:
+                    deep_read_result = run_deep_read(
+                        root=project,
+                        storage=storage,
+                        doi=str(case.get("doi", "") or row_value(summary.row, "doi", "") or ""),
+                        title=str(case.get("title", "") or row_value(summary.row, "title", "") or ""),
+                        pdf_path=str(seed_row.get("local_pdf_path", "") or ""),
+                        journal=str(case.get("journal", "") or row_value(summary.row, "source_name", "") or ""),
+                        url=str(case.get("url", "") or row_value(summary.row, "url", "") or ""),
+                        output_dir_override=case_log_root / "deep_reads",
+                        pdf_dir_override=case_log_root / "deep_reads_pdf",
+                        sync_library=False,
+                        related_summary_override=summary.output_path,
+                    )
+                    deep_read_success = deep_read_result.success
+                    deep_read_path = deep_read_result.output_path
+                    deep_read_pdf_path = deep_read_result.pdf_output_path
+                    deep_read_source_kind = deep_read_result.source_kind
+                    deep_read_message = deep_read_result.message
 
-            abstract_text = clean_abstract_text(str(row_value(summary.row, "abstract", "") or ""))
-            passed = source_kind != "missing" and bool(abstract_text) and deep_read_success
-            if abstract_only:
-                message = "未获得全文，已退回摘要生成单篇总结和周报。" if include_report else "未获得全文，已退回摘要生成单篇总结。"
-            elif source_kind in {"html_full_text", "local_pdf_full_text"}:
-                message = "全文级材料获取成功。"
-            else:
-                message = "未识别到明确的数据来源。"
-            if include_deep_read:
-                if deep_read_success:
-                    message += " 深度解读已写入本地评测目录。"
+                metadata_path = case_log_root / "metadata.json"
+                metadata_path.write_text(
+                    json.dumps(
+                        {
+                            "case_id": case_id,
+                            "title": summary.row["title"],
+                            "doi": summary.row["doi"],
+                            "url": summary.row["url"],
+                            "journal": summary.row["source_name"],
+                            "published_date": summary.row["published_date"],
+                            "summary_source_kind": source_kind,
+                            "summary_tags": summary.tags,
+                            "abstract_only": abstract_only,
+                            "source_text_cache_path": str(row_value(summary.row, "source_text_cache_path", "") or ""),
+                            "provider": analysis_engine.provider,
+                            "codex_model": provider_status.get("codex_model", ""),
+                            "openai_model": provider_status.get("openai_model", ""),
+                            "article_reasoning_effort": provider_status.get("article_reasoning_effort", ""),
+                            "article_llm_used": bool(summary.analysis),
+                            "report_stats": stats,
+                            "report_generated": include_report,
+                            "deep_read_generated": bool(deep_read_path),
+                            "deep_read_source_kind": deep_read_source_kind,
+                            "deep_read_output_path": str(deep_read_path or ""),
+                            "deep_read_pdf_output_path": str(deep_read_pdf_path or ""),
+                            "deep_read_message": deep_read_message,
+                            "asset_pdf": case.get("asset_pdf", ""),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+
+                abstract_text = clean_abstract_text(str(row_value(summary.row, "abstract", "") or ""))
+                passed = source_kind != "missing" and bool(abstract_text) and deep_read_success
+                if abstract_only:
+                    message = "未获得全文，已退回摘要生成单篇总结和周报。" if include_report else "未获得全文，已退回摘要生成单篇总结。"
+                elif source_kind in {"html_full_text", "local_pdf_full_text"}:
+                    message = "全文级材料获取成功。"
                 else:
-                    message += f" 深度解读失败：{deep_read_message}"
-            results.append(
-                RealCaseEvalResult(
-                    case_id=case_id,
-                    title=str(summary.row["title"]),
-                    passed=passed,
-                    source_kind=source_kind,
-                    abstract_only=abstract_only,
-                    summary_path=summary.output_path,
-                    report_path=report_path,
-                    deep_read_path=deep_read_path,
-                    deep_read_pdf_path=deep_read_pdf_path,
-                    metadata_path=metadata_path,
-                    message=message,
+                    message = "未识别到明确的数据来源。"
+                if include_deep_read:
+                    if deep_read_success:
+                        message += " 深度解读已写入本地评测目录。"
+                    else:
+                        message += f" 深度解读失败：{deep_read_message}"
+                results.append(
+                    RealCaseEvalResult(
+                        case_id=case_id,
+                        title=str(summary.row["title"]),
+                        passed=passed,
+                        source_kind=source_kind,
+                        abstract_only=abstract_only,
+                        summary_path=summary.output_path,
+                        report_path=report_path,
+                        deep_read_path=deep_read_path,
+                        deep_read_pdf_path=deep_read_pdf_path,
+                        metadata_path=metadata_path,
+                        message=message,
+                    )
                 )
-            )
     finally:
         storage.close()
     return results

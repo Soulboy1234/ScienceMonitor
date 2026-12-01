@@ -97,7 +97,7 @@
 - `ollama_api.deep_read_num_predict`，只覆盖 Ollama 深度解读请求的最大输出 token；不影响单篇总结、周报、Codex 或其他 API provider
 - `ollama_api.deep_read_quality_mode`，只增强 Ollama 深度解读：先做全文证据预分析，再生成最终深读报告。单篇总结仍按实际来源文本工作，如果只有摘要，不会强行看全文
 - `ollama_api.deep_read_stage_keep_alive`，控制 Ollama 深度解读两阶段之间临时保留模型的时间。默认 `1m`，用于避免模型刚卸载后第二阶段返回空内容
-- `ollama_api.deep_read_final_max_chars`，控制最终报告阶段送入的全文核对材料长度。完整全文已由第一阶段读取，最终阶段保留证据提纲和压缩核对材料
+- `ollama_api.deep_read_final_max_chars`，兼容保留字段，不再限制 Ollama 正文输入。单篇总结、深读证据分析、最终报告及格式重试均保留完整可用正文；仅 `codex_local` 对单篇来源使用 token 节省截取
 
 Ollama 不需要 API key，但需要先启动本机 Ollama 服务，并确保目标模型已部署。
 项目不会直接使用 Ollama 的 `format: json_schema` 约束；部分本地模型在该模式下会截断 JSON。当前实现会用普通 chat 请求追加本地 JSON 字段契约，再由程序解析和校验。
@@ -205,3 +205,14 @@ export SCIENCEMONITOR_OPENAI_API_KEY="YOUR_API_KEY"
 - `openai_api` 的 key 是否已准备好
 - `openrouter_api` 的 key 是否已准备好
 - `ollama_api` 的本地服务是否可访问
+
+## Ollama 批任务性能
+
+`ollama_api.batch_keep_alive` 默认 `5m`。原 `keep_alive=0` 时，单篇总结批任务及周报会临时保留模型，最外层任务结束（包括异常）后请求释放。设为 `0` 禁用优化；显式非零 keep_alive 沿用用户策略。深读原有两阶段设置继续保留。
+
+`log/token_monitor/api_usage.jsonl` 的成功调用新增 `request_duration_ns` 和 Ollama 提供的 `total_duration_ns / load_duration_ns / prompt_eval_duration_ns / eval_duration_ns`。缺少服务端指标时不伪造数值，旧记录仍可读取；失败请求仍通过现有错误链路记录。
+
+
+容量与覆盖：非 Codex 自动后端在预算允许时读取完整可用正文；超预算时全区间分块，模型选择原始片段 ID，最终报告消费全部成功块的证据，必要时分层汇总。分块不等于模型一次同时看到了全部原文。块失败可恢复，长度终止不记为完整成功；诊断保存失败时已返回的 usage，没有 usage 时记 unknown。
+
+本机 2026-11-18 的 Ollama 0.40.16 / MLX 探针在 num_ctx=32768 下报告 96093 个输入 token 且前中后标记均正确；这不证明所有版本都遵守同样语义。程序继续使用保守预算，记录估计方法和实际响应，不凭输入计数超过配置值单独判定截断。

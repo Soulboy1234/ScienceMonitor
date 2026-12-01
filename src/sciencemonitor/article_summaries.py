@@ -4,7 +4,13 @@ from pathlib import Path
 from sqlite3 import Row
 from typing import Callable
 
-from .article_fetch import SummarySourceMaterial, build_manual_search_urls, resolve_summary_source_material
+from .full_text_acquisition import can_upgrade_summary
+from .run_events import active_run, observed_operation, finish_summary
+from .analysis_capacity import IncompleteAnalysis
+from .summary_coverage import read_summary_fields, restore_note_metadata, note_needs_reanalysis
+from .summary_work import plan_summary_work
+from .summary_sources import apply_summary_source_material, fallback_source_material
+from .article_fetch import SummarySourceMaterial, resolve_summary_source_material
 from .article_summary_progress import (
     build_summary_progress_tracker,
     emit_summary_progress,
@@ -86,7 +92,8 @@ def generate_article_summaries(
     root: Path | None = None,
     enable_live_fetch: bool = False,
     require_analysis: bool = True,
-    reuse_existing_summaries: bool = True,
+    reuse_existing_summaries: bool | None = None,
+    upgrade_abstract_summaries: bool | None = None,
 ) -> list[Path]:
     return [
         item.output_path
@@ -99,6 +106,7 @@ def generate_article_summaries(
             enable_live_fetch=enable_live_fetch,
             require_analysis=require_analysis,
             reuse_existing_summaries=reuse_existing_summaries,
+            upgrade_abstract_summaries=upgrade_abstract_summaries,
         )
     ]
 
@@ -112,10 +120,17 @@ def generate_article_summary_results(
     enable_live_fetch: bool = False,
     require_analysis: bool = True,
     progress_callback: Callable[[dict], None] | None = None,
-    reuse_existing_summaries: bool = True,
+    reuse_existing_summaries: bool | None = None,
+    upgrade_abstract_summaries: bool | None = None,
     skipped_summary_results: list[SkippedArticleSummary] | None = None,
 ) -> list[ArticleSummaryResult]:
     project = resolve_summary_root(root=root, template_path=template_path)
+    from .config import load_runtime_config
+    options = load_runtime_config(project).get("summary_execution", {}) if project else {}
+    if reuse_existing_summaries is None:
+        reuse_existing_summaries = bool(options.get("reuse_existing_summaries", True))
+    if upgrade_abstract_summaries is None:
+        upgrade_abstract_summaries = bool(options.get("upgrade_abstract_summaries", True))
     template_text = load_article_summary_template(template_path)
     output_dir.mkdir(parents=True, exist_ok=True)
     results: list[ArticleSummaryResult] = []
@@ -127,7 +142,17 @@ def generate_article_summary_results(
     summary_progress = build_summary_progress_tracker(analysis_engine, total=len(rows))
     emit_summary_progress(progress_callback, summary_progress)
 
+    run = active_run()
+    if run:
+        run.total = len(rows)
+        for row in rows:
+            path = _existing_summary_output_path(existing_files, row)
+            run.replace_work(str(row_value(row, "doi") or row_value(row, "fingerprint") or display_title(row)),
+                plan_summary_work(row, path, project, http, analysis_engine, reuse_existing_summaries, upgrade_abstract_summaries))
     for index, row in enumerate(rows):
+        existing = None
+        if run:
+            run.paper_id = str(row_value(row, "doi") or row_value(row, "fingerprint") or display_title(row))
         emit_summary_progress(
             progress_callback,
             summary_progress,
@@ -137,46 +162,80 @@ def generate_article_summary_results(
         )
         if reuse_existing_summaries and not is_metadata_only_record(row) and (
             existing := load_existing_summary_result(existing_files, row, template_text=template_text, root=project)
-        ) is not None:
+        ) is not None and not _note_needs_reanalysis(existing.output_path, project, row) and not (upgrade_abstract_summaries and can_upgrade_summary(existing, row, project, http,
+            lambda: _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)[1])):
             results.append(existing)
+            finish_summary(row, "reused", existing)
             used_paths.add(existing.output_path)
             mark_summary_progress_completed(summary_progress, analysis_engine)
             emit_summary_progress(progress_callback, summary_progress)
             continue
 
+        if run and existing is not None:
+            run.actions["upgrade_attempts"] += 1
+        effective_row = row
         try:
+            effective_row, source_material = _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)
             summary_result = _generate_summary_result_for_row(
                 row,
+                effective_row=effective_row,
+                source_material=source_material,
                 template_text=template_text,
                 output_dir=output_dir,
                 analysis_engine=analysis_engine,
                 index=index,
                 used_paths=used_paths,
                 project=project,
-                http=http,
-                crossref=crossref,
                 require_analysis=require_analysis,
                 existing_output_path=_existing_summary_output_path(existing_files, row),
             )
             if summary_result is not None:
                 results.append(summary_result)
+                if run and existing is not None and ABSTRACT_ONLY_TAG in existing.tags and summary_result.source_status == "full_text":
+                    run.actions["full_text_upgrades"] += 1
+                finish_summary(row, "updated" if _existing_summary_output_path(existing_files, row) else "created", summary_result)
+            else:
+                finish_summary(effective_row, "failed")
+        except IncompleteAnalysis as exc:
+            old = load_existing_summary_result(existing_files, row, template_text=template_text, root=project, persist_repairs=False)
+            if old is not None:
+                results.append(old)
+                finish_summary(row, "reused", old)
+            elif skipped_summary_results is not None:
+                skipped_summary_results.append(SkippedArticleSummary(
+                    row=dict(effective_row),
+                    reason="全文分块分析未完成，可重试尚未完成的分块。",
+                    error=str(exc),
+                ))
+                finish_summary(effective_row, "failed")
+            else:
+                raise
+            (mark_summary_progress_completed(summary_progress, analysis_engine) if old is not None else mark_summary_progress_skipped(summary_progress))
+            emit_summary_progress(progress_callback, summary_progress)
+            continue
         except ManualResponsePending as exc:
             pending_manual_requests.append(exc.bundle)
+            finish_summary(effective_row, "failed")
             mark_summary_progress_completed(summary_progress, analysis_engine)
             emit_summary_progress(progress_callback, summary_progress)
             continue
-        except AnalysisProviderTimeout as exc:
-            if not _can_skip_provider_timeout(exc, skipped_summary_results):
+        except (AnalysisProviderTimeout, AnalysisProviderInvalidOutput) as exc:
+            if skipped_summary_results is None or exc.provider != "ollama_api":
                 raise
-            skipped_summary_results.append(_skipped_summary_from_timeout(row, exc))
-            mark_summary_progress_skipped(summary_progress)
-            emit_summary_progress(progress_callback, summary_progress)
-            continue
-        except AnalysisProviderInvalidOutput as exc:
-            if not _can_skip_provider_invalid_output(exc, skipped_summary_results):
-                raise
-            skipped_summary_results.append(_skipped_summary_from_invalid_output(row, exc))
-            mark_summary_progress_skipped(summary_progress)
+            old = load_existing_summary_result(existing_files, row, template_text=template_text, root=project, persist_repairs=False)
+            if old is not None:
+                results.append(old)
+                finish_summary(row, "reused", old)
+                mark_summary_progress_completed(summary_progress, analysis_engine)
+            else:
+                reason = (f"单篇分析超时（{exc.timeout_seconds} 秒），可重试该篇。"
+                          if isinstance(exc, AnalysisProviderTimeout) else exc.ui_message())
+                skipped_summary_results.append(SkippedArticleSummary(
+                    row=dict(effective_row), reason=reason, provider=exc.provider,
+                    request_name=exc.request_name, error=str(exc),
+                ))
+                finish_summary(effective_row, "failed")
+                mark_summary_progress_skipped(summary_progress)
             emit_summary_progress(progress_callback, summary_progress)
             continue
         mark_summary_progress_completed(summary_progress, analysis_engine)
@@ -188,119 +247,32 @@ def generate_article_summary_results(
     return results
 
 
-def _can_skip_provider_timeout(exc: AnalysisProviderTimeout, skipped_summary_results: list[SkippedArticleSummary] | None) -> bool:
-    return skipped_summary_results is not None and exc.provider == "ollama_api"
 
 
-def _can_skip_provider_invalid_output(
-    exc: AnalysisProviderInvalidOutput, skipped_summary_results: list[SkippedArticleSummary] | None
-) -> bool:
-    return skipped_summary_results is not None and exc.provider == "ollama_api"
 
 
-def _skipped_summary_from_timeout(row: Row, exc: AnalysisProviderTimeout) -> SkippedArticleSummary:
-    return SkippedArticleSummary(
-        row=dict(row),
-        reason=exc.ui_message(),
-        provider=exc.provider,
-        request_name=exc.request_name,
-        error=str(exc),
-    )
 
 
-def _skipped_summary_from_invalid_output(row: Row, exc: AnalysisProviderInvalidOutput) -> SkippedArticleSummary:
-    return SkippedArticleSummary(
-        row=dict(row),
-        reason=exc.ui_message(),
-        provider=exc.provider,
-        request_name=exc.request_name,
-        error=str(exc),
-    )
 
 
-def apply_summary_source_material(row: Row, source_material) -> dict:
-    summary_text = clean_source_text(source_material.summary_text)
-    if len(summary_text) > 18000:
-        summary_text = summary_text[:18000].rsplit(" ", 1)[0].strip() + "\n..."
-    result = dict(row)
-    if source_material.title:
-        result["title"] = source_material.title
-    if source_material.url:
-        result["url"] = source_material.url
-    if source_material.doi:
-        result["doi"] = source_material.doi
-    if source_material.journal:
-        result["source_name"] = source_material.journal
-        result["journal_title"] = source_material.journal
-    if source_material.authors:
-        result["authors"] = "\n".join(source_material.authors)
-    if source_material.published_date:
-        result["published_date"] = source_material.published_date
-    if summary_text:
-        result["abstract"] = summary_text
-    elif source_material.abstract:
-        result["abstract"] = source_material.abstract
-    result["summary_source_kind"] = source_material.source_kind
-    if source_material.cache_path:
-        result["source_text_cache_path"] = source_material.cache_path
-    diagnostics = list(getattr(source_material, "diagnostics", []) or [])
-    if diagnostics:
-        result["summary_source_diagnostics"] = "\n".join(str(item).strip() for item in diagnostics if str(item).strip())
-    manual_search_urls = list(getattr(source_material, "manual_search_urls", []) or [])
-    if manual_search_urls:
-        result["summary_manual_search_urls"] = "\n".join(str(item).strip() for item in manual_search_urls if str(item).strip())
-    if getattr(source_material, "error", ""):
-        result["summary_source_error"] = getattr(source_material, "error", "")
-    return result
 
 
-def _fallback_source_material_from_row(row: Row, *, error: Exception) -> SummarySourceMaterial:
-    abstract = clean_source_text(clean_text(row["abstract"]))
-    source_kind = "stored_abstract" if abstract else "missing"
-    return SummarySourceMaterial(
-        doi=clean_text(row["doi"]),
-        title=display_title(row),
-        journal=clean_text(row["source_name"] or row["journal_title"]),
-        url=clean_text(row["url"]),
-        authors=parse_authors(str(row["authors"] or "")),
-        published_date=clean_text(row["published_date"]),
-        abstract=abstract,
-        summary_text=abstract,
-        source_kind=source_kind,
-        abstract_only=bool(abstract),
-        pdf_urls=[],
-        scientific_text="",
-        cache_path="",
-        diagnostics=[f"Source resolver: {type(error).__name__}"],
-        manual_search_urls=build_manual_search_urls(
-            doi=clean_text(row["doi"]),
-            title=display_title(row),
-            url=clean_text(row["url"]),
-        ),
-        error=str(error),
-    )
 
 
 def _generate_summary_result_for_row(
     row: Row,
     *,
+    effective_row: Row | dict,
+    source_material: SummarySourceMaterial | None,
     template_text: str,
     output_dir: Path,
     analysis_engine: AnalysisEngine | None,
     index: int,
     used_paths: set[Path],
     project: Path | None,
-    http: HTTPClient | None,
-    crossref: CrossrefClient | None,
     require_analysis: bool,
     existing_output_path: Path | None,
 ) -> ArticleSummaryResult | None:
-    effective_row, source_material = _resolve_effective_summary_row(
-        row,
-        http=http,
-        crossref=crossref,
-        project=project,
-    )
     if is_metadata_only_record(effective_row):
         return None
     analysis = resolve_article_analysis(
@@ -318,6 +290,7 @@ def _generate_summary_result_for_row(
             f"单篇总结生成需要 LLM 分析结果，但当前文章未得到有效结果：{display_title(effective_row)}。"
             f"请检查 provider 配置、模型可用性或额度，再重试。"
         )
+    effective_row = {**dict(effective_row), "summary_analysis_provider":getattr(analysis_engine, "provider", ""), "summary_analysis_strategy":(getattr(analysis, "coverage", {}) or {}).get("strategy", "")}
     return _render_summary_result(
         row=row,
         effective_row=effective_row,
@@ -331,6 +304,7 @@ def _generate_summary_result_for_row(
     )
 
 
+@observed_operation("source_resolution")
 def _resolve_effective_summary_row(
     row: Row,
     *,
@@ -352,13 +326,15 @@ def _resolve_effective_summary_row(
             http=http,
             crossref=crossref,
             local_pdf_path=resolve_local_pdf_path(row),
+            local_pdf_page_limit=0,
             project_root=project,
         )
     except Exception as exc:
-        source_material = _fallback_source_material_from_row(row, error=exc)
+        source_material = fallback_source_material(row, error=exc)
     return apply_summary_source_material(row, source_material), source_material
 
 
+@observed_operation("note_write")
 def _render_summary_result(
     *,
     row: Row,
@@ -440,6 +416,8 @@ def _render_summary_result(
         row["fingerprint"],
         used_paths,
     )
+    from .summary_coverage import attach_analysis_metadata
+    rendered, metadata = attach_analysis_metadata(rendered, analysis, source_material, tags, body, one_sentence, recommendation)
     target.write_text(rendered, encoding="utf-8")
     used_paths.add(target)
     return ArticleSummaryResult(
@@ -454,6 +432,7 @@ def _render_summary_result(
         recommendation=recommendation,
         one_sentence=one_sentence,
         rendered_markdown=rendered,
+        **metadata,
     )
 
 
@@ -477,32 +456,31 @@ def load_existing_summary_result(
     row: Row,
     template_text: str,
     root: Path | None = None,
+    persist_repairs: bool = True,
 ) -> ArticleSummaryResult | None:
     path = existing_files.get(normalize_doi(row["doi"]))
     if path is None or not path.exists():
         return None
-
     text = path.read_text(encoding="utf-8")
-    note_title = path.stem
     body = extract_summary_body(text)
     supplement = extract_numbered_line(text, "- 「补充信息」")
     from .tag_review import review_generated_tags
-
     tags = review_generated_tags(
         extract_summary_tags(text),
         root=root,
-        title_text=note_title,
+        title_text=display_title(row)+" "+path.stem,
         body_text=body,
         extra_text=supplement,
         context="article_summary_repair",
         record_candidates=False,
     )
-    chinese_title = note_title.split(" - ", 3)[-1] if " - " in note_title else build_chinese_title(row, root=root)
-    recommendation = build_recommendation(row, root=root)
-    one_sentence = build_one_sentence_summary(row, root=root)
-    inferred_tags = infer_tags_from_text("\n".join(filter(None, [note_title, body])), root=root)
+    chinese_title = path.stem.split(" - ", 3)[-1] if " - " in path.stem else build_chinese_title(row, root=root)
+    fields = read_summary_fields(text, body)
+    recommendation = fields.get("recommendation") or build_recommendation(row, root=root)
+    one_sentence = fields.get("one_sentence") or build_one_sentence_summary(row, root=root)
+    inferred_tags = infer_tags_from_text("\n".join(filter(None, [path.stem, body])), root=root)
     seed_tags = tags or get_focus_tags(row, root=root)
-    merged_tags = dedupe(seed_tags + inferred_tags)
+    merged_tags = seed_tags if fields else dedupe(seed_tags + inferred_tags)
     chinese_title, tags, body, supplement, recommendation, one_sentence = validate_summary_fields(
         row,
         chinese_title,
@@ -517,7 +495,7 @@ def load_existing_summary_result(
     tags = review_generated_tags(
         tags,
         root=root,
-        title_text=note_title,
+        title_text=display_title(row)+" "+path.stem,
         body_text=body,
         extra_text=supplement,
         context="article_summary_repair",
@@ -546,7 +524,11 @@ def load_existing_summary_result(
     tags = extract_summary_tags(repaired) or tags
     body = extract_summary_body(repaired) or body
     supplement = extract_numbered_line(repaired, "- 「补充信息」") or supplement
-    if repaired != text:
+    repaired, metadata = restore_note_metadata(repaired, text, body)
+    stale = _note_needs_reanalysis(path, root, row)
+    if stale:
+        metadata["analysis_coverage"] = "unknown"
+    if repaired != text and persist_repairs and not stale:
         path.write_text(repaired, encoding="utf-8")
         text = repaired
 
@@ -562,7 +544,12 @@ def load_existing_summary_result(
         recommendation=recommendation,
         one_sentence=one_sentence,
         rendered_markdown=text,
+        **metadata,
     )
+
+
+def _note_needs_reanalysis(path, root, row):
+    return note_needs_reanalysis(path, root, doi=row_value(row, "doi"), title=display_title(row))
 
 
 def _existing_summary_output_path(existing_files: dict[str, Path], row: Row) -> Path | None:

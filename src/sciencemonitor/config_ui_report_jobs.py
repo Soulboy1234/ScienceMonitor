@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from threading import Thread
+from threading import Thread, Event
+from uuid import uuid4
+from .run_events import RunEvents, timestamp
 from typing import Any, Callable
 
 from .config_ui_runtime import read_config_ui_runtime_state, set_weekly_report_job_state
@@ -16,11 +18,15 @@ def start_report_action(project: Path, params: dict[str, Any]) -> dict[str, str]
     if isinstance(current_job, dict) and current_job.get("status") == "running":
         raise ValueError("周报任务仍在运行中，请等待当前任务结束后再启动新的周报。")
 
+    params = {**params, "_run_id": uuid4().hex}
     started_at = _report_timestamp()
     set_weekly_report_job_state(
         project,
         {
             "status": "running",
+            "run_id": params["_run_id"],
+            "heartbeat_at": started_at,
+            "last_progress_at": started_at,
             "job_type": "weekly_report",
             "started_at": started_at,
             "step": "准备启动",
@@ -28,24 +34,11 @@ def start_report_action(project: Path, params: dict[str, Any]) -> dict[str, str]
             "run_update": bool(params["run_update"]),
             "report_date": params["report_date"].isoformat(),
             "window_days": int(params["window_days"]),
-            "fetched_count": 0,
-            "kept_count": 0,
-            "paper_count": 0,
-            "journal_count": 0,
-            "source_index": 0,
-            "source_total": 0,
-            "summary_total": 0,
-            "summary_completed": 0,
-            "summary_current_index": 0,
-            "summary_current_title": "",
-            "summary_provider": "",
-            "summary_model": "",
-            "summary_reasoning_effort": "",
+            **dict.fromkeys(("fetched_count kept_count paper_count journal_count source_index source_total summary_total summary_completed summary_current_index summary_token_samples summary_skipped").split(), 0),
+            **dict.fromkeys(("summary_current_title summary_provider summary_model summary_reasoning_effort").split(), ""),
             "summary_avg_tokens": None,
-            "summary_token_samples": 0,
-            "summary_skipped": 0,
             "elapsed_seconds": 0.0,
-            "estimated_total_seconds": None,
+            "estimated_total_seconds": None, "eta": {"remaining_seconds": None, "confidence": "estimating"},
             "report_path": "",
             "error": "",
         },
@@ -74,6 +67,9 @@ def execute_report_action(
     progress_callback: Callable[[dict], None] | None = None,
 ) -> dict[str, str]:
     monitor = ScienceMonitor(project)
+    from .run_events import active_run
+    if active_run():
+        active_run().configure_engine(getattr(monitor, "analysis_engine", None))
     try:
         if params["run_update"]:
             update_result, report_path, stats = monitor.run_daily(
@@ -83,16 +79,12 @@ def execute_report_action(
                 hydrate=params["hydrate"],
                 source_ids=params["source_ids"] or None,
                 progress_callback=progress_callback,
-                reuse_existing_summaries=bool(params.get("reuse_existing_summaries", True)),
+                reuse_existing_summaries=params.get("reuse_existing_summaries"),
+                upgrade_abstract_summaries=params.get("upgrade_abstract_summaries"),
             )
-            message = (
-                f"已完成更新并生成周报。候选 {update_result.fetched_count} 条，保留 {update_result.kept_count} 篇；"
-                f"周报覆盖 {stats.get('paper_count', 0)} 篇论文、{stats.get('journal_count', 0)} 本期刊。"
-            )
-            if stats.get("skipped_summary_count", 0):
-                message += f" 另有 {stats.get('skipped_summary_count', 0)} 篇单篇总结未完成，已在周报中列出。"
+            message = f"本次更新获取 {update_result.fetched_count} 条候选，保留 {update_result.kept_count} 篇。"
             if update_result.error_count:
-                message += f" 另有 {update_result.error_count} 个来源报错，请再检查日志。"
+                message += f" 元数据更新有 {update_result.error_count} 个期刊源报错。"
         else:
             _emit_report_progress(
                 progress_callback,
@@ -104,19 +96,30 @@ def execute_report_action(
                 report_date=params["report_date"],
                 window_days=params["window_days"],
                 progress_callback=progress_callback,
-                reuse_existing_summaries=bool(params.get("reuse_existing_summaries", True)),
+                reuse_existing_summaries=params.get("reuse_existing_summaries"),
+                upgrade_abstract_summaries=params.get("upgrade_abstract_summaries"),
             )
-            message = (
-                f"已基于当前数据库重建周报，窗口 {params['window_days']} 天；"
-                f"覆盖 {stats.get('paper_count', 0)} 篇论文、{stats.get('journal_count', 0)} 本期刊。"
-            )
-            if stats.get("skipped_summary_count", 0):
-                message += f" 另有 {stats.get('skipped_summary_count', 0)} 篇单篇总结未完成，已在周报中列出。"
+            message = f"已基于当前数据库重建周报，窗口 {params['window_days']} 天。"
             if params["source_ids"]:
                 message += " 注意：未勾选“先更新再生成”时，限定期刊 source_ids 不生效。"
+        total = int(stats.get("paper_count", 0))
+        skipped = int(stats.get("skipped_summary_count", 0))
+        missing = int(stats.get("missing_source_count", 0))
+        available = int(stats.get("summarized_count", max(0, total - skipped - missing)))
+        fallbacks = int(stats.get("report_batch_fallbacks", 0))
+        limited = int(stats.get("report_selection_limits", 0))
+        title = "周报已生成（有缺项）" if skipped or missing else "周报生成完成"
+        message += f" 已处理 {total}/{total} 篇，总结可用 {available} 篇，未完成 {skipped + missing} 篇。"
+        if fallbacks:
+            message += f" 周报证据选择有 {fallbacks} 处回退。"
+        if limited:
+            message += f" 有 {limited} 处证据选择达到条数上限。"
         return {
             "kind": "ok",
-            "title": "周报生成完成",
+            "title": title,
+            "summarized_count": str(available),
+            "missing_source_count": str(missing),
+            "report_batch_fallbacks": str(fallbacks),
             "message": message,
             "path": str(report_path),
             "paper_count": str(stats.get("paper_count", 0)),
@@ -129,10 +132,23 @@ def execute_report_action(
 
 def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
     started_monotonic = time.monotonic()
+    run_id = params.get("_run_id") or uuid4().hex
+    if not params.get("_run_id"):
+        set_weekly_report_job_state(project, {"run_id": run_id, "status": "running"})
+
+    def guarded_state(project, updates):
+        return set_weekly_report_job_state(project, updates, expected_run_id=run_id)
+
 
     def _update_status(payload: dict[str, Any] | None = None, **updates: Any) -> None:
         if isinstance(payload, dict):
             updates = {**payload, **updates}
+        updates = dict(updates)
+        if "started_at" in updates:
+            updates["operation_started_at"] = updates.pop("started_at")
+        event_status = updates.pop("status", None)
+        if event_status is not None:
+            updates["operation_status"] = event_status
         elapsed_seconds = max(time.monotonic() - started_monotonic, 0.0)
         existing_job = read_config_ui_runtime_state(project).get("report_job", {})
         if not isinstance(existing_job, dict):
@@ -143,12 +159,13 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
         source_index = int(state_values.get("source_index") or 0)
         estimated_total = _estimate_total_seconds(elapsed_seconds, stage, source_index, source_total)
         message = str(state_values.get("message", "") or "")
-        if "message" not in updates and stage == "summary_generation":
-            message = "正在生成单篇总结；本地模型较慢时，单篇可能需要数分钟。"
+        if "message" not in updates:
+            operation_label = {"source_acquisition": "补取论文来源", "model_analysis": "模型分析", "cache_lookup": "查询分析缓存", "note_write": "校验并写入笔记", "report_synthesis": "综合周报", "index_sync": "同步索引"}.get(str(updates.get("operation", "")), _report_step_label(stage))
+            message = f"正在{operation_label}。" if updates.get("operation_status") == "started" else f"{operation_label}：{updates.get('operation_status', '处理中')}。"
         current_source = str(state_values.get("current_source", "") or "")
         if stage not in {"fetching"}:
             current_source = ""
-        set_weekly_report_job_state(
+        guarded_state(
             project,
             {
                 **updates,
@@ -161,62 +178,28 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
                 "kept_count": int(state_values.get("kept_count") or 0),
                 "source_index": source_index,
                 "source_total": source_total,
-                "summary_total": int(state_values.get("summary_total") or 0),
-                "summary_completed": int(state_values.get("summary_completed") or 0),
-                "summary_current_index": int(state_values.get("summary_current_index") or 0),
-                "summary_current_title": str(state_values.get("summary_current_title", "") or ""),
-                "summary_current_journal": str(state_values.get("summary_current_journal", "") or ""),
-                "summary_provider": str(state_values.get("summary_provider", "") or ""),
-                "summary_model": str(state_values.get("summary_model", "") or ""),
-                "summary_reasoning_effort": str(state_values.get("summary_reasoning_effort", "") or ""),
-                "summary_avg_tokens": int(state_values.get("summary_avg_tokens") or 0) or None,
-                "summary_token_samples": int(state_values.get("summary_token_samples") or 0),
-                "summary_skipped": int(state_values.get("summary_skipped") or 0),
             },
         )
 
     try:
-        result = execute_report_action(project, params, progress_callback=_update_status)
-    except AnalysisQuotaExceeded as exc:
-        elapsed_seconds = round(max(time.monotonic() - started_monotonic, 0.0), 1)
-        summary_completed = int(read_config_ui_runtime_state(project).get("report_job", {}).get("summary_completed", 0) or 0)
-        summary_total = int(read_config_ui_runtime_state(project).get("report_job", {}).get("summary_total", 0) or 0)
-        set_weekly_report_job_state(
-            project,
-            {
-                "status": "paused_quota",
-                "step": "等待额度恢复",
-                "message": _quota_pause_message(exc, summary_completed=summary_completed, summary_total=summary_total),
-                "error": str(exc),
-                "recoverable": True,
-                "retry_after": exc.retry_after,
-                "elapsed_seconds": elapsed_seconds,
-                "estimated_total_seconds": None,
-            },
-        )
-        return
-    except AnalysisProviderTimeout as exc:
-        elapsed_seconds = round(max(time.monotonic() - started_monotonic, 0.0), 1)
-        report_job = read_config_ui_runtime_state(project).get("report_job", {})
-        if not isinstance(report_job, dict):
-            report_job = {}
-        summary_completed = int(report_job.get("summary_completed", 0) or 0)
-        summary_total = int(report_job.get("summary_total", 0) or 0)
-        set_weekly_report_job_state(
-            project,
-            {
-                "status": "paused_timeout",
-                "step": "本地模型超时",
-                "message": _timeout_pause_message(exc, summary_completed=summary_completed, summary_total=summary_total),
-                "error": str(exc),
-                "recoverable": True,
-                "elapsed_seconds": elapsed_seconds,
-                "estimated_total_seconds": None,
-            },
-        )
+        result = _execute_with_heartbeat(project, params, run_id, _update_status)
+    except (AnalysisQuotaExceeded, AnalysisProviderTimeout) as exc:
+        job = read_config_ui_runtime_state(project).get("report_job", {})
+        job = job if isinstance(job, dict) else {}
+        quota = isinstance(exc, AnalysisQuotaExceeded)
+        render_message = _quota_pause_message if quota else _timeout_pause_message
+        guarded_state(project, {
+            "status": "paused_quota" if quota else "paused_timeout",
+            "step": "等待额度恢复" if quota else "本地模型超时",
+            "message": render_message(exc, summary_completed=int(job.get("summary_completed", 0) or 0), summary_total=int(job.get("summary_total", 0) or 0)),
+            "error": str(exc), "recoverable": True,
+            "retry_after": getattr(exc, "retry_after", None),
+            "elapsed_seconds": round(max(time.monotonic()-started_monotonic, 0.0), 1),
+            "estimated_total_seconds": None, "eta": {"remaining_seconds": None, "confidence": "estimating"},
+        })
         return
     except Exception as exc:
-        set_weekly_report_job_state(
+        guarded_state(
             project,
             {
                 "status": "error",
@@ -224,24 +207,27 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
                 "message": str(exc),
                 "error": str(exc),
                 "elapsed_seconds": round(max(time.monotonic() - started_monotonic, 0.0), 1),
-                "estimated_total_seconds": None,
+                "estimated_total_seconds": None, "eta": {"remaining_seconds": None, "confidence": "estimating"},
             },
         )
         return
 
     elapsed_seconds = round(max(time.monotonic() - started_monotonic, 0.0), 1)
-    set_weekly_report_job_state(
+    guarded_state(
         project,
         {
-            "status": "success",
-            "step": "已完成",
+            "status": "partial" if int(result.get("skipped_summary_count", 0)) + int(result.get("missing_source_count", 0)) else "success",
+            "step": str(result.get("title") or "已完成"),
+            "summarized_count": int(result.get("summarized_count", 0)),
+            "missing_source_count": int(result.get("missing_source_count", 0)),
+            "report_batch_fallbacks": int(result.get("report_batch_fallbacks", 0)),
             "message": str(result.get("message", "") or ""),
             "report_path": str(result.get("path", "") or ""),
             "paper_count": int(result.get("paper_count", "0") or 0),
             "journal_count": int(result.get("journal_count", "0") or 0),
             "summary_skipped": int(result.get("skipped_summary_count", "0") or 0),
             "elapsed_seconds": elapsed_seconds,
-            "estimated_total_seconds": elapsed_seconds,
+            "estimated_total_seconds": elapsed_seconds, "eta": {"remaining_seconds": [0, 0], "confidence": "completed"},
             "error": "",
         },
     )
@@ -270,36 +256,37 @@ def _report_step_label(stage: object) -> str:
 
 
 def _estimate_total_seconds(elapsed_seconds: float, stage: object, source_index: int, source_total: int) -> float | None:
-    stage_name = str(stage or "")
-    if source_total > 0 and source_index > 0 and stage_name in {"fetching", "deduplicating", "update_complete"}:
-        progress = min(max(source_index / max(source_total, 1), 0.05), 0.9)
-        if stage_name == "deduplicating":
-            progress = 0.92
-        elif stage_name == "update_complete":
-            progress = 0.96
-        return elapsed_seconds / progress
-    stage_progress = {
-        "starting": 0.05,
-        "building_report": 0.7,
-        "summary_generation": 0.8,
-        "report_render": 0.9,
-        "sync_output": 0.96,
-    }.get(stage_name)
-    if stage_progress:
-        return elapsed_seconds / stage_progress
+    # A stage is not a fraction of work. The operation estimator supplies ranges.
     return None
+
+
+def _execute_with_heartbeat(project, params, run_id, callback):
+    stop = Event()
+
+    def heartbeat():
+        while not stop.wait(5):
+            set_weekly_report_job_state(project, {"heartbeat_at": timestamp()}, expected_run_id=run_id, running_only=True)
+
+    thread = Thread(target=heartbeat, name="weekly-report-heartbeat", daemon=True)
+    thread.start()
+    try:
+        with RunEvents(project, callback, run_id=run_id):
+            return execute_report_action(project, params, progress_callback=callback)
+    finally:
+        stop.set()
+        thread.join(timeout=1)
 
 
 def _report_timestamp() -> str:
     from datetime import datetime
 
-    return datetime.now().isoformat(timespec="seconds")
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def _quota_pause_message(exc: AnalysisQuotaExceeded, *, summary_completed: int, summary_total: int) -> str:
     progress_text = ""
     if summary_total > 0:
-        progress_text = f" 已完成单篇总结 {summary_completed}/{summary_total}，已完成内容会直接保留。"
+        progress_text = f" 已处理单篇 {summary_completed}/{summary_total}，已写入的总结会保留。"
     retry_text = f" 可在 {exc.retry_after} 后重试。" if exc.retry_after else " 额度恢复后可直接重试。"
     return (
         f"{exc.ui_message()}{progress_text}{retry_text}"
@@ -310,7 +297,7 @@ def _quota_pause_message(exc: AnalysisQuotaExceeded, *, summary_completed: int, 
 def _timeout_pause_message(exc: AnalysisProviderTimeout, *, summary_completed: int, summary_total: int) -> str:
     progress_text = ""
     if summary_total > 0:
-        progress_text = f" 已完成单篇总结 {summary_completed}/{summary_total}，已完成内容会直接保留。"
+        progress_text = f" 已处理单篇 {summary_completed}/{summary_total}，已写入的总结会保留。"
     return (
         f"{exc.ui_message()}{progress_text}"
         " 可以调大 Ollama 超时秒数后再次点击“开始生成周报”；保持“跳过已生成总结”开启即可避免重做已完成部分。"

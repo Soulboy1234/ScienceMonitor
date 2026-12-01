@@ -1,0 +1,48 @@
+{
+  "provider": "codex_local",
+  "article_summaries": {
+    "reasoning_effort": "medium"
+  },
+  "report": {
+    "reasoning_effort": "medium"
+  },
+  "deep_reads": {
+    "reasoning_effort": "high"
+  },
+  "codex_local": {
+    "model": "",
+    "executable": "",
+    "sandbox": "read-only",
+    "timeout_seconds": 180
+  },
+  "openai_api": {
+    "api_key": "",
+    "api_key_env": "SCIENCEMONITOR_OPENAI_API_KEY",
+    "model": "gpt-5-mini",
+    "base_url": "https://api.openai.com/v1/responses",
+    "timeout_seconds": 120
+  },
+  "openrouter_api": {
+    "api_key": "",
+    "api_key_env": "SCIENCEMONITOR_OPENROUTER_API_KEY",
+    "model": "openai/gpt-5-mini",
+    "base_url": "https://openrouter.ai/api/v1/chat/completions",
+    "site_url": "",
+    "app_name": "ScienceMonitor",
+    "timeout_seconds": 120
+  },
+  "ollama_api": {
+    "model": "gemma4:26b",
+    "base_url": "http://127.0.0.1:11434/api/chat",
+    "timeout_seconds": 900,
+    "keep_alive": 0,
+    "batch_keep_alive": "5m",
+    "num_ctx": 32768,
+    "num_predict": 4096,
+    "deep_read_num_predict": 8192,
+    "deep_read_quality_mode": true,
+    "deep_read_stage_keep_alive": "1m",
+    "deep_read_final_max_chars": 16000
+  },
+  "chatgpt_web_manual": {}
+}

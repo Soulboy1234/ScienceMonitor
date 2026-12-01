@@ -13,3 +13,5 @@
 
 ----
 记录时间戳: <TIMESTAMP>
+
+<!-- sciencemonitor-summary:{"body_hash": "f9c38d400507051dc073541853318cb5a8663b5f3f9b4a5b6f3dff20da802d8f", "one_sentence": "文章围绕磁暴期间电离层 TEC 与热层密度变化展开。", "recommendation": "建议优先复核数据来源与磁暴分阶段特征。"} -->

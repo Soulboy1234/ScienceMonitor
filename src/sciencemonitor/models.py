@@ -82,6 +82,9 @@ class ArticleSummaryResult:
     recommendation: str
     one_sentence: str
     rendered_markdown: str
+    source_status: str = "unknown"
+    analysis_coverage: str = "unknown"
+    analysis_manifest: str = ""
 
 
 @dataclass(frozen=True)

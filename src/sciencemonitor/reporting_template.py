@@ -133,7 +133,7 @@ def audit_report_markdown(markdown: str) -> list[str]:
             issues.append(f"报告区块 {heading} 后存在多余空行")
     if re.search(r"(?m)^### .+\n\n(?=(?:\\||- |\\d+\\. ))", markdown):
         issues.append("周报三级标题与后续表格或列表之间存在多余空行")
-    if "| 期刊 | 新增文章数 |" not in markdown:
+    if "| 期刊 | 窗口内文章数 |" not in markdown:
         issues.append("周报信息缺少期刊统计表")
     if "| 重点方向 | 文章数 | 重点期刊 |" not in markdown:
         issues.append("今日概览缺少重点方向统计表")

@@ -19,5 +19,9 @@
   },
   "safety": {
     "allow_output_deletions": false
+  },
+  "summary_execution": {
+    "reuse_existing_summaries": true,
+    "upgrade_abstract_summaries": true
   }
 }

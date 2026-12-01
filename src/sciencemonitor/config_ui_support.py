@@ -100,7 +100,7 @@ def _live_report_job(report_job: object) -> dict:
         started = datetime.fromisoformat(started_at)
     except ValueError:
         return payload
-    payload["elapsed_seconds"] = round(max((datetime.now() - started).total_seconds(), 0.0), 1)
+    payload["elapsed_seconds"] = round(max((datetime.now(tz=started.tzinfo) - started).total_seconds(), 0.0), 1)
     return payload
 
 
@@ -117,7 +117,7 @@ def _live_deep_read_job(deep_read_job: object) -> dict:
         started = datetime.fromisoformat(started_at)
     except ValueError:
         return payload
-    payload["elapsed_seconds"] = round(max((datetime.now() - started).total_seconds(), 0.0), 1)
+    payload["elapsed_seconds"] = round(max((datetime.now(tz=started.tzinfo) - started).total_seconds(), 0.0), 1)
     return payload
 
 

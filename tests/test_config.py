@@ -31,6 +31,18 @@ from sciencemonitor.config import (
 
 
 class ConfigOverrideTest(unittest.TestCase):
+    def test_generated_model_guidance_does_not_restore_obsolete_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            (root / "config").mkdir()
+            (root / "config" / "analysis.json").write_text(json.dumps({
+                "provider": "ollama_api", "ollama_api": {"model": "qwen3.8:27b-mxfp8"}
+            }))
+            text = write_project_config_markdown(root).read_text()
+            self.assertIn("qwen3.8:27b-mxfp8", text)
+            self.assertNotIn("gemma4:26b", text)
+            self.assertIn("模型由下方", text)
+
     def test_state_root_override_moves_data_and_log_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = pathlib.Path(tmpdir) / "project"

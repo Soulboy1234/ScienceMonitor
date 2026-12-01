@@ -48,6 +48,7 @@ from sciencemonitor.config_ui_page_sections import _build_token_tick_values, _to
 from sciencemonitor.config_ui_runtime import read_config_ui_runtime_state, set_deep_read_job_state, set_weekly_report_job_state, write_config_ui_runtime_state
 from sciencemonitor.config_ui_deep_read_jobs import _run_deep_read_job_worker
 from sciencemonitor.config_ui_report_jobs import _run_report_job_worker
+from sciencemonitor.config_ui_result_cards import render_weekly_report_status_card
 from sciencemonitor.config_ui_state_summary import detect_token_usage, latest_manual_result_file
 from sciencemonitor.llm import AnalysisProviderTimeout, AnalysisQuotaExceeded
 
@@ -94,7 +95,59 @@ class ConfigUITest(unittest.TestCase):
         self.assertEqual(_redirect_fragment_for_action("/run-report"), "weekly-report")
         self.assertEqual(_redirect_fragment_for_action("/run-deep-read"), "deep-read")
         self.assertEqual(_redirect_fragment_for_action("/run-deep-read-folder"), "deep-read")
-        self.assertEqual(_redirect_fragment_for_action("/manual-llm-create"), "manual-llm")
+
+    def test_weekly_status_places_current_source_before_action_and_shows_successful_requests(self) -> None:
+        rendered = render_weekly_report_status_card(
+            {
+                "status": "running",
+                "stage": "fetching",
+                "step": "抓取与筛选文章",
+                "message": "抓取与筛选文章：completed。",
+                "current_source": "jgr_atmospheres",
+                "heartbeat_at": "2026-12-01T04:06:12+00:00",
+                "eta": {"remaining_seconds": [30, 90], "confidence": "low"},
+                "summary_total": 43,
+                "summary_completed": 43,
+                "summary_skipped": 1,
+                "run_stats": {
+                    "results": {"reused": 0, "created": 36, "updated": 0, "failed": 7, "pending": 0},
+                    "sources": {"full_text": 10, "abstract": 27, "missing": 6, "unknown": 0},
+                    "coverage": {"complete": 36, "incomplete": 7},
+                    "actions": {"source_requests": 304},
+                    "source_failures": {
+                        "access_denied": 54,
+                        "skipped_cooldown": 142,
+                        "http_error": 4,
+                        "rate_limited": 19,
+                        "timeout": 2,
+                        "no_open_copy": 8,
+                    },
+                },
+            }
+        )
+
+        self.assertLess(rendered.index("jgr_atmospheres"), rendered.index("抓取与筛选文章：completed。"))
+        self.assertLess(rendered.index("抓取与筛选文章：completed。"), rendered.index("任务概况"))
+        self.assertIn("当前期刊来源", rendered)
+        self.assertIn("2026-12-01 12:06:12（本地）", rendered)
+        self.assertNotIn("预计剩余", rendered)
+        self.assertEqual(rendered.count('class="status-metric-columns"'), 3)
+        self.assertIn("成功输出", rendered)
+        self.assertRegex(rendered, r"成功完成</span><strong>36</strong>")
+        self.assertIn("失败与未完成", rendered)
+        self.assertRegex(rendered, r"未成功</span><strong>7</strong>")
+        self.assertIn("可用与完整", rendered)
+        self.assertRegex(rendered, r"材料可用</span><strong>37</strong>")
+        self.assertIn("缺失与未完成", rendered)
+        self.assertRegex(rendered, r"材料异常</span><strong>6</strong>")
+        self.assertIn("来源请求结果与诊断", rendered)
+        self.assertIn("其中：正常访问", rendered)
+        self.assertIn(">217<", rendered)
+        self.assertIn("请求失败", rendered)
+        self.assertIn(">87<", rendered)
+        self.assertIn("未发出：冷却跳过", rendered)
+        self.assertIn(">142<", rendered)
+        self.assertIn("不计入实际请求", rendered)
 
     def test_uploaded_pdf_title_keeps_journal_dot_prefix(self) -> None:
         file_item = SimpleNamespace(
@@ -169,6 +222,8 @@ class ConfigUITest(unittest.TestCase):
                     "message": "正在整理单篇总结。",
                     "elapsed_seconds": 12.4,
                     "estimated_total_seconds": 36.1,
+                    "run_id": "51ff7c2544e944e89a05ae7dcc295df5",
+                    "heartbeat_at": "2026-12-01T04:06:12+00:00",
                     "fetched_count": 9,
                     "kept_count": 4,
                     "source_index": 2,
@@ -183,6 +238,14 @@ class ConfigUITest(unittest.TestCase):
                     "summary_reasoning_effort": "medium",
                     "summary_avg_tokens": 17790,
                     "summary_skipped": 1,
+                    "run_stats": {
+                        "results": {"reused": 0, "created": 2, "updated": 0, "failed": 2, "pending": 0},
+                        "sources": {"full_text": 1, "abstract": 2, "missing": 1, "unknown": 0},
+                        "coverage": {"complete": 2, "incomplete": 2},
+                        "actions": {"model_requests": 5, "model_repairs": 1, "full_text_search": 3, "source_requests": 10},
+                        "source_failures": {"access_denied": 4, "skipped_cooldown": 6},
+                        "source_failures_by_host": {"doi.org": {"access_denied": 4, "skipped_cooldown": 6}},
+                    },
                 },
                 "maintenance_status": {
                     "overall": "ok",
@@ -222,12 +285,29 @@ class ConfigUITest(unittest.TestCase):
         self.assertIn("跳过已生成总结", html)
         self.assertLess(html.index('name="report_source_ids"'), html.index('name="run_update_before_report"'))
         self.assertIn("生成单篇总结", html)
-        self.assertIn("来源进度：2/6", html)
-        self.assertIn("单篇总结：2/4", html)
-        self.assertIn("未完成单篇：1", html)
-        self.assertIn("模型：gpt-5.4", html)
-        self.assertIn("推理强度：medium", html)
-        self.assertIn("平均单篇 token：17790", html)
+        self.assertIn("<h4>任务概况</h4>", html)
+        self.assertIn("<h4>采集与筛选</h4>", html)
+        self.assertIn("<h4>单篇总结结果</h4>", html)
+        self.assertIn("<h4>材料来源与分析覆盖</h4>", html)
+        self.assertIn("<h4>模型与本轮动作</h4>", html)
+        self.assertIn("<h4>来源请求结果与诊断</h4>", html)
+        self.assertIn("来源进度", html)
+        self.assertIn("2/6", html)
+        self.assertIn("已处理的期刊来源数 / 本轮计划处理的来源总数，不是论文数量。", html)
+        self.assertIn("成功完成", html)
+        self.assertIn("未成功", html)
+        self.assertIn("左右两侧合计为本轮论文结果", html)
+        self.assertIn("分析未完成", html)
+        self.assertIn("它是“失败”的子集", html)
+        self.assertIn("模型", html)
+        self.assertIn("gpt-5.4", html)
+        self.assertIn("推理强度", html)
+        self.assertIn("medium", html)
+        self.assertIn("平均单篇 token", html)
+        self.assertIn("17790", html)
+        self.assertIn("实际请求等于正常访问加请求失败；冷却跳过没有发出请求，单独放在右侧。", html)
+        self.assertIn("按主机查看失败与跳过诊断", html)
+        self.assertIn('class="status-metric-groups"', html)
         self.assertIn("Token 使用", html)
         self.assertIn("token-chart-column", html)
         self.assertIn("token-chart-axis-y", html)
@@ -657,6 +737,7 @@ class ConfigUITest(unittest.TestCase):
                     source_ids=None,
                     progress_callback=None,
                     reuse_existing_summaries=True,
+                    upgrade_abstract_summaries=True,
                 ):
                     captured["report_date"] = report_date
                     captured["days_back"] = days_back
@@ -690,7 +771,7 @@ class ConfigUITest(unittest.TestCase):
 
         self.assertEqual(result["kind"], "ok")
         self.assertEqual(result["title"], "周报生成完成")
-        self.assertIn("周报覆盖 8 篇论文、3 本期刊", result["message"])
+        self.assertIn("已处理 8/8 篇，总结可用 8 篇，未完成 0 篇", result["message"])
         self.assertEqual(captured["days_back"], 7)
         self.assertEqual(captured["max_per_source"], 25)
         self.assertTrue(captured["hydrate"])

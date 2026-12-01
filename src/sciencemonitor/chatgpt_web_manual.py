@@ -192,6 +192,17 @@ def import_manual_response(
     if "payload" in payload and isinstance(payload["payload"], dict):
         payload = payload["payload"]
     _validate_against_schema(payload, schema_wrapper.get("schema", {}), path="$")
+    if "evidence_context" in schema_wrapper:
+        from .report_evidence import validate_imported_evidence
+        issues = validate_imported_evidence(payload, schema_wrapper["evidence_context"])
+        if issues:
+            raise ValueError("人工周报证据校验失败（保留原请求及响应，可修正重导）：" + json.dumps(issues, ensure_ascii=False))
+    if "reference_context" in schema_wrapper:
+        from .reporting_support import validate_topic_payload
+        checked = validate_topic_payload(payload, schema_wrapper["reference_context"])
+        issues = checked["reference_validation"]["issues"]
+        if issues:
+            raise ValueError("人工周报引用校验失败（原响应未覆盖，可修正后重新导入）：" + json.dumps(issues, ensure_ascii=False))
 
     response_json_path = _response_json_path(root, request_id=request_id, metadata=metadata)
     response_raw_path = _response_raw_path(root, request_id=request_id, metadata=metadata)

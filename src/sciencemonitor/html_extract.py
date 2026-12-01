@@ -14,7 +14,7 @@ ABSTRACT_SECTION_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 TAG_RE = re.compile(r"<[^>]+>")
-SCRIPT_STYLE_RE = re.compile(r"(?is)<(script|style|noscript)[^>]*>.*?</\\1>")
+SCRIPT_STYLE_RE = re.compile(r"(?is)<(script|style|noscript)\b[^>]*>.*?</\1\s*>")
 META_CONTENT_RE = re.compile(
     r'(?is)<meta[^>]+(?:name|property)=["\']([^"\']+)["\'][^>]+content=["\']([^"\']+)["\']'
 )
@@ -61,7 +61,7 @@ class MetadataHTMLParser(HTMLParser):
 
 
 def strip_tags(fragment: str) -> str:
-    text = TAG_RE.sub(" ", fragment)
+    text = TAG_RE.sub(" ", SCRIPT_STYLE_RE.sub(" ", fragment))
     text = unescape(text)
     return clean_abstract_text(text)
 
@@ -157,14 +157,101 @@ def extract_redirect_urls(html: str, base_url: str) -> list[str]:
     return deduped
 
 
-def extract_full_text_from_html(html: str) -> tuple[str, bool]:
-    text = SCRIPT_STYLE_RE.sub(" ", html)
-    text = TAG_RE.sub(" ", text)
-    text = unescape(text)
-    text = clean_abstract_text(text)
-    lowered = text.lower()
-    likely_full_text = len(text) >= 6000 and any(
-        marker in lowered
-        for marker in ("introduction", "methods", "results", "discussion", "conclusion", "references")
+HTML_TEXT_EXTRACTOR_VERSION = "html_text_v2"
+_WEB_CODE = re.compile(
+    r"window\.\w+\s*=.{0,220}navigator\.userAgent|"
+    r"(?:^|\s)html\s*\{[\w-]+\s*:[^{}]{1,150}\}\s*body\s*\{",
+    re.I | re.S,
+)
+_SCIENCE_HEADING = re.compile(
+    r"(?im)^(?:\d+(?:\.\d+)*\.?\s*)?"
+    r"(introduction|materials and methods|methods|results|discussion|conclusions?)\b"
+)
+_BLOCK_TAGS = set("article body br div h1 h2 h3 h4 h5 h6 li main p section td tr".split())
+_VOID_TAGS = set("area base br col embed hr img input link meta param source track wbr".split())
+_HIDDEN_TAGS = set("aside footer form head header nav noscript script style template".split())
+_CHROME_CLASSES = {"articlenavigation", "old-articlenavigation", "c-article-recommendations",
+                   "c-article-recommendations-card", "articlebacklink", "c-article-section__jump-to"}
+
+
+class ArticleTextParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.stack: list[tuple[str, bool, list[str] | None]] = []
+        self.document: list[str] = []
+        self.regions: list[tuple[int, list[str]]] = []
+
+    def _append(self, text: str) -> None:
+        if self.stack and self.stack[-1][1]:
+            return
+        self.document.append(text)
+        for _, _, region in self.stack:
+            if region is not None:
+                region.append(text)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = set((attributes.get("class") or "").lower().split())
+        hidden = (
+            (self.stack and self.stack[-1][1]) or tag in _HIDDEN_TAGS
+            or "hidden" in attributes or attributes.get("aria-hidden") == "true"
+            or attributes.get("role") in {"navigation", "complementary"}
+            or bool(classes & _CHROME_CLASSES)
+        )
+        region = None
+        if not hidden:
+            priority = (3 if "data-article-body" in attributes or classes & {"article", "article-body"}
+                        else 2 if tag == "article" else 1 if tag == "main" else 0)
+            if priority:
+                region = []
+                self.regions.append((priority, region))
+            if tag in _BLOCK_TAGS:
+                self._append("\n\n")
+        if tag not in _VOID_TAGS:
+            self.stack.append((tag, bool(hidden), region))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in _VOID_TAGS:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                hidden = self.stack[index][1]
+                del self.stack[index:]
+                if not hidden and tag in _BLOCK_TAGS:
+                    self._append("\n\n")
+                break
+
+    def handle_data(self, data):
+        self._append(re.sub(r"\s+", " ", data))
+
+
+def html_text_has_web_code(text: str) -> bool:
+    return bool(_WEB_CODE.search(text[:12000]))
+
+
+def _paragraphs(parts: list[str]) -> str:
+    return "\n\n".join(line for block in "".join(parts).split("\n\n")
+                       if (line := re.sub(r"\s+", " ", block).strip()))
+
+
+def is_scientific_html_text(text: str) -> bool:
+    return (
+        len(text) >= 3000 and len(set(m.group(1).lower().removesuffix("s") for m in _SCIENCE_HEADING.finditer(text))) >= 2
+        and not html_text_has_web_code(text)
+        and not re.match(r"(?i)(?:access denied|just a moment|verify (?:that )?you are human)\b", text)
     )
-    return text, likely_full_text
+
+
+def extract_full_text_from_html(html: str) -> tuple[str, bool]:
+    parser = ArticleTextParser()
+    parser.feed(html)
+    parser.close()
+    candidates = sorted(parser.regions, key=lambda region: region[0], reverse=True)
+    for _, parts in candidates or [(0, parser.document)]:
+        text = _paragraphs(parts)
+        if is_scientific_html_text(text):
+            return text, True
+    return _paragraphs((candidates or [(0, parser.document)])[0][1]), False

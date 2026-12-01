@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .utils import int_value as _int_value
+
 import json
 import re
 from datetime import date, datetime, timedelta
@@ -36,11 +38,14 @@ def record_api_usage(
     raw_usage: dict | None,
     request_name: str = "",
     timestamp: datetime | None = None,
+    usage_known: bool = True,
+    status: str = "success",
+    response_metadata: dict | None = None,
 ) -> None:
     usage = normalize_usage(provider, raw_usage or {})
-    if usage["total_tokens"] <= 0:
+    if usage["total_tokens"] <= 0 and usage_known and status == "success":
         return
-    path = _api_usage_events_path(root)
+    path = (token_monitor_root(root) / 'api_usage.jsonl')
     path.parent.mkdir(parents=True, exist_ok=True)
     stamp = timestamp or datetime.now()
     record = {
@@ -51,7 +56,13 @@ def record_api_usage(
         "request_name": request_name.strip(),
         "timestamp": stamp.isoformat(timespec="seconds"),
         "date": stamp.date().isoformat(),
-        **usage,
+        **(usage if usage_known else {"total_tokens":None,"input_tokens":None,"output_tokens":None}),
+        "usage_state": "known" if usage_known else "unknown",
+        "status": status,
+        "response_metadata": response_metadata or {},
+        **{key: max(0, _int_value((raw_usage or {})[key])) for key in
+           ("total_duration_ns", "load_duration_ns", "prompt_eval_duration_ns", "eval_duration_ns", "request_duration_ns")
+           if key in (raw_usage or {})},
     }
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False))
@@ -60,7 +71,7 @@ def record_api_usage(
 
 def api_usage_record_snapshot(root: Path, *, provider: str = "", request_prefix: str = "") -> dict[str, int]:
     records: dict[str, int] = {}
-    path = _api_usage_events_path(root)
+    path = (token_monitor_root(root) / 'api_usage.jsonl')
     if not path.exists():
         return records
     for index, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").splitlines()):
@@ -74,6 +85,8 @@ def api_usage_record_snapshot(root: Path, *, provider: str = "", request_prefix:
             continue
         request_name = str(payload.get("request_name", "") or "")
         if request_prefix and not request_name.startswith(request_prefix):
+            continue
+        if payload.get("usage_state") == "unknown":
             continue
         timestamp = str(payload.get("timestamp", "") or "")
         key = f"{timestamp}|{request_name}|{index}"
@@ -90,7 +103,7 @@ def load_token_usage_snapshot(
     chart_days = max(7, int(chart_days or DEFAULT_CHART_DAYS))
     chart_future_days = max(0, int(chart_future_days or 0))
     signature = _build_source_signature(root)
-    snapshot_path = _latest_snapshot_path(root)
+    snapshot_path = (token_monitor_root(root) / 'latest_snapshot.json')
     snapshot = _load_snapshot_if_fresh(snapshot_path, signature, chart_days, chart_future_days)
     if snapshot is not None:
         return snapshot
@@ -110,8 +123,8 @@ def load_token_usage_snapshot(
     )
     monitor_root = token_monitor_root(root)
     monitor_root.mkdir(parents=True, exist_ok=True)
-    _write_json_if_changed(_codex_usage_path(root), {"schema_version": TOKEN_MONITOR_SCHEMA_VERSION, "generated_at": _now_text(), "records": codex_records})
-    _write_json_if_changed(_daily_usage_path(root), {"schema_version": TOKEN_MONITOR_SCHEMA_VERSION, "generated_at": _now_text(), "days": daily})
+    _write_json_if_changed((token_monitor_root(root) / 'codex_usage.json'), {"schema_version": TOKEN_MONITOR_SCHEMA_VERSION, "generated_at": _now_text(), "records": codex_records})
+    _write_json_if_changed((token_monitor_root(root) / 'daily_usage.json'), {"schema_version": TOKEN_MONITOR_SCHEMA_VERSION, "generated_at": _now_text(), "days": daily})
     _write_json_if_changed(snapshot_path, snapshot)
     return snapshot
 
@@ -300,7 +313,7 @@ def _collect_codex_records(root: Path) -> list[dict[str, object]]:
 
 
 def _load_api_usage_records(root: Path) -> list[dict[str, object]]:
-    path = _api_usage_events_path(root)
+    path = (token_monitor_root(root) / 'api_usage.jsonl')
     if not path.exists():
         return []
     records: list[dict[str, object]] = []
@@ -328,7 +341,7 @@ def _build_source_signature(root: Path) -> dict[str, object]:
     codex_count = len(codex_paths)
     codex_latest_mtime_ns = max((path.stat().st_mtime_ns for path in codex_paths), default=0)
     codex_total_size = sum(path.stat().st_size for path in codex_paths)
-    api_path = _api_usage_events_path(root)
+    api_path = (token_monitor_root(root) / 'api_usage.jsonl')
     return {
         "codex_log_count": codex_count,
         "codex_latest_mtime_ns": codex_latest_mtime_ns,
@@ -389,36 +402,11 @@ def _format_tokens(value: int) -> str:
 
 def _parse_timestamp(value: str) -> datetime | None:
     text = value.strip()
-    if not text:
-        return None
     try:
         return datetime.fromisoformat(text)
     except ValueError:
         return None
 
 
-def _int_value(value: object) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0
-
-
 def _now_text() -> str:
     return datetime.now().isoformat(timespec="seconds")
-
-
-def _codex_usage_path(root: Path) -> Path:
-    return token_monitor_root(root) / "codex_usage.json"
-
-
-def _api_usage_events_path(root: Path) -> Path:
-    return token_monitor_root(root) / "api_usage.jsonl"
-
-
-def _daily_usage_path(root: Path) -> Path:
-    return token_monitor_root(root) / "daily_usage.json"
-
-
-def _latest_snapshot_path(root: Path) -> Path:
-    return token_monitor_root(root) / "latest_snapshot.json"

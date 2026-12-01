@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .report_quality import solar_polar_without_terrestrial_evidence, note_evidence_title, supported_instrument_acronym
+
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -771,7 +773,7 @@ class TagReviewAgent:
         context: str = "",
         record_candidates: bool = False,
     ) -> list[str]:
-        raw_tags = list(tags)
+        raw_tags = [tag for tag in tags if supported_instrument_acronym(tag, self.formal_labels, title_text, body_text, extra_text)]
         if _is_deep_read_tag_context(context):
             raw_tags.extend(
                 tag
@@ -1639,7 +1641,7 @@ def should_keep_formal_tag(
     extra_text: str = "",
 ) -> bool:
     clean = clean_tag_text(tag)
-    if not clean:
+    if not clean or (clean.startswith("对象/极区") and solar_polar_without_terrestrial_evidence(title_text, body_text)):
         return False
     if clean == "应用/卫星影响":
         return should_keep_satellite_impact_tag(title_text=title_text, body_text=body_text, extra_text=extra_text)
@@ -1683,11 +1685,9 @@ def should_keep_formal_tag(
     if clean == "对象/极区/电子密度":
         return _has_any(haystack, IONOSPHERE_ELECTRON_DENSITY_POSITIVE_PATTERNS) and _has_any(haystack, POLAR_CONTEXT_PATTERNS)
 
-    if clean == "事件/亚暴":
-        return _has_any(haystack, SUBSTORM_PATTERNS)
-
-    if clean == "事件/磁暴/急始":
-        return _has_any(haystack, SUDDEN_COMMENCEMENT_PATTERNS)
+    storm_patterns = {"事件/亚暴": SUBSTORM_PATTERNS, "事件/磁暴/急始": SUDDEN_COMMENCEMENT_PATTERNS}
+    if clean in storm_patterns:
+        return _has_any(haystack, storm_patterns[clean])
 
     if clean == "事件/磁暴" or clean.startswith("事件/磁暴/"):
         return should_keep_geomagnetic_storm_tag(title_text=title_text, body_text=body_text, extra_text=extra_text)
@@ -1770,11 +1770,7 @@ def _strip_tag_lines(text: str) -> str:
     lines: list[str] = []
     for raw_line in str(text or "").splitlines():
         stripped = raw_line.strip()
-        if stripped.startswith("- 标签：") or stripped.startswith("- 标签:"):
-            continue
-        if stripped.startswith("- [DOI]") and "#" in stripped:
-            continue
-        if stripped.startswith("- [PDF]") and "#" in stripped:
+        if stripped.startswith(("- 标签：", "- 标签:")) or (stripped.startswith(("- [DOI]", "- [PDF]")) and "#" in stripped):
             continue
         lines.append(raw_line)
     return "\n".join(lines)
@@ -1784,7 +1780,7 @@ def _extract_output_line_tags(line: str) -> list[str]:
     if "#" not in line:
         return []
     stripped = str(line or "").lstrip()
-    if not stripped.startswith("- "):
+    if not stripped.startswith(("- 标签：", "- 标签:", "- [DOI]", "- [PDF]", "- #")):
         return []
     return [decode_obsidian_tag(item) for item in HASH_TAG_RE.findall(line)]
 
@@ -1971,14 +1967,18 @@ def _run_tag_output_review_for_bases(
             scanned_files += 1
             text = path.read_text(encoding="utf-8")
             body_text, extra_text = _output_review_evidence(project, path, text)
-            for line in text.splitlines():
+            for line_index, line in enumerate(text.splitlines()):
                 current_tags = _extract_output_line_tags(line)
                 if not current_tags:
                     continue
+                title_text = note_evidence_title(path, text)
+                if review_context == "report_output_review":
+                    from .report_tags import report_tag_evidence
+                    title_text, body_text, extra_text = report_tag_evidence(project, text, line_index)
                 reviewed_tags = review_generated_tags(
                     current_tags,
                     root=project,
-                    title_text=path.stem,
+                    title_text=title_text,
                     body_text=body_text,
                     extra_text=extra_text,
                     max_tags=max(len(current_tags), 14),

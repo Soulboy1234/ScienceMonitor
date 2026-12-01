@@ -118,6 +118,7 @@ class ReportingTest(unittest.TestCase):
                 "chinese_title": "准径向IMF与低动压共同作用下的火星感应磁层异常响应",
                 "tags": ["对象/其他行星/火星", "对象/太阳风/动压", "仪器/MAVEN", "信息来源/仅摘要"],
                 "body": "本文使用MAVEN观测分析准径向IMF与低太阳风动压同时出现时火星感应磁层边界和激波形态的变化，并比较相邻两条轨道的差异。",
+                "one_sentence": "MAVEN观测揭示准径向IMF与低动压共同作用下的火星感应磁层异常响应。",
                 "recommendation": "如果你在跟踪对象/电离层、对象/其他行星/火星，这篇文章值得先看摘要、数据来源和方法部分。",
             }
         )
@@ -125,8 +126,7 @@ class ReportingTest(unittest.TestCase):
         lines = format_highlight_block(1, summary)
         joined = "\n".join(lines)
 
-        self.assertIn("围绕“准径向IMF与低动压共同作用下的火星感应磁层异常响应”展开", joined)
-        self.assertIn("观测组合、数据来源和关键响应特征", joined)
+        self.assertIn("MAVEN观测揭示准径向IMF与低动压共同作用下的火星感应磁层异常响应。", joined)
         self.assertNotIn("如果你在跟踪", joined)
 
     def test_build_report_contains_sections(self) -> None:
@@ -144,7 +144,7 @@ class ReportingTest(unittest.TestCase):
         self.assertIn("## 各期刊主题汇总", markdown)
         self.assertIn("![[research_reports/assets/2026-03-14 标签词云.png|960]]", markdown)
         self.assertIn("[[auto/article_summaries/sample|A TEC Study]]", markdown)
-        self.assertIn("| 期刊 | 新增文章数 |", markdown)
+        self.assertIn("| 期刊 | 窗口内文章数 |", markdown)
         self.assertEqual(stats["paper_count"], 1)
         self.assertLess(markdown.index("### 建议重点关注的事件或物理过程"), markdown.index("## 文章推荐"))
         self.assertLess(markdown.index("### 对当前工作的可能启发"), markdown.index("## 文章推荐"))
@@ -382,7 +382,7 @@ class ReportingTest(unittest.TestCase):
         self.assertNotIn("如果你在跟踪热层密度", markdown)
         self.assertNotIn("建议结合原标题和摘要确认", markdown)
         self.assertIn("与当前工作最贴近的内容主要落在", markdown)
-        self.assertIn("这批论文对当前工作的启发主要落在", markdown)
+        self.assertIn("本周材料尚不足以提出有依据的具体方法建议或待验证问题", markdown)
 
     def test_preference_sections_reject_protocol_garbage_from_llm(self) -> None:
         summary = _sample_summary()
@@ -419,7 +419,7 @@ class ReportingTest(unittest.TestCase):
         self.assertNotIn("codex_output_schema", markdown)
         self.assertNotIn("##errmsg##", markdown)
         self.assertIn("与当前工作最贴近的内容主要落在", markdown)
-        self.assertIn("这批论文对当前工作的启发主要落在", markdown)
+        self.assertIn("本周材料尚不足以提出有依据的具体方法建议或待验证问题", markdown)
 
     def test_collect_report_theme_buckets_supports_row_like_records_without_get(self) -> None:
         summary = _sample_summary()
@@ -559,7 +559,7 @@ class ReportingTest(unittest.TestCase):
 
         markdown, _ = build_report(date(2026, 3, 14), [direct, background], analysis_engine=_FakeAnalysisEngine(preferences), require_analysis=False)
         start = markdown.index("### 与当前工作相关的重点")
-        end = markdown.index("## 文章推荐", start)
+        end = markdown.index("### 建议重点关注的事件或物理过程", start)
         preference_block = markdown[start:end]
 
         self.assertIn("[[auto/article_summaries/direct|Thermospheric Density Forecast]]", preference_block)
@@ -590,7 +590,7 @@ class ReportingTest(unittest.TestCase):
         )
         joined = "\n".join(lines)
 
-        self.assertIn("相关文章分别指出：", joined)
+        self.assertIn("现有总结不足", joined)
         self.assertNotIn("该文主要涉及", joined)
 
     def test_build_report_prompt_uses_compact_summary_blocks(self) -> None:
@@ -802,6 +802,33 @@ class ReportingTest(unittest.TestCase):
         self.assertIn("[ResearchGate]", markdown)
         self.assertNotIn("[[auto/article_summaries", markdown.split("### 未完成或未获取摘要/全文的文献", 1)[1])
 
+    def test_build_report_builds_doi_search_link_when_missing_row_has_no_manual_urls(self) -> None:
+        missing_row = {
+            "fingerprint": "missing-without-manual-urls",
+            "source_id": "asr",
+            "source_name": "Advances in Space Research",
+            "journal_title": "Advances in Space Research",
+            "title": "A missing source article",
+            "abstract": "",
+            "published_date": "2026-04-01",
+            "doi": "10.1016/j.asr.2026.01.082",
+            "url": "https://example.org/article",
+            "authors": "A Author",
+            "topics": "solar_terrestrial_coupling",
+            "topic_labels": "日地耦合",
+        }
+
+        markdown, stats = build_report(
+            date(2026, 4, 6),
+            [_sample_summary()],
+            missing_source_rows=[missing_row],
+            require_analysis=False,
+        )
+
+        self.assertEqual(stats["missing_source_count"], 1)
+        self.assertIn("[DOI](https://doi.org/10.1016/j.asr.2026.01.082)", markdown)
+        self.assertIn("[example.org](https://example.org/article)", markdown)
+
     def test_build_report_lists_skipped_summary_rows(self) -> None:
         skipped_row = {
             "fingerprint": "skipped",
@@ -842,7 +869,8 @@ class ReportingTest(unittest.TestCase):
         self.assertEqual(stats["skipped_summary_count"], 1)
         self.assertIn("### 未完成或未获取摘要/全文的文献", markdown)
         self.assertIn("#### 未完成单篇总结的文献", markdown)
-        self.assertIn("LLM 输出失败", markdown)
+        self.assertIn("<details><summary>技术详情</summary>", markdown)
+        self.assertIn("总结可用 1 篇，未完成 1 篇", markdown)
         self.assertIn("10.1029/2026sw000001", markdown.lower())
         self.assertIn("Ollama 本地模型单次请求超过 900 秒", markdown)
 
@@ -859,7 +887,7 @@ class ReportingTest(unittest.TestCase):
                 "监控期刊：JGR: Space Physics",
                 "",
                 "## 周报信息",
-                "| 期刊 | 新增文章数 |",
+                "| 期刊 | 窗口内文章数 |",
                 "| --- | ---: |",
                 "| JGR: Space Physics | 1 |",
                 "",
@@ -893,7 +921,7 @@ class ReportingTest(unittest.TestCase):
                 "## 各期刊主题汇总",
                 "### JGR: Space Physics",
                 "",
-                "- 今日新增文章数：1",
+                "- 窗口内文章数：1",
                 "",
                 "## 其他",
                 "### 未完成或未获取摘要/全文的文献",

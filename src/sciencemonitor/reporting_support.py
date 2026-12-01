@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from .article_summary_meta import JOURNAL_ABBREVIATIONS, abbreviate_journal_name
 from .models import ArticleSummaryResult
+from .report_quality import unique_summaries
 
 
 THEME_ALLOWED_ROOTS = {"对象", "事件"}
@@ -137,28 +138,17 @@ def collect_report_theme_buckets(
     min_count: int = 1,
 ) -> list[ReportThemeBucket]:
     grouped: dict[str, list[ArticleSummaryResult]] = defaultdict(list)
-    journal_counts: dict[str, Counter[str]] = defaultdict(Counter)
     for summary in summaries:
-        source_name = normalize_report_journal_name(_summary_row_value(summary, "source_name") or _summary_row_value(summary, "journal_title") or "未知期刊")
         for tag in theme_tags_for_summary(summary):
             grouped[tag].append(summary)
-            journal_counts[tag][source_name] += 1
 
     buckets: list[ReportThemeBucket] = []
     for tag, items in grouped.items():
-        unique_map: dict[str, ArticleSummaryResult] = {}
-        for item in items:
-            doi = ""
-            try:
-                doi = str(item.row["doi"] or "")
-            except Exception:
-                doi = ""
-            key = str(getattr(item, "output_path", "") or doi or item.note_title or display_report_theme(tag))
-            unique_map[key] = item
-        unique_items = list(unique_map.values())
+        unique_items = unique_summaries(items)
         if len(unique_items) < min_count:
             continue
-        journals = tuple(journal for journal, _ in journal_counts[tag].most_common())
+        counts = Counter(normalize_report_journal_name(_summary_row_value(item, "source_name") or _summary_row_value(item, "journal_title")) for item in unique_items)
+        journals = tuple(journal for journal, _ in counts.most_common())
         buckets.append(
             ReportThemeBucket(
                 tag=tag,
@@ -187,11 +177,52 @@ def topic_recommendation_buckets(summaries: list[ArticleSummaryResult]) -> list[
     return selected
 
 
-def top_theme_labels_for_schema(summaries: list[ArticleSummaryResult], *, limit: int = 8) -> list[str]:
-    labels: list[str] = []
-    for bucket in collect_report_theme_buckets(summaries, min_count=1):
-        if bucket.display not in labels:
-            labels.append(bucket.display)
-        if len(labels) >= limit:
-            break
-    return labels
+REPORT_TOPIC_LIMIT = 4
+
+
+def report_topic_memberships(summaries: list[ArticleSummaryResult]) -> dict[str, list[int]]:
+    """Use the same ordered buckets for the prompt, validation and rendered report."""
+    positions = {id(summary): index for index, summary in enumerate(summaries, 1)}
+    return {bucket.display: [positions[id(item)] for item in bucket.summaries]
+            for bucket in topic_recommendation_buckets(summaries)[:REPORT_TOPIC_LIMIT]}
+
+
+def validate_report_topic_memberships(payload: dict, summaries: list[ArticleSummaryResult]) -> dict:
+    return validate_topic_payload(payload, report_topic_memberships(summaries))
+
+
+def validate_topic_payload(payload: dict, expected: dict[str, list[int]]) -> dict:
+    from .report_references import REFERENCE_VERSION, explicit_references
+    import logging
+
+    validated, issues = [], []
+    items = payload.get("topic_insights", [])
+    if not isinstance(items, list):
+        items = []
+        issues.append({"reason_code":"invalid_topic_list", "fallback":True, "foreign_indices":[]})
+    for item in items:
+        if not isinstance(item, dict):
+            issues.append({"reason_code": "invalid_topic", "fallback": True, "foreign_indices": []})
+            continue
+        indices, label = item.get("paper_indices"), item.get("label")
+        allowed = expected.get(label, []) if isinstance(label, str) else []
+        refs, syntax = explicit_references(item.get("summary", ""))
+        members_ok = (bool(allowed) and isinstance(indices, list)
+                      and all(type(i) is int for i in indices) and sorted(indices) == sorted(allowed))
+        foreign = sorted(refs - set(allowed))
+        if members_ok and not foreign and not syntax:
+            validated.append(item)
+        else:
+            issue = {"label": label, "allowed_indices": allowed, "foreign_indices": foreign,
+                     "reason_code": "invalid_members" if not members_ok else "foreign_reference" if foreign else "malformed_reference",
+                     "syntax": syntax, "fallback": True}
+            issues.append(issue)
+            logging.getLogger(__name__).warning("Report reference rejected: %s", issue)
+    previous = payload.get("reference_validation", {}).get("issues", [])
+    return {**payload, "topic_insights": validated,
+            "reference_validation": {"version": REFERENCE_VERSION, "issues": previous + [i for i in issues if i not in previous]}}
+
+
+def report_topic_prompt_lines(summaries: list[ArticleSummaryResult]) -> list[str]:
+    return ["绑定主题与论文编号：", *[f"- {label}: paper_indices={indices}" for label, indices in report_topic_memberships(summaries).items()],
+            "主题分析只能使用该组编号的论文，完整返回 paper_indices；不得借用其他组结论。"]

@@ -20,6 +20,7 @@ from .harness_audit import render_harness_audit_summary, run_harness_audit
 from .harness import VALID_HARNESS_PROFILES, render_harness_check_summary, run_harness_check
 from .harness_optimize import render_harness_optimize_summary, run_harness_optimize
 from .maintenance import render_maintenance_summary, run_maintenance_cycle
+from .full_text_cli import add_fulltext_command, handle_fulltext
 from .pipeline import ScienceMonitor
 from .real_case_eval import run_real_case_eval, run_real_case_fixture_eval
 from .real_case_outputs import render_real_case_eval_summary, render_real_case_fixture_summary
@@ -34,12 +35,14 @@ def build_parser(defaults: dict) -> argparse.ArgumentParser:
     _add_analysis_commands(subparsers, defaults)
     _add_eval_and_maintenance_commands(subparsers)
     _add_support_commands(subparsers)
+    add_fulltext_command(subparsers)
     return parser
 
 
 def dispatch_command(args: argparse.Namespace, monitor: ScienceMonitor) -> int:
     command = str(args.command)
     handlers = {
+        "fulltext": handle_fulltext,
         "sources": _handle_sources,
         "doctor": _handle_doctor,
         "config-ui": _handle_config_ui,
@@ -92,6 +95,10 @@ def _add_daily_commands(subparsers: argparse._SubParsersAction, defaults: dict) 
     summaries = subparsers.add_parser("summaries", help="Generate per-paper markdown summaries from stored papers.")
     summaries.add_argument("--date", default=date.today().isoformat(), help="Report date in YYYY-MM-DD.")
     summaries.add_argument("--window-days", type=int, default=int(defaults.get("summaries_window_days", 7)), help="Write summaries for the recent N-day window ending on the report date.")
+
+    for command in (daily, report, summaries):
+        command.add_argument("--reuse-existing-summaries", action=argparse.BooleanOptionalAction, default=None, help="Reuse existing notes (default: runtime config).")
+        command.add_argument("--upgrade-abstract-summaries", action=argparse.BooleanOptionalAction, default=None, help="Attempt full-text upgrades when reusing abstract notes (default: enabled).")
 
     audit = subparsers.add_parser("audit", help="Generate a per-source audit table for recent fetching coverage.")
     audit.add_argument("--date", default=date.today().isoformat(), help="Audit date in YYYY-MM-DD.")
@@ -415,7 +422,8 @@ def _handle_report(args: argparse.Namespace, monitor: ScienceMonitor) -> int:
     if not monitor.weekly_report_enabled():
         print("Weekly report generation is disabled. Enable it in the config UI or PROJECT_CONFIG.md first.")
         return 0
-    report_path, stats = monitor.generate_windowed_report(report_date, window_days=args.window_days)
+    report_path, stats = monitor.generate_windowed_report(report_date, window_days=args.window_days, reuse_existing_summaries=args.reuse_existing_summaries, upgrade_abstract_summaries=args.upgrade_abstract_summaries)
+    print(f"Run: {stats.get('run_id', 'unknown')}")
     print(f"Generated report {report_path} with {stats['paper_count']} papers across {stats['journal_count']} journals.")
     print(f"Article summaries were generated first under {article_summaries_root()}/ before the report.")
     return 0
@@ -423,7 +431,8 @@ def _handle_report(args: argparse.Namespace, monitor: ScienceMonitor) -> int:
 
 def _handle_summaries(args: argparse.Namespace, monitor: ScienceMonitor) -> int:
     report_date = date.fromisoformat(args.date)
-    summary_paths = monitor.generate_article_summary_files(report_date, window_days=args.window_days)
+    summary_paths = monitor.generate_article_summary_files(report_date, window_days=args.window_days, reuse_existing_summaries=args.reuse_existing_summaries, upgrade_abstract_summaries=args.upgrade_abstract_summaries)
+    print(f"Run: {getattr(monitor, 'last_run_id', 'unknown')}")
     print(f"Wrote {len(summary_paths)} article summaries under {article_summaries_root()}/.")
     return 0
 
@@ -445,8 +454,11 @@ def _handle_daily(args: argparse.Namespace, monitor: ScienceMonitor) -> int:
         days_back=args.days_back,
         max_per_source=args.max_per_source,
         hydrate=True,
+        reuse_existing_summaries=args.reuse_existing_summaries,
+        upgrade_abstract_summaries=args.upgrade_abstract_summaries,
         source_ids=_parse_source_ids(args.source_ids),
     )
+    print(f"Run: {stats.get('run_id', 'unknown')}")
     if report_path is None:
         print(f"Fetched {update_result.fetched_count} candidates and kept {update_result.kept_count}. Weekly report generation is disabled, so only updates/summaries were produced.")
     else:

@@ -264,3 +264,40 @@
 - 想知道“输出为什么长这样”：看 [article_summaries.py](../../src/sciencemonitor/article_summaries.py)、[reporting.py](../../src/sciencemonitor/reporting.py)、[deep_reads.py](../../src/sciencemonitor/deep_reads.py)
 - 想知道“配置为什么这么生效”：看 [config.py](../../src/sciencemonitor/config.py) 和 [doctor.py](../../src/sciencemonitor/doctor.py)
 - 想知道“标签为什么被打成这样”：看 [tags.py](../../src/sciencemonitor/tags.py) 和 [tag_governance.py](../../src/sciencemonitor/tag_governance.py)
+
+- [ollama_runtime.py](../../src/sciencemonitor/ollama_runtime.py)
+  总结批任务和周报的嵌套模型驻留、释放，以及单次请求设置。
+
+### 全文补取模块
+
+- `article_source_cache.py`：全文缓存读写，保留原缓存键兼容性。
+- `full_text_discovery.py`：OpenAlex、Semantic Scholar 和 arXiv 公开副本定位。
+- `full_text_acquisition.py`：身份校验、PDF/HTML 提取、限额、失败冷却及摘要升级判断。
+- `full_text_cli.py`：只补取来源、不写输出笔记的 fulltext 命令。
+
+
+## 周报可靠性补充模块
+
+| 模块 | 职责 |
+| --- | --- |
+| `monitor_scope.py` | 统一研究对象与应用桥接的范围决策 |
+| `report_references.py` | 兼容引用语法、编号范围和异常诊断 |
+| `report_evidence.py` | 论文/主题/片段身份、claims 验证与代码引用 |
+| `report_batches.py` | 容量不足时按允许成员分批周报取证 |
+| `report_quality.py` | 既有具体结论选择、去重、太阳极区消歧 |
+| `report_tags.py` | 推荐条目标签的本篇证据上下文 |
+| `run_events.py` | run_id、事件、互斥结果、操作样本和保守 ETA |
+| `source_backoff.py` | 批内服务退避与结构化来源诊断 |
+| `analysis_capacity.py` | 容量预算、全区间分块、片段选择、层次汇总与恢复 |
+| `model_diagnostics.py` | 成功及失败响应的 usage、终止原因和容量记录 |
+| `summary_sources.py` | 来源材料转交与摘要回退 |
+| `summary_coverage.py` | 覆盖元信息和绑定正文哈希的缓存字段 |
+| `prompt_assets.py` | 静态 prompt 模板加载；schema 仍在 Python |
+
+配置初始化缺省数据在 `config/defaults/*.json`；静态配置说明在 `config/templates/project_config_template.md`。真实案例评测使用解析后的 data_root，并为批任务管理模型释放。
+
+静态周报/深读/人工中转/模型设置表单布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
+
+周报可靠性后续修订：`source_sections.py` 识别保守区段及引用条目；`summary_work.py` 规划本地总结队列工作量（不发网络请求）。完整字段证据与逐论文工作结清继续由 report_evidence/run_events 主控。
+
+领域与覆盖二次修订：scope-v4 为领域与主题准入共享证据；sections-v2 为完整区段提供参考结构证明和子块身份；capacity-v5 管理覆盖校验与块复用；summary_coverage/summary_work 复核笔记 manifest 并同步重分析规划。

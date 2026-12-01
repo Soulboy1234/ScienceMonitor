@@ -1,0 +1,41 @@
+
+      <section class="view" data-view="manual-llm">
+        <div class="section-grid fixed-layout">
+          <div class="card span-12" data-ui-panel="manual-activity">
+            <h4>人工中转最近活动</h4>
+            <ul class="activity-list compact">{{slot_0}}</ul>
+          </div>
+          <form class="card span-12" data-ui-panel="manual-create" method="post" action="{{slot_1}}">
+            {{slot_2}}
+            <h4>请求生成面板</h4>
+            <div class="form-stack">
+              {{slot_3}}
+              <div class="row">
+                {{slot_4}}
+                {{slot_5}}
+              </div>
+              <div class="row">
+                {{slot_6}}
+                {{slot_7}}
+              </div>
+              <div class="actions">
+                <button type="submit" title="生成 prompt.md、request.md 和 metadata.json。" data-task-trigger="manual-create">生成请求文件</button>
+                {{slot_8}}
+              </div>
+            </div>
+            {{slot_9}}
+          </form>
+          <form class="card span-12" data-ui-panel="manual-import" method="post" action="{{slot_10}}" enctype="multipart/form-data">
+            {{slot_11}}
+            <h4>ChatGPT 响应文件解读面板</h4>
+            <div class="form-stack">
+              {{slot_12}}
+              {{slot_13}}
+              <div class="actions">
+                <button type="submit" title="导入 JSON 并自动继续生成对应结果。" data-task-trigger="manual-import">解读响应文件</button>
+              </div>
+            </div>
+          </form>
+          {{slot_14}}
+        </div>
+      </section>

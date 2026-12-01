@@ -28,13 +28,14 @@
 
 ### 输入边界
 
-- 只送标题、摘要、期刊、日期、作者、主题标签
-- 不送全文
+- 送标题、来源文本、期刊、日期、作者、主题标签；没有全文时只分析摘要
+- 有全文时，`codex_local` 使用全文证据包并限制输入长度；其他后端（包括本地 `ollama_api`）送入完整可用正文，格式重试也保留正文
+- 模型自身的上下文窗口和输出长度配置仍然有效；缓存版本区分本次全文策略
 - 会带入当前用户偏好的优先主题和特别提醒
 
 ### 当前硬要求
 
-- 只根据已提供元数据和摘要判断
+- 只根据已提供元数据和来源文本判断
 - 中文题目要更像研究笔记里的概括，不是英文标题直译
 - 标签优先写成稳定、可统计的层级名词
 - 常见 tag 必须优先归到 canonical：`SC/sudden commencement` 写 `事件/磁暴/急始`，`HILDCAA` 写 `事件/HILDCAAs`，`TIE-GCM` 写 `模型/TIEGCM`，`E-CHAIM` 这类模型写 `模型/E-CHAIM`，`NO/一氧化氮` 写 `对象/热层/成分`
@@ -128,7 +129,7 @@
 `ollama_api` 在 `deep_read_quality_mode=true` 时使用独立增强链路，不影响 `codex_local`：
 
 - 第一阶段使用 Ollama-only evidence v2 schema，拆分研究问题、引言空白、方法链、硬结论、次级结论、合理推论、待验证问题、贡献、局限、可复现性、与用户工作的关系和人工复核点。
-- 第二阶段使用 Ollama-only final prompt，优先读取 Introduction、Methods/Data、Results、Discussion/Conclusion 等分段核对材料。
+- 证据预分析、最终报告和格式重试均保留完整可用正文，不再按字符预算抽取段落；`deep_read_final_max_chars` 作为旧配置兼容保留，不再限制 Ollama 正文输入。
 - 如果本地质量审计发现输出过短、关键结果分层不足、列表格式错误或“直接相关”缺少证据，会触发一次 Ollama-only 修订。
 - `codex_local` 仍使用上面的通用深度解读 prompt 和 schema，不调用 Ollama-only prompt/schema。
 
@@ -143,3 +144,26 @@
 - 人想快速查“常用标签一般长什么样”，看 `docs/workflow_specs/hierarchical_tag_reference.md`
 
 它不应该搬到 `config/`，因为它不是程序直接消费的运行时资产。
+
+## 周报主题证据绑定
+
+主题候选由 `reporting_support.report_topic_memberships` 统一生成，自动和人工提示词均给出各主题的论文编号。`topic_insights` 必须返回 `paper_indices`，且与指定集合完全一致。接收层拒绝未绑定或错配的分析并使用单篇总结回退。周报缓存版本提升，避免复用旧版未绑定分析。编号校验不能替代科学事实审核。
+
+下载的公开 PDF（downloaded_pdf）和提供的 PDF 缓存（provided_pdf）与既有网页/本地 PDF 一样按全文材料处理；来源类型和正文签名参与单篇分析缓存键。公开副本可能是预印本，版本核对依赖保存的来源 URL，不把“全文”解释为“出版终稿”。
+
+
+## 2026-11-19 证据与容量契约
+
+静态要求从 `config/templates/*_prompt_requirements.md` 读取，深读静态 prose 从 `build_*prompt*.md` 读取；llm_contracts.py 继续生成元数据、动态字段与 schema。人工周报与自动周报使用相同的已有总结证据边界。
+
+report evidence v1 使用 code-owned paper_id、topic_id、fragment_id、member_ids 和 claims；每条 claim 只能逐字摘自实际引用片段。主题全部成员与本条实际证据不同，期刊只允许其本刊成员。超容量时按区块分批，旧自由文本和 Paper 编号使用兼容防线及最终渲染检查。人工响应若证据无效会明确拒绝，原请求和旧有效响应保留。
+
+capacity v3 为正文片段分配 ID，模型仅选择 ID/类别，代码取回原文。分块、聚合、修复保留必要输入与覆盖清单；必要块失败不完成替换。输出长度终止即使 JSON 可解析也不能本地强转成成功。来源文本/模型/分析签名/版本变化使块缓存失效，已有合法文章缓存不全库清空。UTF-8 字节预算是保守估计，包含 schema、系统开销、输出预留与安全余量。
+
+### 2026-11-19 后续修订契约
+
+周报 `report-evidence-v3-complete-selection` 要求 text 等于代码目录中的完整字段，每个引用均独立支持全文本。模型选择 fragment_id 并回传完整 text，本地校验拒绝截短/改词，不采用否定词黑名单。人工与分批请求使用同一契约，旧人工上下文须重建；不将旧错误文字静默改写为另一结论后宣称原响应合法。
+
+容量契约为 `capacity-v4-section-coverage`。`source_sections.py` 提供保守章节/引用条目识别，`analysis_capacity.py` 持有偏移、哈希、ID、块证据校验及覆盖状态。科学/未知块空 facts 有且仅有一次选择修复；错误旧 reference_only 缓存重做，合法块可恢复。全文文章缓存 article_v9、深读 deep_read_v9、周报 report_v12 选择性失效，普通短摘要缓存保留；旧短摘要键下的 v3 chunked payload 仍按覆盖版本拒绝。
+
+选择模式：模型优先返回合法 evidence ID 并令 text 为空字符串，由代码取回完整字段；非空 text 仍必须等于每个引用的完整字段，错误非空文本不会被静默替换。schema 保留字符串字段，兼容严格 JSON provider 和已存在完整摘录响应。

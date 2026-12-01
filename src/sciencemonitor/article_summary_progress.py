@@ -52,24 +52,17 @@ def emit_summary_progress(
     current_title: str | None = None,
     current_journal: str | None = None,
 ) -> None:
-    if callback is None:
+    from .run_events import active_run
+    run = active_run()
+    if callback is None and run is None:
         return
-    callback(
-        {
-            "stage": "summary_generation",
-            "summary_total": int(tracker.get("summary_total", 0) or 0),
-            "summary_completed": int(tracker.get("summary_completed", 0) or 0),
-            "summary_current_index": int(current_index if current_index is not None else tracker.get("summary_current_index", 0) or 0),
-            "summary_current_title": str(current_title if current_title is not None else tracker.get("summary_current_title", "") or ""),
-            "summary_current_journal": str(current_journal if current_journal is not None else tracker.get("summary_current_journal", "") or ""),
-            "summary_provider": str(tracker.get("summary_provider", "") or ""),
-            "summary_model": str(tracker.get("summary_model", "") or ""),
-            "summary_reasoning_effort": str(tracker.get("summary_reasoning_effort", "") or ""),
-            "summary_avg_tokens": tracker.get("summary_avg_tokens"),
-            "summary_token_samples": int(tracker.get("summary_token_samples", 0) or 0),
-            "summary_skipped": int(tracker.get("summary_skipped", 0) or 0),
-        }
-    )
+    numbers = "total completed current_index token_samples skipped".split()
+    strings = "current_title current_journal provider model reasoning_effort".split()
+    values = {"stage":"summary_generation", "summary_avg_tokens":tracker.get("summary_avg_tokens")}
+    values.update({"summary_"+key:int(tracker.get("summary_"+key, 0) or 0) for key in numbers})
+    values.update({"summary_"+key:str(tracker.get("summary_"+key, "") or "") for key in strings})
+    values.update({key:value for key,value in {"summary_current_index":current_index,"summary_current_title":current_title,"summary_current_journal":current_journal}.items() if value is not None})
+    run.emit(**values) if run else callback(values)
 
 
 def mark_summary_progress_completed(tracker: dict[str, object], analysis_engine: AnalysisEngine | None) -> None:

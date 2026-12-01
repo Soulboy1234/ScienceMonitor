@@ -7,6 +7,7 @@ import threading
 from contextlib import contextmanager
 from typing import Any
 from urllib import parse, request
+from .source_backoff import policy_for_client
 
 
 DEFAULT_HEADERS = {
@@ -23,17 +24,18 @@ class ResponseTooLargeError(RuntimeError):
 
 class HTTPClient:
     def __init__(self, timeout: int = 15, max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES) -> None:
+        self.source_policy = policy_for_client()
         self.timeout = timeout
         self.max_response_bytes = max_response_bytes
         self.ssl_context = ssl.create_default_context()
 
-    def get_text(self, url: str, headers: dict[str, str] | None = None, *, max_bytes: int | None = None) -> str:
-        raw, charset = self._read_response_bytes(url, headers=headers, max_bytes=max_bytes)
+    def get_text(self, url: str, headers: dict[str, str] | None = None, *, max_bytes: int | None = None, timeout: float | None = None) -> str:
+        raw, charset = self._read_response_bytes(url, headers=headers, max_bytes=max_bytes, timeout=timeout)
         charset = charset or "utf-8"
         return raw.decode(charset, errors="replace")
 
-    def get_bytes(self, url: str, headers: dict[str, str] | None = None, *, max_bytes: int | None = None) -> bytes:
-        raw, _ = self._read_response_bytes(url, headers=headers, max_bytes=max_bytes)
+    def get_bytes(self, url: str, headers: dict[str, str] | None = None, *, max_bytes: int | None = None, timeout: float | None = None) -> bytes:
+        raw, _ = self._read_response_bytes(url, headers=headers, max_bytes=max_bytes, timeout=timeout)
         return raw
 
     def _read_response_bytes(
@@ -41,12 +43,15 @@ class HTTPClient:
         url: str,
         headers: dict[str, str] | None = None,
         max_bytes: int | None = None,
+        timeout: float | None = None,
     ) -> tuple[bytes, str | None]:
+        return self.source_policy.request(url, lambda: self._fetch_response_bytes(url, headers, max_bytes, timeout))
+
+    def _fetch_response_bytes(self, url, headers, max_bytes, timeout):
+        effective_timeout = self.timeout if timeout is None else timeout
         limit = self.max_response_bytes if max_bytes is None else max_bytes
         req = request.Request(url, headers={**DEFAULT_HEADERS, **(headers or {})})
-        with self._deadline(self.timeout, url):
-            resp = request.urlopen(req, timeout=self.timeout, context=self.ssl_context)
-        with resp:
+        with self._deadline(effective_timeout, url), request.urlopen(req, timeout=effective_timeout, context=self.ssl_context) as resp:
             content_length = resp.headers.get("Content-Length")
             if content_length:
                 try:

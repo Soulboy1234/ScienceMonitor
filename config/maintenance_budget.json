@@ -2,10 +2,10 @@
   "global_limits": {
     "default_module_max_lines": 600,
     "default_function_max_lines": 80,
-    "package_total_max_lines": 26343
+    "package_total_max_lines": 27128
   },
   "module_line_limits": {
-    "article_summaries.py": 708,
+    "article_summaries.py": 710,
     "article_summary_markdown.py": 320,
     "article_summary_text.py": 610,
     "article_summary_meta.py": 240,

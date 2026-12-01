@@ -4,6 +4,7 @@ import html
 import re
 
 from .utils import clean_abstract_text
+from .source_sections import HEADING, reference_material
 
 
 def prepare_scientific_source_text(raw_text: str, *, assume_pdf_layout: bool = False) -> str:
@@ -27,20 +28,15 @@ def prepare_scientific_source_text(raw_text: str, *, assume_pdf_layout: bool = F
     )
     if start_match:
         cleaned = cleaned[start_match.start() :]
-    tail_patterns = [
-        r"(?im)^Acknowledg(?:ment|ements)\b",
-        r"(?im)^Data Availability Statement\b",
-        r"(?im)^Code Availability\b",
-        r"(?im)^References\b",
-        r"(?im)^Reference\b",
-        r"(?im)^Appendix\b",
-        r"(?im)^Supporting Information\b",
-    ]
     end_index = len(cleaned)
-    for pattern in tail_patterns:
-        match = re.search(pattern, cleaned)
-        if match:
-            end_index = min(end_index, match.start())
+    tail_heading = r"(?im)^(?:Acknowledge?ments?|Data Availability Statement|Code Availability|References?|Supporting Information)\b"
+    for match in re.finditer(tail_heading, cleaned):
+        later_science = any(m.group(1).lower() in {'results','discussion','conclusion','conclusions','结果','讨论','结论'} for m in HEADING.finditer(cleaned[match.end():]))
+        if later_science:
+            continue
+        if re.match(r"references?\b", match.group(), re.I) and cleaned[match.end():].strip() and not reference_material(cleaned[match.start():]):
+            continue  # A heading cannot justify deleting unproven or mixed science.
+        end_index = min(end_index, match.start())
     return cleaned[:end_index].strip()
 
 
@@ -334,6 +330,8 @@ def _split_inline_heading(line: str) -> str:
 
 
 def _is_scientific_heading_line(line: str) -> bool:
+    if re.fullmatch(r"(?:Acknowledg(?:e)?ments?(?:\s+References)?|References|Data Availability Statement|Code Availability|Results|Discussion|Conclusions?)", line, flags=re.IGNORECASE):
+        return True
     if re.match(r"^(Abstract|Plain Language Summary)\b", line, flags=re.IGNORECASE):
         return True
     return bool(re.match(r"^\d+\.\s+[A-Z][A-Za-z0-9,()\-–/& ]{2,90}$", line))

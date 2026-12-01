@@ -79,10 +79,10 @@ def upsert_related_reports_section(markdown: str, report_links: list[str]) -> st
     block = "\n".join(block_lines)
 
     pattern = re.compile(
-        r"(?ms)^- 「关联报告」\n(?:\t\d+\.\s.*\n?)*"
+        r"(?m)^- 「关联报告」\n(?:\t\d+\.[ \t]+[^\n]*(?:\n|$))*"
     )
     if pattern.search(markdown):
-        return pattern.sub(block, markdown, count=1)
+        return pattern.sub(block+"\n", markdown, count=1)
 
     marker = "\n\n----\n记录时间戳:"
     if marker in markdown:
@@ -91,7 +91,7 @@ def upsert_related_reports_section(markdown: str, report_links: list[str]) -> st
 
 
 def extract_related_report_links(markdown: str) -> list[str]:
-    pattern = re.compile(r"(?ms)^- 「关联报告」\n((?:\t\d+\.\s.*\n?)*)")
+    pattern = re.compile(r"(?m)^- 「关联报告」\n((?:\t\d+\.[ \t]+[^\n]*(?:\n|$))*)")
     match = pattern.search(markdown)
     if not match:
         return []

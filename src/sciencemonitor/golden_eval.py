@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 import tempfile
 from dataclasses import dataclass
@@ -48,11 +49,12 @@ def run_golden_eval(root: Path | None = None, *, update: bool = False) -> list[G
     actual_root.mkdir(parents=True, exist_ok=True)
     diff_root.mkdir(parents=True, exist_ok=True)
 
-    cases = [
-        ("article_summary", _build_article_summary_golden(project)),
-        ("daily_report", _build_daily_report_golden(project)),
-        ("deep_read", _build_deep_read_golden(project)),
-    ]
+    with tempfile.TemporaryDirectory() as artifact_dir, mock.patch.dict(os.environ, {"SCIENCEMONITOR_OUTPUT_ROOT": str(Path(artifact_dir)/"out")}):
+        cases = [
+            ("article_summary", _build_article_summary_golden(project)),
+            ("daily_report", _build_daily_report_golden(project)),
+            ("deep_read", _build_deep_read_golden(project)),
+        ]
 
     results: list[GoldenEvalCaseResult] = []
     for name, normalized_output in cases:

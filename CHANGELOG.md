@@ -21,6 +21,51 @@
 
 - 下一轮变更待规划。
 
+## [v2.2.0] - 2026-12-01
+
+Tag: `v2.2.0`
+
+Snapshot commit:
+
+- `TO_BE_FILLED_AFTER_TAG`
+
+版本定位：
+
+- `v2.1.3` 之后的正式中版本检查点。
+- 收敛全文获取、领域准入、证据覆盖、周报运行质量、配置治理和本地 UI 状态展示等阶段性开发成果，形成后续继续在 `main` 开发的新基线。
+
+主要变化：
+
+- 强化全文来源与失败治理：
+  - 新增来源缓存、全文发现和补取命令，网页、PDF、摘要来源可分别记录并在后续总结或周报中升级。
+  - 增加来源级冷却、请求预算、正文质量与论文身份校验，Crossref 或单个出版社失败不再阻断其他来源。
+- 强化科学范围、证据和容量边界：
+  - `monitor_scope` 统一领域对象与关系证据，修复真实空间物理论文的漏收，同时保留真实负例过滤。
+  - 周报证据改用稳定论文 ID、片段 ID 和代码生成引用；材料来源、分析覆盖与最终结果分别统计。
+  - 长正文支持有来源偏移和哈希的分块分析，旧错误成功缓存会被拒绝，必要块失败时不再夸大完整覆盖。
+- 改善真实周报质量与运行可观测性：
+  - HTML 正文抽取过滤导航和脚本污染，周报选材按容量分批，减少重复论文和降级回退。
+  - 运行事件覆盖抓取、来源解析、模型分析、写入与索引，UI 可按 run ID 展示进度、心跳和失败诊断。
+  - 周报状态面板按任务、采集、总结、材料覆盖、模型动作和来源请求分组；复杂指标采用成功/异常双栏，心跳显示本地时间。
+- 收束配置、模板与本地运行环境：
+  - 缺省配置移入 `config/defaults`，静态 prompt prose 与 UI HTML 移入 `config/templates`，动态 schema 和验证继续由 Python 控制。
+  - Ollama 批任务加入任务级 keep-alive 与释放生命周期；默认本地模型同步为 `qwen3.8:27b-mxfp8`。
+  - 本地环境初始化、PDF 包装器、Chromium 路径和 Python 3.10–3.12 兼容检查得到强化。
+- 扩充治理与回归覆盖：
+  - 补充真实论文范围、来源退避、全文获取、容量覆盖、周报证据和 UI 状态测试。
+  - 归档本轮可靠性、真实案例、运行质量与 UI 可读性计划，并清理归档记录中的私人绝对路径。
+
+发版时状态：
+
+- `git diff --check`：通过
+- 私人路径与密钥扫描：通过；新归档记录中的本机绝对路径已替换为 `<project>`
+- `./scripts/run_science_monitor.sh maintenance-check --auto-repair --max-passes 2`：通过
+- `./scripts/run_science_monitor.sh harness-audit`：通过，10/10，无 finding
+- `SCIENCEMONITOR_OUTPUT_ROOT=tmp/release-output-v2.2.0 ./scripts/run_science_monitor.sh harness-check --profile release`：通过；隔离输出为空，源码、UI、治理和 Golden 3/3 均通过
+- 当前私人输出库只读审计：扫描 389 个文件，发现 11 个历史标签漂移；本次未获授权改写私人输出，已列入后续治理，不作为源码快照阻塞项
+- `./.venv/bin/python -m pytest -q`：663 passed
+- `./scripts/run_science_monitor.sh real-eval --check-fixtures`：真实链路 2/2、状态 fixture 2/2 通过；两份模型摘要存在非确定性内容漂移，未覆盖已认可 fixture
+
 ## [v2.1.3] - 2026-05-13
 
 Tag: `v2.1.3`
