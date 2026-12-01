@@ -27,7 +27,7 @@ Tag: `v2.2.0`
 
 Snapshot commit:
 
-- `TO_BE_FILLED_AFTER_TAG`
+- `8d199f92852339b46d0d0b5e6e4e9c149a50b0e9`
 
 版本定位：
 
