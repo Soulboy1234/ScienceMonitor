@@ -60,7 +60,7 @@ ScienceMonitor/
 - ChatGPT 网页：如果使用人工中转工作流
 - Homebrew 和 Poppler 均不是必需依赖；项目通过本地 Python 包装器提供 PDF 工具
 
-当前项目不是打包发布形态，没有 `pyproject.toml`。默认通过虚拟环境 + `scripts/requirements/requirements-local.txt` 运行。
+源码开发仍采用虚拟环境 + `scripts/requirements/requirements-local.txt`，没有改为 `pyproject.toml` 包发布。面向普通用户已提供 macOS DMG 构建流程，安装器会把同一份源码部署到用户目录并建立独立运行环境。
 
 项目不依赖 Codex desktop 或 Codex app 本身。
 
@@ -83,7 +83,31 @@ PDF 命令行工具优先使用：
 
 [scripts/bootstrap_local_env.sh](scripts/bootstrap_local_env.sh) 会在 `.venv/bin/` 中生成这三个命令的 Python 包装器，不调用 Homebrew，也不修改系统 PDF 工具。
 
-## 部署步骤
+## macOS 一键安装包
+
+普通用户可以使用维护者构建的 `ScienceMonitor-<版本>-macOS.dmg`：
+
+1. 打开 DMG，双击 `安装 ScienceMonitor.command`。
+2. 等待安装器准备 Python 3.12 环境、安装并启动 Ollama、下载默认模型并完成自检。
+3. 按自动打开的首次使用说明，双击 `~/Applications/ScienceMonitor/启动 ScienceMonitor.app`。
+
+默认公共安装模型是 `qwen3:8b`，构建者可覆盖。模型通常有数 GB；首次安装需要联网并预留充足磁盘空间。当前 DMG 未默认签名或 notarize，macOS 拦截时可在 Finder 中按住 Control 点击安装脚本并选择“打开”。详细说明见 [macOS 安装包首次使用指南](docs/user_guides/macos_installer_quick_start.md)。
+
+维护者在 macOS 上构建：
+
+```bash
+./scripts/build_macos_installer.sh --version 2.2.1
+```
+
+产物写到 `dist/`，且不会包含 `.git`、`.venv`、`data/`、`log/`、`tmp/`、`out/`、私人路径覆盖或本机生成的 applet。需要换默认模型时：
+
+```bash
+SCIENCEMONITOR_INSTALL_MODEL=qwen3:4b ./scripts/build_macos_installer.sh --version 2.2.1
+```
+
+首版覆盖 Apple Silicon 与 Intel Mac。Windows 安装包和 Linux 软件包尚未包含在本版。
+
+## 源码部署步骤
 
 ### 1. 获取项目
 
@@ -321,9 +345,7 @@ export SCIENCEMONITOR_LOG_ROOT="$HOME/Library/Application Support/ScienceMonitor
 ./scripts/run_science_monitor.sh config-ui
 ```
 
-或者直接双击根目录里的：
-- `启动操作面板.app`
-- `关闭操作面板.app`
+源码开发目录若已生成本地 applet，也可以双击根目录里的 `启动操作面板.app` / `关闭操作面板.app`。通过 DMG 安装时，入口位于 `~/Applications/ScienceMonitor/启动 ScienceMonitor.app` 和 `关闭 ScienceMonitor.app`。
 
 这个界面适合调整：
 - 默认时间窗口

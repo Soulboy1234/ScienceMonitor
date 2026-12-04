@@ -107,6 +107,13 @@
 - `entropy.py` 负责代码熵预算
 - `maintenance.py` 负责“审核 -> 调整 -> 测试 -> 再审核”的维护循环
 
+### 3.7 安装与分发层
+
+- `scripts/build_macos_installer.sh` 从受控源码清单生成 macOS DMG，排除虚拟环境、运行态数据、私人路径和本机工件。
+- `scripts/installer/macos/install_sciencemonitor.sh` 执行用户级部署、Python 环境准备、Ollama 安装/启动、模型拉取、启动入口生成和安装后自检。
+- `scripts/installer/macos/configure_install.py` 只在安装副本中同步 provider 与模型到 `PROJECT_CONFIG.md` 和 `config/analysis.json`。
+- 安装后程序位于 `~/Library/Application Support/ScienceMonitor/app`，用户入口位于 `~/Applications/ScienceMonitor`；仍沿用现有运行时配置和源码/运行态边界。
+
 ## 4. 当前几个重要边界
 
 ### 4.1 源码 vs 运行态

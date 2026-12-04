@@ -2,7 +2,13 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+if [ -n "${SCIENCEMONITOR_PROJECT_ROOT:-}" ]; then
+  PROJECT_ROOT="$SCIENCEMONITOR_PROJECT_ROOT"
+elif [ -f "$SCRIPT_DIR/.project-root" ]; then
+  IFS= read -r PROJECT_ROOT < "$SCRIPT_DIR/.project-root"
+else
+  PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+fi
 RUNNER="$PROJECT_ROOT/scripts/run_science_monitor.sh"
 SUPPORT_ROOT="$HOME/Library/Application Support/ScienceMonitorLauncher"
 LOG_PATH="$SUPPORT_ROOT/config_ui_launcher.log"

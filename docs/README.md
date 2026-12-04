@@ -83,6 +83,7 @@
 - [python_module_map.md](user_guides/python_module_map.md)
 - [agent_skill_usage.md](user_guides/agent_skill_usage.md)
 - [literature_codex_quick_guide.md](user_guides/literature_codex_quick_guide.md)
+- [macos_installer_quick_start.md](user_guides/macos_installer_quick_start.md)
 - [deep_reading_comparison_and_fusion.md](user_guides/deep_reading_comparison_and_fusion.md)
 
 说明文件的放置规则由 `src/sciencemonitor/docs_review.py` 接入 `harness-check` 审核。

@@ -29,6 +29,7 @@
 | 控制面 | 当前主要 source of truth | 参考/辅助文件 | 说明 |
 | --- | --- | --- | --- |
 | 运行路径、运行开关、LLM 提供方 | `PROJECT_CONFIG.md` + `config/*.json` + `src/sciencemonitor/config.py`；缺字段/首次初始化以 `config/defaults/*.json` 为缺省值 | `README.md` | 真正运行时以配置文件和 `config.py` 解析结果为准 |
+| macOS 安装介质与首次模型配置 | `scripts/build_macos_installer.sh` + `scripts/installer/macos/` | `docs/user_guides/macos_installer_quick_start.md`、`README.md` | 构建参数只决定安装时的初始模型；安装副本落地后仍以 `PROJECT_CONFIG.md` 与 `config/analysis.json` 为运行时 source of truth |
 | 用户研究偏好、重点提醒 | `config/research_preferences.json` | `PROJECT_CONFIG.md`、`reporting.py`、`llm.py` | 运行时以这份 JSON 为准；日常编辑入口在 `PROJECT_CONFIG.md` 的研究偏好同步段 |
 | 期刊监控范围 | `config/sources.json` | `README.md`、用户说明 | 监测什么期刊最终以 `sources.json` 为准 |
 | 主题分类与保留逻辑 | `config/topics.json` + `src/sciencemonitor/topics.py`（含监测范围排除） | `docs/workflow_specs/rules.md` | 主题和相关性判断是“配置 + 代码”共同决定，说明文档只是原则层 |

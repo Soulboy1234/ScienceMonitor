@@ -33,6 +33,12 @@ class LauncherProbeTest(unittest.TestCase):
         self.assertIn("_url_from_state", python_text)
         self.assertIn("_token_from_state", python_text)
 
+    def test_shell_launchers_support_installed_project_root_marker(self) -> None:
+        for name in ("start_panel.sh", "stop_panel.sh"):
+            shell_text = (ROOT / "scripts" / "launchers" / name).read_text(encoding="utf-8")
+            self.assertIn("SCIENCEMONITOR_PROJECT_ROOT", shell_text)
+            self.assertIn(".project-root", shell_text)
+
 
 if __name__ == "__main__":
     unittest.main()
