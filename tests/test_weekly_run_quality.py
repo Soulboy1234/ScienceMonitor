@@ -74,7 +74,9 @@ def test_real_weekly_selection_is_bounded_and_conclusions_render_once(tmp_path):
     markdown, stats = build_report(date(2026, 11, 20), summaries, root=tmp_path, analysis_engine=engine)
     overview = markdown.split("### 整体观察\n", 1)[1].split("\n### ", 1)[0]
     assert len([line for line in overview.splitlines() if line.startswith("- ")]) == 9
-    assert all(markdown.count(claim["text"]) <= 1 for claim in original["overview"])
+    before_roundup, roundup = markdown.split("## 各期刊主题汇总", 1)
+    assert all(before_roundup.count(claim["text"]) <= 1 for claim in original["overview"])
+    assert all(roundup.count(claim["text"]) <= 1 for claim in original["overview"])
     assert stats["summarized_count"] == 28
     assert all(f"paper-{index}|" in markdown for index in range(28))
 

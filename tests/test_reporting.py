@@ -30,6 +30,7 @@ from sciencemonitor.reporting import (
 from sciencemonitor.config import UserPreferenceProfile
 from sciencemonitor.llm_contracts import build_report_prompt
 from sciencemonitor.models import ArticleSummaryResult, SkippedArticleSummary
+from sciencemonitor.report_evidence import evidence_catalog, render_claim_lines
 from sciencemonitor.reporting_support import ReportThemeBucket, collect_report_theme_buckets, theme_tags_for_summary, topic_recommendation_buckets
 
 
@@ -129,6 +130,27 @@ class ReportingTest(unittest.TestCase):
         self.assertIn("MAVEN观测揭示准径向IMF与低动压共同作用下的火星感应磁层异常响应。", joined)
         self.assertNotIn("如果你在跟踪", joined)
 
+    def test_format_highlight_block_links_the_chinese_title(self) -> None:
+        joined = "\n".join(format_highlight_block(1, _sample_summary()))
+
+        self.assertIn("1. 英文题目：A TEC Study", joined)
+        self.assertIn("中文题目：[[auto/article_summaries/sample|电离层背景下TEC特征研究]]", joined)
+        self.assertNotIn("[[auto/article_summaries/sample|A TEC Study]]", joined)
+
+    def test_evidence_claim_links_use_the_chinese_title(self) -> None:
+        summary = _sample_summary()
+        catalog = evidence_catalog([summary])
+        paper_id, paper = next(iter(catalog["papers"].items()))
+        fragment_id = next(iter(paper["fragments"]))
+        lines = render_claim_lines(
+            [{"text": "", "evidence": [{"paper_id": paper_id, "fragment_id": fragment_id}]}],
+            [summary],
+        )
+
+        self.assertEqual(len(lines), 1)
+        self.assertIn("[[auto/article_summaries/sample|电离层背景下TEC特征研究]]", lines[0])
+        self.assertNotIn("A Author 2026", lines[0])
+
     def test_build_report_contains_sections(self) -> None:
         summary = _sample_summary()
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -143,12 +165,51 @@ class ReportingTest(unittest.TestCase):
         self.assertIn("## 文章推荐", markdown)
         self.assertIn("## 各期刊主题汇总", markdown)
         self.assertIn("![[research_reports/assets/2026-03-14 标签词云.png|960]]", markdown)
-        self.assertIn("[[auto/article_summaries/sample|A TEC Study]]", markdown)
+        self.assertIn("[[auto/article_summaries/sample|电离层背景下TEC特征研究]]", markdown)
+        self.assertNotIn("[[auto/article_summaries/sample|A TEC Study]]", markdown)
         self.assertIn("| 期刊 | 窗口内文章数 |", markdown)
         self.assertEqual(stats["paper_count"], 1)
         self.assertLess(markdown.index("### 建议重点关注的事件或物理过程"), markdown.index("## 文章推荐"))
         self.assertLess(markdown.index("### 对当前工作的可能启发"), markdown.index("## 文章推荐"))
         self.assertLess(markdown.index("![[research_reports/assets/2026-03-14 标签词云.png|960]]"), markdown.index("### 本周重点方向分布"))
+
+    def test_journal_roundup_keeps_brief_after_same_conclusion_appears_above(self) -> None:
+        summary = _sample_summary()
+        summary = summary.__class__(
+            **{
+                **summary.__dict__,
+                "one_sentence": "观测结果表明，磁暴期间电离层TEC显著增强。",
+                "body": "观测结果表明，磁暴期间电离层TEC显著增强。",
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            _write_minimal_report_project(root)
+            markdown, _ = build_report(date(2026, 3, 14), [summary], root=root, require_analysis=False)
+
+        overview = markdown.split("### 整体观察", 1)[1].split("### 与当前工作相关的重点", 1)[0]
+        roundup = markdown.split("## 各期刊主题汇总", 1)[1].split("## 其他", 1)[0]
+        self.assertIn("观测结果表明，磁暴期间电离层TEC显著增强。", overview)
+        self.assertIn("— 观测结果表明，磁暴期间电离层TEC显著增强。", roundup)
+
+    def test_journal_roundup_prefers_one_sentence_when_body_conclusion_is_too_long(self) -> None:
+        summary = _sample_summary()
+        one_sentence = "MAGE模型重现极区电子密度的性能优于经验模型，但对离子速度的重现效果仍不佳。"
+        summary = summary.__class__(
+            **{
+                **summary.__dict__,
+                "one_sentence": one_sentence,
+                "body": "研究背景与方法。" + "模型对比结果表明极区电子密度响应存在显著差异。" * 30,
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            _write_minimal_report_project(root)
+            markdown, _ = build_report(date(2026, 3, 14), [summary], root=root, require_analysis=False)
+
+        roundup = markdown.split("## 各期刊主题汇总", 1)[1].split("## 其他", 1)[0]
+        self.assertIn(f"— {one_sentence}", roundup)
+        self.assertNotIn("模型对比结果表明极区电子密度响应存在显著差异。" * 2, roundup)
 
     def test_build_report_normalizes_jgr_journal_names(self) -> None:
         summary = _sample_summary()
@@ -344,7 +405,7 @@ class ReportingTest(unittest.TestCase):
 
         self.assertIn("热层密度预报链路本身", markdown)
         self.assertIn("可优先借鉴文中对预报变量组织和结果评价方式的处理", markdown)
-        self.assertIn("[[auto/article_summaries/pref-3|Thermospheric Wind Variability]]", markdown)
+        self.assertIn("[[auto/article_summaries/pref-3|热层风日际变化]]", markdown)
 
     def test_preference_sections_reject_low_quality_llm_text(self) -> None:
         summary = _sample_summary()
@@ -562,8 +623,8 @@ class ReportingTest(unittest.TestCase):
         end = markdown.index("### 建议重点关注的事件或物理过程", start)
         preference_block = markdown[start:end]
 
-        self.assertIn("[[auto/article_summaries/direct|Thermospheric Density Forecast]]", preference_block)
-        self.assertNotIn("[[auto/article_summaries/background|Generalized Eccentric Dipole]]", preference_block)
+        self.assertIn("[[auto/article_summaries/direct|热层密度与卫星阻力预报研究]]", preference_block)
+        self.assertNotIn("[[auto/article_summaries/background|广义偏心偶极地磁坐标系]]", preference_block)
 
     def test_topic_section_falls_back_from_generic_llm_summary(self) -> None:
         summary = _sample_summary()

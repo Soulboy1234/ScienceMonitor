@@ -11,7 +11,7 @@ import re
 from urllib.parse import quote
 
 from .article_summary_markdown import obsidian_link, obsidian_target
-from .article_summary_meta import row_value
+from .article_summary_meta import display_title, row_value
 from .report_references import explicit_references
 
 CONTRACT_VERSION = 'report-evidence-v3-complete-selection'
@@ -200,6 +200,12 @@ def report_paper_link(path, label):
     return obsidian_link(path, label)
 
 
+def report_summary_link(summary):
+    """Render a report article link with the Chinese summary title when available."""
+    label = str(getattr(summary, 'chinese_title', '') or '').strip() or display_title(summary.row)
+    return report_paper_link(summary.output_path, label)
+
+
 def render_claim_lines(claims, summaries, *, brief=False, seen=None, limit=None):
     catalog = evidence_catalog(summaries)
     valid, errors = validate_claims(claims, catalog)
@@ -220,9 +226,7 @@ def render_claim_lines(claims, summaries, *, brief=False, seen=None, limit=None)
             summary = by_id.get(ref['paper_id'])
             if summary is None:
                 return []
-            author = row_value(summary.row, 'authors').split('\n')[0].strip() or '作者未提供'
-            label = author.split(',')[0].split()[-1]+' '+row_value(summary.row,'published_date')[:4]
-            link = report_paper_link(summary.output_path, row_value(summary.row, 'title') if linked_only else label)
+            link = report_summary_link(summary)
             if link not in links:
                 links.append(link)
         lines.append(' / '.join(links) if linked_only else claim['text']+'（'+'；'.join(links)+'）')
@@ -268,8 +272,7 @@ def render_legacy_text(text, allowed, all_papers=()):
             return ''
         numbers, _ = explicit_references(text[prefix.start():prefix.end()+token.end()])
         result.append(text[cursor:prefix.start()])
-        result.append('；'.join(report_paper_link(all_papers[n-1].output_path,
-                      (row_value(all_papers[n-1].row, 'authors').split('\n')[0] or '作者未提供')+' '+row_value(all_papers[n-1].row, 'published_date')[:4]) for n in sorted(numbers)))
+        result.append('；'.join(report_summary_link(all_papers[n-1]) for n in sorted(numbers)))
         cursor = prefix.end()+token.end()
     result.append(text[cursor:])
     return ''.join(result)

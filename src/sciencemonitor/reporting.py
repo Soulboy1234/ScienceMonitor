@@ -14,8 +14,9 @@ from .config import UserPreferenceProfile, can_delete_output_path, load_master_p
 from .llm import AnalysisEngine, AnalysisQuotaExceeded, ReportAnalysis
 from .models import ArticleSummaryResult, SkippedArticleSummary
 from .report_evidence import (MAX_BRIEF_CHARS, paper_identity, render_claim_lines, render_legacy_text,
-                              conclusion_key, report_paper_link, section_budget, section_text, select_claims)
+                              conclusion_key, report_summary_link, section_budget, section_text, select_claims)
 from .report_quality import usable_conclusion, unique_summaries, generic_conclusion
+from .report_references import explicit_references
 from .reporting_support import (
     ReportThemeBucket,
     REPORT_TOPIC_LIMIT,
@@ -242,7 +243,6 @@ def build_report(
         journal_counts,
         report_analysis=report_analysis,
         preferences=preferences,
-        seen=seen_conclusions,
     )
     missing_source_lines = format_missing_source_section(missing_source_rows, skipped_summary_rows)
     report_info_lines.insert(2, _material_counts_line(summaries))
@@ -700,9 +700,9 @@ def format_highlight_block(index: int, summary: ArticleSummaryResult, *, seen=No
         else:
             seen.add(key)
     return [
-        f"{index}. 英文题目：{linked_paper_title(summary)}",
+        f"{index}. 英文题目：{display_title(row)}",
         f"   - 所在期刊：{normalize_report_journal_name(row['source_name'] or row['journal_title'])}",
-        f"   - 中文题目：{summary.chinese_title}",
+        f"   - 中文题目：{linked_paper_title(summary)}",
         f"   - 推荐理由：{recommendation_reason}",
         f"   - 标签： {tags}",
         f"   - 网址：{build_doi_url(row['doi'], row['url'])}",
@@ -768,7 +768,6 @@ def build_journal_roundup_section(
     *,
     report_analysis: ReportAnalysis | None = None,
     preferences: UserPreferenceProfile,
-    seen=None,
 ) -> list[str]:
     source_groups: dict[str, list[ArticleSummaryResult]] = defaultdict(list)
     source_display_names: dict[str, str] = {}
@@ -789,7 +788,6 @@ def build_journal_roundup_section(
                 report_analysis=report_analysis,
                 preferences=preferences,
                 journal_key=journal,
-                seen=seen,
             )
         )
     return lines
@@ -801,7 +799,6 @@ def format_journal_section(
     *,
     report_analysis: ReportAnalysis | None = None,
     preferences: UserPreferenceProfile,
-    seen=None,
     journal_key: str | None = None,
 ) -> list[str]:
     summaries = unique_summaries(summaries)
@@ -813,21 +810,44 @@ def format_journal_section(
         f"- 重点方向：{'、'.join(focus_directions) if focus_directions else '暂无明显聚焦方向'}",
         "- 相关文章：",
     ]
-    lines.extend(f"  - {_brief_paper(summary, seen, show_missing=True)}" for summary in summaries)
+    # The journal roundup is the complete per-paper index. Keep each paper's
+    # own brief even when the same conclusion already appeared above.
+    lines.extend(f"  - {_brief_paper(summary, None, show_missing=True)}" for summary in summaries)
     return lines
 
 
 def _brief_paper(summary, seen, *, show_missing=False):
     link = linked_paper_title(summary)
-    conclusion = usable_conclusion(summary)
+    conclusion = _compact_brief_conclusion(summary, usable_conclusion(summary))
     if not conclusion:
         return f"{link}（现有总结不足以提取可靠结论）" if show_missing else link
     key = conclusion_key(paper_identity(summary)[0], conclusion)
-    if len(conclusion) > MAX_BRIEF_CHARS or "\n" in conclusion or (seen is not None and key in seen):
+    if seen is not None and key in seen:
         return link
     if seen is not None:
         seen.add(key)
     return f"{link} — {conclusion}"
+
+
+def _compact_brief_conclusion(summary, conclusion: str) -> str:
+    text = re.sub(r"\s+", " ", str(conclusion or "")).strip()
+    if not text:
+        return ""
+    if len(text) > MAX_BRIEF_CHARS or "\n" in str(conclusion or ""):
+        one_sentence = re.sub(r"\s+", " ", str(summary.one_sentence or "")).strip()
+        if (
+            len(one_sentence) >= 12
+            and not generic_conclusion(one_sentence)
+            and not any(explicit_references(one_sentence))
+        ):
+            text = one_sentence
+    if len(text) <= MAX_BRIEF_CHARS:
+        return text
+    window = text[:MAX_BRIEF_CHARS]
+    sentence_end = max(window.rfind(mark) for mark in "。！？；")
+    if sentence_end >= MAX_BRIEF_CHARS // 2:
+        return window[: sentence_end + 1]
+    return window[:-1].rstrip("，、；;：: ") + "…"
 
 
 def format_missing_source_section(rows: list, skipped_summary_rows: list[SkippedArticleSummary] | None = None) -> list[str]:
@@ -927,7 +947,7 @@ def build_report_apa_citation(row) -> str:
 
 
 def linked_paper_title(summary: ArticleSummaryResult) -> str:
-    return report_paper_link(summary.output_path, display_title(summary.row))
+    return report_summary_link(summary)
 
 
 def select_preference_hits(

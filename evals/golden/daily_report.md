@@ -37,9 +37,9 @@
 
 ## 文章推荐
 ### 推荐论文
-1. 英文题目：[[auto/article_summaries/sample|A TEC Study]]
+1. 英文题目：A TEC Study
    - 所在期刊：JGR.SP
-   - 中文题目：电离层背景下TEC特征研究
+   - 中文题目：[[auto/article_summaries/sample|电离层背景下TEC特征研究]]
    - 推荐理由：暂无足够证据形成具体推荐理由。
    - 标签： #电离层/TEC
    - 网址：https://doi.org/10.1000/example
@@ -52,7 +52,7 @@
 - 窗口内文章数：1
 - 重点方向：暂无明显聚焦方向
 - 相关文章：
-  - [[auto/article_summaries/sample|A TEC Study]]（现有总结不足以提取可靠结论）
+  - [[auto/article_summaries/sample|电离层背景下TEC特征研究]]（现有总结不足以提取可靠结论）
 
 ## 其他
 ### 未完成或未获取摘要/全文的文献
