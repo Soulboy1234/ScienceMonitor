@@ -117,11 +117,13 @@ class DeepReadTest(unittest.TestCase):
             (folder / "a.pdf").write_bytes(b"%PDF")
             (folder / "b.pdf").write_bytes(b"%PDF")
             calls: list[str] = []
+            supplied_titles: list[str] = []
             progress_events: list[dict] = []
 
             def fake_run_deep_read(**kwargs):
                 pdf_name = pathlib.Path(kwargs["pdf_path"]).name
                 calls.append(pdf_name)
+                supplied_titles.append(kwargs.get("title", ""))
                 if pdf_name == "a.pdf":
                     return DeepReadResult(True, "ok", output_path=root / "out" / "a.md", source_kind="provided_pdf")
                 return DeepReadResult(False, "bad pdf", source_kind="provided_pdf")
@@ -135,6 +137,7 @@ class DeepReadTest(unittest.TestCase):
                 )
 
             self.assertEqual(calls, ["a.pdf", "b.pdf"])
+            self.assertEqual(supplied_titles, ["", ""])
             self.assertEqual(result.total, 2)
             self.assertEqual(result.success_count, 1)
             self.assertEqual(result.failure_count, 1)
@@ -873,6 +876,45 @@ class DeepReadTest(unittest.TestCase):
 
         self.assertEqual(metadata["title"], "Example Paper")
         self.assertEqual(metadata["journal"], "JGR: Space Physics")
+
+    def test_resolve_metadata_uses_pdf_filename_when_embedded_title_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            _write_minimal_project(root)
+            pdf_path = root / "A Descriptive Paper Title.pdf"
+            pdf_path.write_bytes(b"%PDF-1.4\n")
+            storage = Storage(root / "data" / "science_monitor.db")
+            looked_up = {
+                "doi": "10.1000/example-title",
+                "title": "A Descriptive Paper Title",
+                "journal": "Example Journal",
+                "url": "https://example.org/paper",
+                "authors": "A Author",
+                "published_date": "2026-12-03",
+                "raw_authors": "A Author",
+                "pdf_urls": [],
+            }
+            try:
+                with mock.patch(
+                    "sciencemonitor.deep_reads._read_pdf_metadata",
+                    return_value={},
+                ), mock.patch(
+                    "sciencemonitor.deep_reads._search_crossref_by_title",
+                    return_value=looked_up,
+                ) as title_lookup:
+                    metadata = _resolve_metadata(
+                        storage=storage,
+                        doi="",
+                        title="",
+                        journal="",
+                        url="",
+                        explicit_pdf=pdf_path,
+                    )
+            finally:
+                storage.close()
+
+        title_lookup.assert_called_once_with("A Descriptive Paper Title")
+        self.assertEqual(metadata, looked_up)
 
     def test_resolve_metadata_prefers_pdf_doi_over_weak_uploaded_title(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -328,7 +328,6 @@ def run_deep_read_folder(
             result = run_deep_read(
                 root=project,
                 storage=storage,
-                title=pdf_file.stem,
                 pdf_path=str(pdf_file),
                 runtime_override=runtime_override,
                 progress_callback=(
@@ -411,11 +410,12 @@ def _resolve_metadata(
     pdf_metadata = _read_pdf_metadata(explicit_pdf)
     pdf_doi = normalize_doi(str(pdf_metadata.get("doi", "") or ""))
     pdf_title = clean_title_text(str(pdf_metadata.get("title", "") or ""))
+    pdf_filename_title = clean_title_text(explicit_pdf.stem) if explicit_pdf else ""
     if cleaned_doi and pdf_doi and cleaned_doi != pdf_doi:
         raise ValueError(f"PDF 内嵌 DOI（{pdf_doi}）与输入 DOI（{cleaned_doi}）不一致，请确认后重试。")
 
     lookup_doi = cleaned_doi or pdf_doi
-    lookup_title = _best_metadata_title(cleaned_title, pdf_title)
+    lookup_title = _best_metadata_title(cleaned_title, pdf_title or pdf_filename_title)
     if lookup_doi:
         row = storage.get_paper_by_doi(lookup_doi)
     if row is None and lookup_title and not _is_weak_metadata_title(lookup_title):
@@ -443,7 +443,7 @@ def _resolve_metadata(
 
     return {
         "doi": lookup_doi,
-        "title": lookup_title or cleaned_title or pdf_title,
+        "title": lookup_title or cleaned_title or pdf_title or pdf_filename_title,
         "journal": journal.strip(),
         "url": url.strip(),
         "authors": "",
