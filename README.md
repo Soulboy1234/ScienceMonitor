@@ -409,8 +409,10 @@ export SCIENCEMONITOR_LOG_ROOT="$HOME/Library/Application Support/ScienceMonitor
 #### Wiley / AGU 授权接口
 
 - 先向图书馆核实适用的协议、订阅和网络范围，以及本机分析和保存条件。按 [Wiley 官方 TDM 说明](https://onlinelibrary.wiley.com/library-info/resources/text-and-datamining) 获取授权。浏览器登录不会生成 API 令牌。
-- 明确获准后，给启动进程设置环境变量 `SCIENCEMONITOR_WILEY_TDM_TOKEN` 并重启面板。桌面启动器可能不继承终端环境。面板仅显示是否配置。请勿把令牌写入仓库、文档或地址栏。
-- 对 AGU 文章，Crossref 标记为有效的 CC BY 或 CC0 正式版本可走普通下载。其他订阅内容通过 Wiley TDM 获取。程序只在初次请求向 `api.wiley.com` 发送令牌，后续仅允许 Wiley 的 HTTPS 重定向。单进程间隔至少 10 秒，同一凭据请避免并行运行。接口拒绝令牌或返回限流时停止本轮后续接口请求。404 时检查机构网络和文献权限。无授权时提供逐篇入口并保留摘要。
+- **macOS 设置**  获准后双击 [configure_wiley_tdm.command](scripts/configure_wiley_tdm.command)。看到系统的密码提示时连续两次粘贴同一枚 UUID 令牌，每次按回车。输入不回显。设置程序只新增条目。更新或移除时，在「钥匙串访问」中查找 `ScienceMonitor Wiley TDM`，账号为 `weekly-report`。刷新周报页即可看到条目是否存在，实际权限以每篇请求为准。
+- **命令行与其他平台**  启动进程显式设置的 `SCIENCEMONITOR_WILEY_TDM_TOKEN` 优先，设为空字符串会禁用该进程的 TDM 授权。未设置时仅 macOS 尝试钥匙串。更改环境变量后需重启面板。请勿把令牌写入仓库、文档、命令行参数或地址栏。
+- **全文权限**  对 AGU 文章，Crossref 标记为有效的 CC BY 或 CC0 正式版本可走普通下载。订阅文章通过 Wiley TDM 获取。[Wiley 客户端说明](https://pypi.org/project/wiley-tdm/#access-is-ip-address-based-only)指出，接口按机构登记的出口 IP 判断访问权限。仅在浏览器通过机构单点登录，仍可能无法通过 API 取到订阅正文。
+- **失败处理**  程序只在初次请求向 `api.wiley.com` 发送令牌，后续仅允许 Wiley 的 HTTPS 重定向。单进程间隔至少 10 秒，同一凭据请避免并行运行。单篇 403 优先核对机构网络和订阅，404 核对 DOI 和权限。凭据被明确拒绝或触发限流时暂停本轮接口请求。缺少全文时保留可用摘要和人工入口。
 
 周报信息按窗口统计全文、仅摘要和缺失。抓取上限作用于每个期刊筛选前的返回记录，达到上限并不表示该期刊只收录这些论文。使用现有库重建时，报告会说明没有执行新抓取。「已生成，待复核」保留笔记链接和原因。词云取自所有已生成笔记中的有效标签，综合、推荐和期刊分析只参考可用总结。
 

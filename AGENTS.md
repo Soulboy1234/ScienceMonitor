@@ -76,6 +76,7 @@
 - CLI 命令或参数：先看 `src/sciencemonitor/cli.py`、`src/sciencemonitor/cli_support.py`
 - 抓取、主题过滤、入库：先看 `src/sciencemonitor/pipeline.py`、`src/sciencemonitor/crossref.py`、`src/sciencemonitor/topics.py`、`src/sciencemonitor/storage.py`
 - 全文补取和失败重试：先看 `src/sciencemonitor/full_text_acquisition.py`、`src/sciencemonitor/full_text_discovery.py`、`src/sciencemonitor/article_source_cache.py`、`src/sciencemonitor/full_text_cli.py`；`fulltext` 只写项目来源缓存，笔记升级由下一次总结/周报运行触发。
+- Wiley TDM 凭据由 `wiley_tdm.py` 解析。显式环境变量优先，空值禁用，macOS 可用 `scripts/configure_wiley_tdm.command` 写入个人钥匙串。测试隔离真实凭据，面板只显示配置状态。
 - 网页全文、摘要、PDF 文本来源：先看 `src/sciencemonitor/article_fetch.py`、`src/sciencemonitor/article_source_text.py`、`src/sciencemonitor/html_extract.py`
 - 单篇总结：先看 `src/sciencemonitor/article_summaries.py` 和 `config/templates/article_summary_template.md`
 - 周报：先看 `src/sciencemonitor/reporting.py`、`src/sciencemonitor/reporting_template.py` 和 `config/templates/daily_report_template.md`

@@ -13,6 +13,7 @@ from sciencemonitor.http import HTTPClient
 from sciencemonitor.run_events import RunEvents
 from sciencemonitor.weekly_diagnostics import browser_lines
 
+DUMMY_TOKEN = "00000000-0000-4000-8000-000000000000"
 DOI = "10.1029/2025ja012345"
 ROW = dict(doi=DOI, title="Magnetospheric plasma and auroral observations", source_id="jgr_space_physics",
            source_name="JGR", url="https://doi.org/" + DOI)
@@ -102,37 +103,43 @@ def test_tdm_auth_redirect_and_local_verification(tmp_path, directory, monkeypat
     def send(req, timeout):
         seen.append(req)
         return Response()
-    monkeypatch.setenv("SCIENCEMONITOR_WILEY_TDM_TOKEN", "fake-private")
+    monkeypatch.setenv("SCIENCEMONITOR_WILEY_TDM_TOKEN", DUMMY_TOKEN)
     monkeypatch.setattr(wiley_tdm, "send", send)
     with wc.WeeklyChrome(tmp_path) as session:
         assert session.upgrade(ROW, ABSTRACT, HTTPClient()).scientific_text
         assert session.results[DOI]["via"] == "wiley_tdm"
     req, = seen
-    assert req.full_url.startswith("https://api.wiley.com/onlinelibrary/tdm/v1/articles/10.1029/")
-    assert "fake-private" in dict(req.header_items()).values()
+    assert req.full_url == "https://api.wiley.com/onlinelibrary/tdm/v1/articles/10.1029%2F2025JA012345"
+    assert DUMMY_TOKEN in dict(req.header_items()).values()
     redirect = wiley_tdm.Redirect()
     other = redirect.redirect_request(req, None, 302, "", {}, "https://onlinelibrary.wiley.com/file")
-    assert "fake-private" not in str(other.header_items())
+    assert DUMMY_TOKEN not in str(other.header_items())
     with pytest.raises(wc.BrowserFailure):
         redirect.redirect_request(req, None, 302, "", {}, "https://wiley.com.invalid/path")
-    assert all("fake-private" not in f.read_text() for f in tmp_path.rglob("*.json"))
+    assert all(DUMMY_TOKEN not in f.read_text() for f in tmp_path.rglob("*.json"))
 
 
-@pytest.mark.parametrize("status, reason", [(403, "tdm_token"), (404, "tdm_access"), (429, "rate_limited")])
+@pytest.mark.parametrize("status, reason", [
+    (400, "tdm_token"), (401, "tdm_token"), (403, "tdm_access"), (404, "tdm_not_found"), (429, "rate_limited")
+])
 def test_wiley_limits_and_fallback(tmp_path, directory, monkeypatch, status, reason):
     calls = []
     def send(req, timeout):
         calls.append(req)
         raise HTTPError(req.full_url, status, "sensitive", {"Retry-After":"120"}, None)
     monkeypatch.setattr(wiley_tdm, "send", send)
-    monkeypatch.setenv("SCIENCEMONITOR_WILEY_TDM_TOKEN", "fake-private")
+    monkeypatch.setenv("SCIENCEMONITOR_WILEY_TDM_TOKEN", DUMMY_TOKEN)
     with wc.WeeklyChrome(tmp_path) as session:
         assert session.upgrade(ROW, ABSTRACT, HTTPClient()) is ABSTRACT
         assert session.results[DOI]["reason"] == reason
-        if status != 404:
+        assert session.results[DOI].get("action") or status == 429
+        if status in (403, 404):
+            assert not session.wiley.disabled
+            assert str(status) in session.results[DOI]["action"]["reason"]
+        else:
             session.upgrade(dict(ROW, doi="10.1029/other"), ABSTRACT, HTTPClient())
             assert len(calls) == 1
-    assert all("fake-private" not in f.read_text() for f in tmp_path.rglob("*.json"))
+    assert all(DUMMY_TOKEN not in f.read_text() for f in tmp_path.rglob("*.json"))
 
 
 def test_only_human_interventions_in_report_and_ui(tmp_path, directory, monkeypatch):
@@ -199,8 +206,8 @@ def test_wiley_tdm_spacing_and_no_leakage(monkeypatch):
     calls, sleeps = [], []
     def send(req, timeout):
         calls.append(req)
-        raise HTTPError(req.full_url, 404, "protected", {}, None)
-    monkeypatch.setenv(wiley_tdm.TOKEN_ENV, "synthetic-token")
+        raise HTTPError(req.full_url, 403, "protected", {}, None)
+    monkeypatch.setenv(wiley_tdm.TOKEN_ENV, DUMMY_TOKEN)
     monkeypatch.setattr(wiley_tdm, "time", SimpleNamespace(monotonic=lambda: 555., sleep=sleeps.append))
     monkeypatch.setattr(wiley_tdm, "send", send)
     service = wiley_tdm.WileyTDM()

@@ -37,6 +37,6 @@ def isolate_weekly_browser(monkeypatch, tmp_path):
         raise publisher_browser.BrowserFailure("browser_unavailable")
 
     monkeypatch.setenv("SCIENCEMONITOR_CHROME_DOWNLOADS", str(tmp_path / "downloads"))
-    monkeypatch.delenv(wiley_tdm.TOKEN_ENV, raising=False)
+    monkeypatch.setenv(wiley_tdm.TOKEN_ENV, "")  # Explicit opt-out, including the macOS Keychain.
     monkeypatch.setattr(wiley_tdm, "_next", 0.)
     monkeypatch.setattr(publisher_browser, "open_chrome", offline)

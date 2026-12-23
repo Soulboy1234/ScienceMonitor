@@ -35,10 +35,11 @@ BROWSER_REASONS = {
     "multiple_versions": "发现多个版本，请只保留要分析的 PDF",
     "wiley_manual": "请核对机构授权并下载 PDF，自动获取需有 Wiley TDM 授权",
     "tdm_token": "Wiley TDM 凭据无效，请核对授权或手动下载",
-    "tdm_access": "请检查机构网络和该论文的订阅权限",
+    "tdm_access": "Wiley 拒绝本篇访问（403），请核对机构出口 IP 和订阅权限",
+    "tdm_not_found": "Wiley 未返回该论文（404），请核对 DOI 和访问权限",
     "cache_error": "无法保存来源缓存", "no_entry": "缺少可信的文章地址",
 }
-MANUAL = {"save_required", "wiley_manual", "tdm_access", "tdm_token", "no_pdf_link", "login_required",
+MANUAL = {"save_required", "wiley_manual", "tdm_access", "tdm_not_found", "tdm_token", "no_pdf_link", "login_required",
           "verification_required", "multiple_versions", "identity_or_supplement", "invalid_pdf", "invalid_document",
           "browser_unavailable", "insufficient_body", "no_entry", "unsafe_redirect", "access_denied"}
 _CURRENT = ContextVar("weekly_chrome", default=None)
@@ -101,10 +102,7 @@ class WeeklyChrome:
         if material.scientific_text or source not in PUBLISHERS or key in self.results:
             return material
         url = article_url(row)
-        host = urlsplit(url).hostname or ""
-        tdm = ("wiley.com" in PUBLISHERS[source] and not getattr(material, "open_license", False)
-               and configured() and doi.lower().startswith("10.1029/"))
-        self.via = "inbox"
+        self.via, host = "inbox", "本地 PDF"
         start, downloaded = time.monotonic(), False
         with operation("inbox_match" if local_only else "browser_pdf"):
             try:
@@ -112,8 +110,9 @@ class WeeklyChrome:
                 if raw is None:
                     if local_only:
                         return material
-                    self.via = "wiley_tdm" if tdm else "weekly_chrome"
-                    host = "api.wiley.com" if tdm else host
+                    tdm = ("wiley.com" in PUBLISHERS[source] and not getattr(material, "open_license", False)
+                           and doi.lower().startswith("10.1029/") and configured())
+                    self.via, host = ("wiley_tdm", "api.wiley.com") if tdm else ("weekly_chrome", urlsplit(url).hostname or "")
                     if self.remaining <= 0:
                         raise BrowserFailure("budget_exhausted")
                     if not allowed(url, source):
@@ -137,8 +136,7 @@ class WeeklyChrome:
         self.remaining -= time.monotonic() - start
         if local_only and reason != "available":
             return material
-        result = self.results[key] = dict(host=host if self.via != "inbox" else "本地 PDF",
-                                          reason=reason, via=self.via, downloaded=downloaded)
+        result = self.results[key] = dict(host=host, reason=reason, via=self.via, downloaded=downloaded)
         if reason in MANUAL:
             result["action"] = dict(title=row["title"], doi=doi, journal=row.get("source_name", ""),
                 reason=BROWSER_REASONS[reason], url=url.split("?")[0].split("#")[0] if allowed(url, source) else "")
@@ -160,8 +158,7 @@ class WeeklyChrome:
             save_json(_attempt_path(self.root, doi, title), record)
         except OSError:
             result["diagnostic_write_failed"] = True
-        run = active_run()
-        if run:
+        if run := active_run():
             if "action" in result:
                 run.manual_pdfs.append(result["action"])
             counts = run.browser_by_host.setdefault(host or "Chrome", Counter())

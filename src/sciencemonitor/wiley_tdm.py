@@ -1,10 +1,14 @@
 """Opt-in Wiley TDM service. Credentials are confined to the initial HTTPS request."""
 import os
 import re
+import subprocess
 import time
+from contextlib import suppress
+from http.client import IncompleteRead
+from sys import platform
 from threading import Lock
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .http import DEFAULT_MAX_RESPONSE_BYTES
@@ -17,8 +21,24 @@ _lock = Lock()
 _next = 0.
 
 
+def _credential(*, reveal):
+    # An explicit empty value opts out, including during offline tests.
+    if TOKEN_ENV in os.environ:
+        return os.environ[TOKEN_ENV].strip()
+    if platform != "darwin":
+        return ""
+    cmd = ["/usr/bin/security", "find-generic-password", "-s", "ScienceMonitor Wiley TDM", "-a", "weekly-report"]
+    try:
+        result = subprocess.run(cmd + (["-w"] if reveal else []), check=True, timeout=4,
+                                stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE if reveal else subprocess.DEVNULL)
+        return result.stdout.decode("ascii").strip() if reveal else True
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ""
+
+
 def configured():
-    return bool(os.getenv(TOKEN_ENV, "").strip())
+    return bool(_credential(reveal=False))
 
 
 class Redirect(HTTPRedirectHandler):
@@ -33,23 +53,25 @@ def send(req, timeout):
 
 
 class WileyTDM:
-    def __init__(self):
-        self.disabled = ""
+    disabled = ""
 
     def fetch(self, doi, budget):
         global _next
         if self.disabled:
             raise BrowserFailure(self.disabled)
-        token = os.environ.get(TOKEN_ENV, "").strip()
-        if not token or not re.fullmatch(r"10\.1029/[a-zA-Z0-9]+", doi):
+        if not re.fullmatch(r"10\.1029/[a-zA-Z0-9]+", doi):
             raise BrowserFailure("wiley_manual")
+        token = _credential(reveal=True)
+        if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", token):
+            self.disabled = "tdm_token"
+            raise BrowserFailure(self.disabled)
         with _lock:
             delay = max(0., _next - time.monotonic())
             if delay + 1 >= budget:
                 raise BrowserFailure("rate_limited")
             time.sleep(delay)
             _next = time.monotonic() + 10.1
-        req = Request(BASE + doi, headers={"Accept": "application/pdf"})
+        req = Request(BASE + quote(doi.upper(), safe=""), headers={"Accept": "application/pdf"})
         req.add_unredirected_header("Wiley-TDM-Client-Token", token)
         try:
             with send(req, timeout=min(budget - delay, 14)) as response:
@@ -58,15 +80,18 @@ class WileyTDM:
                 raise BrowserFailure("pdf_too_large")
             return raw
         except HTTPError as exc:
-            reason = {400:"tdm_token", 401:"tdm_token", 403:"tdm_token", 404:"tdm_access",
-                      429:"rate_limited"}.get(exc.code, "http_error")
+            reason = {400: "tdm_token", 401: "tdm_token", 403: "tdm_access", 404: "tdm_not_found",
+                      429: "rate_limited"}.get(exc.code, "http_error")
+            # Wiley's client treats 403 as per-article denial. Older API errors can explicitly reject a credential.
+            with exc, suppress(OSError, IncompleteRead):
+                if exc.code == 403 and re.search(rb"token.{0,80}(invalid|not registered)|invalid.{0,32}token", exc.read(2048), re.I):
+                    reason = "tdm_token"
             if reason in ("tdm_token", "rate_limited"):
                 self.disabled = reason
             if exc.code == 429:
                 retry = retry_after_seconds((exc.headers or {}).get("Retry-After"), time.time())
                 with _lock:
                     _next = max(_next, time.monotonic() + (retry or 60))
-            exc.close()
             raise BrowserFailure(reason) from None
         except (URLError, OSError, ValueError):
             raise BrowserFailure("http_error") from None

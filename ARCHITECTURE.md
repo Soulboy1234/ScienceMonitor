@@ -196,6 +196,8 @@
 
 每次 `generate_windowed_report` 都建立任务范围内的 `WeeklyChrome`。已有可用全文优先，`weekly_downloads.py` 按论文筛选本地 PDF。常规获取仍缺正文时，`publisher_browser.py` 为日常 Chrome 选择受信任的出版商链接，`wiley_tdm.py` 负责显式配置的 Wiley 订阅接口。每篇最多发起一次补取。下载与校验分开计数，`source_quality.py` 验证后才写入来源缓存。独立单篇、深读和 `fulltext` 无此任务上下文。
 
+Wiley TDM 显式环境变量优先，空值禁用，未设置时可从 macOS 钥匙串读取。状态页只检查条目。客户端只在准备请求合格 DOI 时读取并验证 UUID，只向初次 Wiley API 请求加入凭据。单篇无访问权限保留人工入口。明确的令牌拒绝或限流使该任务停止后续接口请求。
+
 可选的 `ui_assets/chrome_helper` 通过用户点击生成的标记绑定当前面板任务。已鉴权的轮询传递短期请求，助手仅处理当前任务的公开论文地址，文件保存在本机下载目录。Python 根据文件内容匹配论文。需要用户介入的事项单列为 `manual_pdfs`，站点冷却、暂时超时与科学审核各自独立。未取得合格全文时保留摘要。
 
 `summary_coverage.partition_summaries` 保留两组笔记。可用组进入证据选择。待复核组由 `report_review_notes.py` 校验来源记录并输出单独清单。两组共同提供回链和词云标签。失败和材料缺失另计。`weekly_diagnostics.py` 将抓取条数、来源限制、浏览器校验和实际分析结果分别写入报告。
