@@ -16,6 +16,8 @@ from .llm import AnalysisEngine, AnalysisQuotaExceeded, ReportAnalysis
 from .models import ArticleSummaryResult, SkippedArticleSummary
 from .report_evidence import (MAX_BRIEF_CHARS, paper_identity, render_claim_lines, render_legacy_text,
                               conclusion_key, report_summary_link, section_budget, section_text, select_claims)
+from .report_review_notes import pending_section, result_counts
+from .weekly_diagnostics import add_update_diagnostics, browser_lines
 from .report_quality import usable_conclusion, unique_summaries, generic_conclusion
 from .report_references import explicit_references
 from .summary_coverage import partition_summaries, pending_review  # Compatibility re-export
@@ -30,7 +32,7 @@ from .reporting_support import (
     topic_recommendation_buckets,
 )
 from .reporting_template import (
-    join_report_lines,
+    join_report_lines, LEGACY_NOTE, MATERIAL_NOTE,
     load_report_template,
     render_report_template,
     run_report_review_loop as _run_report_review_loop,
@@ -132,27 +134,13 @@ REPORT_WORDCLOUD_FONT_CANDIDATES = (
     "/Library/Fonts/Arial Unicode.ttf",
     "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
 )
-REPORT_WORDCLOUD_COLORS = (
-    "#173F5F",
-    "#20639B",
-    "#3CAEA3",
-    "#F6D55C",
-    "#ED553B",
-    "#8C1C13",
-)
+REPORT_WORDCLOUD_COLORS = ("#173F5F", "#20639B", "#12766F", "#8A580D", "#AE4123", "#6E376E")
 REPORT_WORDCLOUD_EXCLUDED_PREFIXES = (
-    "信息来源/",
-    "方法/",
-    "对象/物理机制",
-    "对象/现象",
-    "对象/空间天气",
-    "对象/评估",
-    "对象/卫星",
+    "信息来源/", "方法/", "对象/物理机制", "对象/现象", "对象/空间天气", "对象/评估", "对象/卫星",
 )
 REPORT_WORDCLOUD_EMBED_RE = re.compile(r"!\[\[research_reports/assets/(?P<name>[^|\]]+ 标签词云\.png)(?:\|[^\]]+)?\]\]")
 REPORT_WORDCLOUD_WIDTH = 1400
-REPORT_WORDCLOUD_HEIGHT = 980
-REPORT_WORDCLOUD_MIN_FONT = 22
+REPORT_WORDCLOUD_MIN_FONT = 32
 REPORT_WORDCLOUD_MAX_FONT = 76
 
 
@@ -164,16 +152,18 @@ def build_report(
     window_days: int = 7,
     analysis_engine: AnalysisEngine | None = None,
     root: Path | None = None,
-    require_analysis: bool = True, *, changes=None, update_result=None,
+    require_analysis: bool = True, *, changes=None, update_result=None, browser_results=None,
 ) -> tuple[str, dict]:
-    summaries, pending = partition_summaries(unique_summaries(summaries), analysis_engine)
-    skipped_summary_rows = list(skipped_summary_rows or []) + pending
+    notes = unique_summaries(summaries)
+    summaries, pending = partition_summaries(notes, analysis_engine)
+    skipped_summary_rows = list(skipped_summary_rows or [])
     project = root or getattr(analysis_engine, "root", None) or project_root()
     template_text = load_report_template(templates_root(project) / "daily_report_template.md")
     preferences = analysis_engine.user_preferences if analysis_engine else load_master_plan_preferences()
     missing_source_rows = missing_source_rows or []
-    rows = [item.row for item in summaries] + list(missing_source_rows) + [item.row for item in skipped_summary_rows]
+    rows = [item.row for item in notes] + list(missing_source_rows) + [item.row for item in skipped_summary_rows]
     report_analysis = resolve_report_analysis(report_date, summaries, analysis_engine)
+    eligible_journals = build_journal_counts([s.row for s in summaries])
     if require_analysis and summaries:
         if analysis_engine is None:
             raise RuntimeError("周报生成已不再支持规则法。请提供可用的 LLM 分析后端。")
@@ -189,7 +179,7 @@ def build_report(
     seen_conclusions = set()
     all_source_names = [journal for journal, _ in journal_counts]
     staged = changes if changes is not None else {}
-    tag_wordcloud_block = build_tag_wordcloud_block(report_date, window_days, summaries, project, staged)
+    tag_wordcloud_block = build_tag_wordcloud_block(report_date, window_days, notes, project, staged)
 
     stats = {
         "report_date": report_date.isoformat(),
@@ -197,9 +187,10 @@ def build_report(
         "paper_count": len(rows),
         "summarized_count": len(summaries),
         "review_pending_count": len(pending),
-        "science_status": dict(Counter(s.science_status for s in summaries)),
-        "analysis_coverage": dict(Counter(s.analysis_coverage for s in summaries)),
-        "source_status": dict(Counter("abstract" if "信息来源/仅摘要" in s.tags else s.source_status for s in summaries)),
+        **result_counts(notes, skipped_summary_rows, missing_source_rows),
+        "wordcloud_note_count": len(notes),
+        "wordcloud_tag_count": len(collect_report_tag_frequencies(notes)),
+        "browser_results": browser_results or {},
         "missing_source_count": len(missing_source_rows),
         "skipped_summary_count": len(skipped_summary_rows),
         "journal_count": len(journal_counts),
@@ -212,57 +203,44 @@ def build_report(
     }
 
     report_info_lines = build_report_info_section(
-        report_date,
-        window_days,
-        journal_counts,
-        summarized_count=len(summaries),
-        missing_source_count=len(missing_source_rows),
+        report_date, window_days, journal_counts, summarized_count=len(summaries),
+        review_pending_count=len(pending), missing_source_count=len(missing_source_rows),
         skipped_summary_count=len(skipped_summary_rows),
     )
     overview_table_lines = build_overview_table_section(theme_buckets)
     objective_overview_lines = build_objective_overview_section(
-        summaries,
-        theme_buckets,
-        journal_counts,
-        report_analysis=report_analysis,
-        seen=seen_conclusions,
-    )
-    preference_overview_lines = build_preference_overview_section(
-        summaries,
-        preferences,
-        report_analysis=report_analysis,
-    )
+        summaries, theme_buckets, eligible_journals, report_analysis=report_analysis, seen=seen_conclusions,
+        partial=len(summaries) < len(rows))
+    preference_overview_lines = build_preference_overview_section(summaries, preferences, report_analysis=report_analysis)
     recommended_papers_lines = build_recommended_papers_section(highlight_summaries, seen=seen_conclusions)
-    recommended_process_lines = build_recommended_processes_section(
-        theme_buckets,
-        report_analysis=report_analysis,
-    )
+    recommended_process_lines = build_recommended_processes_section(theme_buckets, report_analysis=report_analysis)
     work_implications_lines = build_work_implications_section(
-        summaries, preferences, report_analysis=report_analysis, seen=seen_conclusions,
-    )
+        summaries, preferences, report_analysis=report_analysis, seen=seen_conclusions)
     topic_lines = build_topic_recommendations_section(
-        topic_buckets,
-        report_analysis=report_analysis,
-        preferences=preferences,
-        seen=seen_conclusions,
-    )
+        topic_buckets, report_analysis=report_analysis, preferences=preferences, seen=seen_conclusions)
     journal_roundup_lines = build_journal_roundup_section(
-        summaries,
-        journal_counts,
-        report_analysis=report_analysis,
-        preferences=preferences,
-    )
+        summaries, eligible_journals, report_analysis=report_analysis, preferences=preferences)
     missing_source_lines = format_missing_source_section(missing_source_rows, skipped_summary_rows)
-    report_info_lines.insert(2, _material_counts_line(summaries))
-    if update_result:
-        stats.update(fetched_count=update_result.fetched_count, kept_count=update_result.kept_count,
-                     source_errors=update_result.error_count, capped_sources=list(update_result.capped_sources))
-        report_info_lines.insert(1, f"- 本轮抓取候选 {update_result.fetched_count} 篇，筛选去重保留 {update_result.kept_count} 篇，"
-                                 f"{len(update_result.capped_sources)} 个来源达到上限，{update_result.error_count} 个来源失败。")
+    sources = stats["source_status"]
+    if notes and sources.get("unknown") == len(rows):
+        template_text = template_text.replace(MATERIAL_NOTE, LEGACY_NOTE)
+        report_info_lines.insert(2, f"- 可用总结的材料：全文 0 篇，仅摘要 0 篇，其他或未知 {len(notes)} 篇。")
+    else:
+        report_info_lines.insert(2, _material_counts_line(sources))
+    if update_result or browser_results is not None:
+        add_update_diagnostics(report_info_lines, stats, update_result)
     if pending or any(s.science_status != "unknown" for s in summaries):
         located = stats["science_status"].get("quotes_located", 0)
         complete = stats["analysis_coverage"].get("complete", 0)
-        report_info_lines.insert(3, f"- 可用总结中，分析覆盖完整 {complete} 篇，已定位原文引文 {located} 篇。另有 {len(pending)} 篇待复核，未参与综合。")
+        report_info_lines.insert(3, f"- 已生成 {len(notes)} 篇笔记，其中分析覆盖完整 {complete} 篇，已定位原文引文 {located} 篇。")
+    extra = pending_section(pending, project)
+    if browser_results:
+        extra.extend(["", *browser_lines(browser_results, notes, stats)])
+    if not extra:
+        template_text = re.sub(r"{{\s*review_notes_block\s*}}\n*", "", template_text)
+    elif not re.search(r"{{\s*review_notes_block\s*}}", template_text):
+        heading = "### 未完成或未获取摘要/全文的文献"
+        template_text = template_text.replace(heading, "{{review_notes_block}}\n\n" + heading)
 
     markdown = render_report_template(
         template_text,
@@ -280,6 +258,7 @@ def build_report(
             "work_implications_block": join_report_lines(work_implications_lines),
             "theme_recommendations_block": join_report_lines(topic_lines),
             "journal_roundup_block": join_report_lines(journal_roundup_lines),
+            "review_notes_block": join_report_lines(extra),
             "missing_sources_block": join_report_lines(missing_source_lines),
             "generated_at": f"{datetime.utcnow().isoformat(timespec='seconds')} UTC",
         },
@@ -359,7 +338,9 @@ def render_report_tag_wordcloud(
 ) -> None:
     from PIL import Image, ImageDraw
 
-    width, height = REPORT_WORDCLOUD_WIDTH, REPORT_WORDCLOUD_HEIGHT
+    width = REPORT_WORDCLOUD_WIDTH
+    items = build_report_wordcloud_display_labels(frequencies)
+    placements, height = layout_report_wordcloud_items(items, width=width)
     image = Image.new("RGB", (width, height), "#FBFAF7")
     draw = ImageDraw.Draw(image)
     header_font = load_report_wordcloud_font(28)
@@ -367,8 +348,6 @@ def render_report_tag_wordcloud(
     draw.text((32, 20), "周报标签词云", fill="#173F5F", font=header_font)
     draw.text((32, 58), date_range_label, fill="#56667A", font=subheader_font)
     draw.line((28, 96, width - 28, 96), fill="#D9D6CF", width=2)
-    items = build_report_wordcloud_display_labels(frequencies)
-    placements = layout_report_wordcloud_items(draw, items, width=width, height=height, seed=seed)
     for label, count, font, x, y in placements:
         color = REPORT_WORDCLOUD_COLORS[(len(label) + count) % len(REPORT_WORDCLOUD_COLORS)]
         draw.text((x, y), label, fill=color, font=font)
@@ -407,112 +386,41 @@ def load_report_wordcloud_font(size: int):
     return ImageFont.load_default()
 
 
-def layout_report_wordcloud_items(
-    draw,
-    items: list[tuple[str, int, str]],
-    *,
-    width: int,
-    height: int,
-    seed: int,
-) -> list[tuple[str, int, object, int, int]]:
-    max_count = max(count for _, count, _ in items)
-    min_count = min(count for _, count, _ in items)
-    spread = max(max_count - min_count, 1)
-    cloud_top = 116
-    cloud_bottom = height - 28
-    available_width = width - 64
-    available_height = cloud_bottom - cloud_top
-    font_cache: dict[int, object] = {}
-
-    rows: list[list[tuple[str, int, object, int, int]]] = []
-    current_row: list[tuple[str, int, object, int, int]] = []
-    current_width = 0
-    current_height = 0
-    gap = 26
-    max_row_width = available_width
-
+def layout_report_wordcloud_items(items, *, width):
+    """Flow labels by measured ink bounds. Size the canvas to include every row."""
+    if not items:
+        return [], 116
+    counts = [count for _, count, _ in items]
+    low, high = min(counts), max(counts)
+    fonts, rows, row, used = {}, [], [], 0
+    gap, available = 30, width - 64
     for label, count, _ in items:
-        size = int(
-            REPORT_WORDCLOUD_MIN_FONT
-            + ((count - min_count) / spread) * (REPORT_WORDCLOUD_MAX_FONT - REPORT_WORDCLOUD_MIN_FONT)
-        )
-        font = font_cache.get(size)
-        if font is None:
-            font = load_report_wordcloud_font(size)
-            font_cache[size] = font
-        bbox = draw.textbbox((0, 0), label, font=font)
-        text_width = bbox[2] - bbox[0]
-        text_height = bbox[3] - bbox[1]
-        projected = text_width if not current_row else current_width + gap + text_width
-        if current_row and projected > max_row_width:
-            rows.append(current_row)
-            current_row = []
-            current_width = 0
-            current_height = 0
-        current_row.append((label, count, font, text_width, text_height))
-        current_width = text_width if len(current_row) == 1 else current_width + gap + text_width
-        current_height = max(current_height, text_height)
-    if current_row:
-        rows.append(current_row)
-
-    if not rows:
-        return []
-
-    row_heights = [max(item[4] for item in row) for row in rows]
-    total_height = sum(row_heights) + max(len(rows) - 1, 0) * 14
-    if total_height > available_height:
-        return fallback_grid_wordcloud_layout(draw, items, width=width, height=height)
-
-    placements: list[tuple[str, int, object, int, int]] = []
-    y = cloud_top + max((available_height - total_height) // 2, 0)
-    for row_index, row in enumerate(rows):
-        row_height = row_heights[row_index]
-        row_width = sum(item[3] for item in row) + max(len(row) - 1, 0) * gap
-        x = 32 + max((available_width - row_width) // 2, 0)
-        for label, count, font, text_width, text_height in row:
-            y_offset = (row_height - text_height) // 2
-            placements.append((label, count, font, x, y + y_offset))
-            x += text_width + gap
-        y += row_height + 14
-    return placements
-
-
-def fallback_grid_wordcloud_layout(
-    draw,
-    items: list[tuple[str, int, str]],
-    *,
-    width: int,
-    height: int,
-) -> list[tuple[str, int, object, int, int]]:
-    font_cache: dict[int, object] = {}
-    placements: list[tuple[str, int, object, int, int]] = []
-    columns = 4
-    left = 32
-    top = 116
-    available_width = width - 2 * left
-    column_width = max(available_width // columns, 1)
-    row_y = top
-    max_row_height = 0
-    col = 0
-    for label, count, _ in items:
-        size = REPORT_WORDCLOUD_MIN_FONT
-        font = font_cache.get(size)
-        if font is None:
-            font = load_report_wordcloud_font(size)
-            font_cache[size] = font
-        bbox = draw.textbbox((0, 0), label, font=font)
-        text_width = bbox[2] - bbox[0]
-        text_height = bbox[3] - bbox[1]
-        if col >= columns:
-            col = 0
-            row_y += max_row_height + 12
-            max_row_height = 0
-        x = left + col * column_width + max((column_width - text_width) // 2, 0)
-        y = row_y
-        placements.append((label, count, font, x, y))
-        max_row_height = max(max_row_height, text_height)
-        col += 1
-    return placements
+        weight = (count - low) / (high - low) if high != low else 0.5
+        size = round(REPORT_WORDCLOUD_MIN_FONT + weight * (REPORT_WORDCLOUD_MAX_FONT - REPORT_WORDCLOUD_MIN_FONT))
+        while True:
+            if size not in fonts:
+                fonts[size] = load_report_wordcloud_font(size)
+            font = fonts[size]
+            left, top, right, bottom = font.getbbox(label)
+            length = right - left
+            if length <= available or size == 1:
+                break
+            size = max(1, int(size * available / length))
+        if row and used + gap + length > available:
+            rows.append((row, used))
+            row, used = [], 0
+        used += length + (gap if row else 0)
+        row.append((label, count, font, left, top, length, bottom - top))
+    rows.append((row, used))
+    placements, y = [], 134
+    for row, used in rows:
+        height = max(item[-1] for item in row)
+        x = (width - used) // 2
+        for label, count, font, left, top, length, h in row:
+            placements.append((label, count, font, x - left, y + (height - h) // 2 - top))
+            x += length + gap
+        y += height + 24
+    return placements, y + 16
 
 
 def build_journal_counts(rows: list) -> list[tuple[str, int]]:
@@ -531,12 +439,14 @@ def build_report_info_section(
     summarized_count: int,
     missing_source_count: int,
     skipped_summary_count: int,
+    review_pending_count: int = 0,
 ) -> list[str]:
     start_date = report_date - timedelta(days=max(window_days - 1, 0))
+    review = f"已生成待复核 {review_pending_count} 篇，" if review_pending_count else ""
     lines = [
         f"- 调研时间：{start_date.isoformat()} 至 {report_date.isoformat()}。",
         (
-            f"- 窗口内共 {summarized_count + skipped_summary_count + missing_source_count} 篇，"
+            f"- 窗口内共 {summarized_count + review_pending_count + skipped_summary_count + missing_source_count} 篇，{review}"
             f"总结可用 {summarized_count} 篇，未完成 {skipped_summary_count + missing_source_count} 篇"
             f"（分析未完成 {skipped_summary_count} 篇，材料缺失 {missing_source_count} 篇）。"
         ),
@@ -552,9 +462,9 @@ def build_report_info_section(
     return lines
 
 
-def _material_counts_line(summaries):
-    sources = Counter("abstract" if "信息来源/仅摘要" in summary.tags else summary.source_status for summary in summaries)
-    return f"- 可用总结的材料：全文 {sources['full_text']} 篇，仅摘要 {sources['abstract']} 篇，其他或未知 {len(summaries) - sources['full_text'] - sources['abstract']} 篇。"
+def _material_counts_line(sources):
+    return (f"- 窗口内材料包括全文 {sources.get('full_text', 0)} 篇，仅摘要 {sources.get('abstract', 0)} 篇，"
+            f"缺失 {sources.get('missing', 0)} 篇，未知 {sources.get('unknown', 0)} 篇。")
 
 
 def build_overview_table_section(theme_buckets: list[ReportThemeBucket]) -> list[str]:
@@ -577,15 +487,14 @@ def build_objective_overview_section(
     journal_counts: list[tuple[str, int]],
     *,
     report_analysis: ReportAnalysis | None = None,
-    seen=None,
+    seen=None, partial=False,
 ) -> list[str]:
     if not summaries:
-        return ["- 本周暂无已生成单篇总结的论文，暂不形成客观概览。"]
+        return ["- 本周暂无可参与综合的单篇总结。"]
     top_themes = "、".join(f"{bucket.display}（{bucket.count}篇）" for bucket in theme_buckets[:4]) or "暂无明显聚集方向"
     top_journals = "、".join(f"{journal}（{count}篇）" for journal, count in journal_counts[:3]) or "暂无明显集中期刊"
-    lines = [
-        f"- 本周新论文主要分布在 {top_themes}，重点集中于 {top_journals}。"
-    ]
+    scope = f"本周纳入综合的 {len(summaries)} 篇论文" if partial else "本周新论文"
+    lines = [f"- {scope}主要分布在 {top_themes}，重点集中于 {top_journals}。"]
     budget = section_budget("overview")
     claims = report_analysis.evidence_sections.get("overview", []) if report_analysis else []
     chosen = select_claims(claims, budget)

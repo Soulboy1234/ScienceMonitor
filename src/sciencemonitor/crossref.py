@@ -37,6 +37,7 @@ class CrossrefClient:
             total = message.get('total-results')
             if len(page) < count or (total is not None and len(items) >= total):
                 break
+        self.received_count = len(items)
         self.limit_reached = len(items) == max_rows and (total is None or total > max_rows)
         return self._parse_items(source, items)
 

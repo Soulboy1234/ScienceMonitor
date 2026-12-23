@@ -22,6 +22,7 @@ from .harness_optimize import render_harness_optimize_summary, run_harness_optim
 from .maintenance import render_maintenance_summary, run_maintenance_cycle
 from .full_text_cli import add_fulltext_command, handle_fulltext
 from .pipeline import ScienceMonitor
+from .weekly_diagnostics import report_counts, source_messages
 from .real_case_eval import run_real_case_eval, run_real_case_fixture_eval
 from .real_case_outputs import real_complete, required_artifacts, render_real_case_eval_summary, render_real_case_fixture_summary
 from .source_audit import generate_source_audit
@@ -407,8 +408,8 @@ def _handle_update(args: argparse.Namespace, monitor: ScienceMonitor) -> int:
 
 
 def _update_status(result):
-    if result.capped_sources:
-        print("已达抓取上限，建议提高 --max-per-source 后补抓", *result.capped_sources)
+    for message in source_messages(getattr(result, "source_details", ())) or result.capped_sources:
+        print(message)
     if result.error_count:
         print(f"Encountered {result.error_count} source errors.")
         for error in result.errors[:10]:
@@ -423,6 +424,7 @@ def _handle_report(args: argparse.Namespace, monitor: ScienceMonitor) -> int:
         return 0
     report_path, stats = monitor.generate_windowed_report(report_date, window_days=args.window_days, reuse_existing_summaries=args.reuse_existing_summaries, upgrade_abstract_summaries=args.upgrade_abstract_summaries)
     print(f"Run: {stats.get('run_id', 'unknown')}")
+    print(report_counts(stats))
     print(f"Generated report {report_path} with {stats['paper_count']} papers across {stats['journal_count']} journals.")
     print(f"Article summaries were generated first under {article_summaries_root()}/ before the report.")
     return 0
@@ -462,6 +464,7 @@ def _handle_daily(args: argparse.Namespace, monitor: ScienceMonitor) -> int:
         print(f"Fetched {update_result.fetched_count} candidates and kept {update_result.kept_count}. Weekly report generation is disabled, so only updates/summaries were produced.")
     else:
         print(f"Fetched {update_result.fetched_count} candidates, kept {update_result.kept_count}, and wrote {report_path}.")
+        print(report_counts(stats))
         print(f"Report stats: papers={stats['paper_count']} journals={stats['journal_count']} highlights={stats['highlight_count']}")
         print(f"Article summaries were generated first under {article_summaries_root()}/ before the report.")
     return _update_status(update_result)

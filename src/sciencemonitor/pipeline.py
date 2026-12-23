@@ -5,7 +5,7 @@ from queue import Empty
 import re
 import time
 from .run_events import active_run, with_run_events, operation
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
@@ -29,8 +29,9 @@ from .crossref import CrossrefClient
 from .http import HTTPClient
 from .llm import AnalysisEngine
 from .models import Paper, SkippedArticleSummary, SourceConfig
-from .reporting import build_report, cleanup_unused_report_tag_wordclouds, write_report, pending_review
+from .reporting import build_report, cleanup_unused_report_tag_wordclouds, write_report
 from .weekly_chrome import WeeklyChrome
+from .weekly_diagnostics import source_error, source_messages
 from .storage import Storage
 from .output_guard import snapshot
 from .ollama_runtime import with_analysis_batch
@@ -60,6 +61,7 @@ class UpdateResult:
     error_count: int
     errors: list[str]
     capped_sources: tuple[str,...] = ()
+    source_details: list[dict] = field(default_factory=list)
 
 
 def _crossref_fetch_worker(
@@ -78,7 +80,7 @@ def _crossref_fetch_worker(
             until_date=date.fromisoformat(until_date_iso),
             max_rows=max_rows,
         )
-        queue.put(("ok", (papers, client.limit_reached)))
+        queue.put(("ok", (papers, client.limit_reached, client.received_count)))
     except Exception as exc:  # pragma: no cover - worker failure path is exercised via parent handling.
         queue.put(("error", f"{type(exc).__name__}: {exc}"))
 
@@ -121,7 +123,7 @@ class ScienceMonitor:
         kept: list[Paper] = []
         errors: list[str] = []
         sources = self._iter_sources(source_ids)
-        capped = []
+        capped, details = [], []
 
         def publish(stage, index=0, **updates):
             values = dict(stage=stage, source_total=len(sources), source_index=index, fetched_count=fetched_total, kept_count=len(kept))
@@ -132,20 +134,27 @@ class ScienceMonitor:
         if active_run():
             active_run().replace_work("fetch", {"fetch_source": len(sources)})
         for index, source in enumerate(sources, start=1):
-            publish("fetching", index, current_source=source.id)
+            info = dict(source_id=source.id, journal=source.journal_title, limit=max_per_source,
+                        received=0, parsed=0, retained=0, unique=0, capped=False, error="")
+            details.append(info)
+            publish("fetching", index, current_source=source.id, current_journal=source.journal_title)
             try:
                 with operation("fetch_source", source_id=source.id):
                     papers = self._fetch_recent_works(source, since_date, report_date, max_per_source)
             except Exception as exc:
-                errors.append(f"{source.id}: {exc}")
-                publish("fetching", index, last_error=str(exc), current_source=source.id)
+                info["error"] = source_error(exc)
+                errors.append(f"{source.id}: {info['error']}")
+                publish("fetching", index, last_error=info["error"], current_source=source.id,
+                        source_messages=source_messages(details))
                 continue
             if getattr(self, "_limit_reached", False):
                 capped.append(source.id)
+                info["capped"] = True
             fetched_total += len(papers)
-            kept.extend(self._collect_kept_papers_from_source(papers, source, hydrate))
-
-            publish("fetching", index, current_source=source.id)
+            retained = self._collect_kept_papers_from_source(papers, source, hydrate)
+            info.update(received=getattr(self, "_received_count", len(papers)), parsed=len(papers), retained=len(retained))
+            kept.extend(retained)
+            publish("fetching", index, current_source=source.id, source_messages=source_messages(details))
 
         # Deduplicate across sources by DOI first, then title/date.
         publish("deduplicating", len(sources))
@@ -153,13 +162,16 @@ class ScienceMonitor:
         kept_count = self.storage.upsert_papers(deduped)
         if kept_count != len(deduped):
             errors.append(f"有 {len(deduped)-kept_count} 条论文身份冲突，请检查 paper_conflicts。")
-        publish("update_complete", len(sources), error_count=len(errors), kept_count=kept_count)
+        for info in details:
+            info["unique"] = sum(p.source_id == info["source_id"] for p in deduped)
+        publish("update_complete", len(sources), error_count=len(errors), kept_count=kept_count,
+                source_details=details, source_messages=source_messages(details))
         return UpdateResult(
             fetched_count=fetched_total,
             kept_count=kept_count,
             report_date=report_date,
             error_count=len(errors),
-            errors=errors, capped_sources=tuple(capped),
+            errors=errors, capped_sources=tuple(capped), source_details=details,
         )
 
     def generate_report(self, report_date: date) -> tuple[Path, dict]:
@@ -213,10 +225,10 @@ class ScienceMonitor:
             window_days=window_days,
             analysis_engine=self.analysis_engine,
             root=self.root,
-            require_analysis=True, changes=changes, update_result=update_result,
+            require_analysis=True, changes=changes, update_result=update_result, browser_results=browser.results,
         )
         with operation("report_write"):
-            sync_summary_report_links([s for s in summary_results if not pending_review(s, self.analysis_engine)], report_path, root=self.root, changes=changes)
+            sync_summary_report_links(summary_results, report_path, root=self.root, changes=changes)
             write_report(report_root, report_date, markdown, project=self.root, changes=changes, originals=originals)
             markdown = report_path.read_text()
         cleanup_unused_report_tag_wordclouds(self.root)
@@ -494,6 +506,7 @@ class ScienceMonitor:
                 max_rows=max_rows,
             )
 
+            self._received_count = getattr(self.crossref, "received_count", len(papers))
             self._limit_reached = getattr(self.crossref, "limit_reached", len(papers) >= max_rows)
             return papers
 
@@ -516,7 +529,7 @@ class ScienceMonitor:
             status, payload = queue.get(timeout=self.crossref_fetch_timeout * ((max_rows+99)//100) + 5)
             if status != "ok":
                 raise RuntimeError(payload)
-            papers, self._limit_reached = payload
+            papers, self._limit_reached, self._received_count = payload
             return papers
         except Empty as exc:
             raise TimeoutError(f"{source.id} fetch worker timed out") from exc

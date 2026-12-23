@@ -119,12 +119,7 @@ def pending_review(summary, engine=None):
 
 
 def partition_summaries(items, engine):
-    from .models import SkippedArticleSummary
     available, pending = [], []
     for item in items:
-        if not pending_review(item, engine):
-            available.append(item)
-            continue
-        reason = "原文证据或分析覆盖尚需复核。" if pending_review(item) else "总结的模型来源不符或未核实。"
-        pending.append(SkippedArticleSummary(item.row, reason + "未参与周报综合。"))
+        (pending if pending_review(item, engine) else available).append(item)
     return available, pending

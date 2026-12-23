@@ -152,7 +152,8 @@ def test_review_status_survives_reuse_and_excludes_unverified_claims():
     item=replace(materials()[0],body="未核实的断言",**meta)
     markdown,stats=build_report(date(2026,12,7), [item])
     assert "未核实的断言" not in markdown
-    assert stats['paper_count']==stats['skipped_summary_count']==stats['review_pending_count']==1
+    assert stats['paper_count']==stats['generated_count']==stats['review_pending_count']==1
+    assert stats['skipped_summary_count']==0 and "已生成，待复核" in markdown
     assert stats['summarized_count']==0
 
 
