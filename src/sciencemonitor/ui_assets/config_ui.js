@@ -288,29 +288,88 @@
     panel.hidden = !rows.length;
     rows.forEach((text, index) => {
       const row = list.children[index] || list.appendChild(document.createElement("li"));
-      if (selector !== "[data-manual-pdfs]") {
-        if (row.textContent !== text) row.textContent = text;
-        return;
-      }
-      const name = [text.journal, text.title].join(" · ");
-      const url = String(text.url || "");
-      if (row.textContent === name + " · " + text.reason && (row.querySelector("a")?.getAttribute("href") || "") === url) return;
-      const title = document.createElement(url.startsWith("https://") ? "a" : "span");
-      if (title.tagName === "A") Object.assign(title, {href: url, target: "_blank", rel: "noopener noreferrer"});
-      title.textContent = name;
-      row.replaceChildren(title, " · " + text.reason);
+      if (row.textContent !== text) row.textContent = text;
     });
     while (list.children.length > rows.length) list.lastElementChild.remove();
   }
 
+  let inbox = null;
+  let matching = false;
+  let weeklyRun = "";
+
+  function manualPaperRow(paper, key) {
+    const row = document.createElement("li");
+    row.dataset.paper = key;
+    const title = document.createElement(/^https:\/\/[^\s?#]+$/i.test(paper.url) ? "a" : "span");
+    if (title.tagName === "A") Object.assign(title, { href: paper.url, target: "_blank", rel: "noopener noreferrer" });
+    title.textContent = [paper.journal, paper.title].filter(Boolean).join(" · ");
+    const detail = document.createElement("div");
+    const reason = document.createElement("p");
+    reason.textContent = [paper.doi, paper.reason].filter(Boolean).join(" · ");
+    detail.append(title, reason);
+    row.append(detail);
+    if (/^10\.1029\/[a-z0-9]+$/i.test(paper.doi || "")) {
+      const reader = document.createElement("a");
+      Object.assign(reader, { className: "pdf-reader", textContent: "打开 PDF", target: "_blank",
+        rel: "noopener noreferrer", href: "https://agupubs.onlinelibrary.wiley.com/doi/epdf/" + paper.doi.toUpperCase() });
+      reader.title = paper.title;
+      row.append(reader);
+    }
+    return row;
+  }
+
+  function renderManualPdfs(rows, total = rows.length) {
+    const panel = weeklyReportStatusRoot.querySelector("[data-manual-pdfs]");
+    if (!panel) return;
+    const list = panel.querySelector("ul");
+    const count = panel.querySelector("[data-inbox-count]");
+    const status = "待处理 " + rows.length + " 篇 · 已匹配 " + (total - rows.length) + " 篇";
+    if (count.textContent !== status) count.textContent = status;
+    panel.hidden = !total;
+    list.hidden = !rows.length;
+    const keys = rows.map(p => JSON.stringify([p.doi, p.title, p.journal, p.url, p.reason]));
+    // Remove only resolved or changed papers, retaining focus on the next reader link.
+    for (const row of Array.from(list.children)) {
+      if (!keys.includes(row.dataset.paper)) row.remove();
+    }
+    rows.forEach((paper, i) => {
+      if (list.children[i]?.dataset.paper !== keys[i]) {
+        list.insertBefore(manualPaperRow(paper, keys[i]), list.children[i] || null);
+      }
+    });
+    while (list.children.length > rows.length) list.lastElementChild.remove();
+  }
+
+  async function matchWeeklyPdfs(job, active) {
+    if (matching || !weeklyRun || active || !["success", "partial", "error"].includes(job.status)
+        || !weeklyReportStatusRoot?.closest(".view.active") || job.run_stats?.manual_pdfs?.length === 0) return;
+    matching = true;
+    const notice = weeklyReportStatusRoot.querySelector("[data-inbox-notice]");
+    try {
+      const response = await window.fetch(withToken("/match-weekly-pdfs"), {method: "POST", cache: "no-store"});
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (weeklyRun !== job.run_id || result.run_id !== weeklyRun || !Array.isArray(result.pending)) return;
+      inbox = result;
+      notice.hidden = true;
+      renderManualPdfs(result.pending, result.total);
+    } catch (_error) {
+      if (weeklyRun === job.run_id) notice.hidden = false;
+    } finally {
+      matching = false;
+    }
+  }
+
   function renderWeeklyReportStatus(reportJob) {
     if (!weeklyReportStatusRoot) return;
+    weeklyRun = reportJob?.run_id || "";
+    if (weeklyRun !== inbox?.run_id || reportJob?.status === "running") inbox = null;
     const list = weeklyReportStatusRoot.querySelector(".status-check-list");
     if (!list) return;
     if (!reportJob || Object.keys(reportJob).length === 0) {
       updateDiagnosticPanel("[data-host-diagnostics]", []);
       updateDiagnosticPanel("[data-fetch-diagnostics]", []);
-      updateDiagnosticPanel("[data-manual-pdfs]", []);
+      renderManualPdfs([]);
       list.innerHTML = '<div class="status-check-item" data-weekly-report-status-body><strong>未运行</strong><p>当前没有正在执行的周报任务。</p></div>';
       return;
     }
@@ -483,7 +542,7 @@
         ${operationContextHtml}${messageHtml}${metricGroupsHtml ? `<div class="status-metric-groups">${metricGroupsHtml}</div>` : ""}`;
       if (status.innerHTML !== markup) status.innerHTML = markup;
     }
-    updateDiagnosticPanel("[data-manual-pdfs]", counts.manual_pdfs || []);
+    renderManualPdfs(inbox?.pending || counts.manual_pdfs || [], inbox?.total);
     updateDiagnosticPanel("[data-host-diagnostics]", hostDetails);
     updateDiagnosticPanel("[data-fetch-diagnostics]", reportJob.source_messages || []);
     if (anchor && !anchor.hidden && scroller) scroller.scrollTop += anchor.getBoundingClientRect().top - previousTop;
@@ -669,6 +728,7 @@
         hideTokenTooltip();
       }
       refreshChangedResults(payload.latest_results || {});
+      await matchWeeklyPdfs(reportJob, Object.keys(activeTask).length > 0);
     } catch (_error) {
       // Ignore transient polling failures.
     }

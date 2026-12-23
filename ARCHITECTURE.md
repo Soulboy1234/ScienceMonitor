@@ -196,6 +196,8 @@
 
 每次 `generate_windowed_report` 都建立任务范围内的 `WeeklyChrome`。已有可用全文优先，`weekly_downloads.py` 按论文筛选本地 PDF。常规获取仍缺正文时，`publisher_browser.py` 为日常 Chrome 选择受信任的出版商链接，`wiley_tdm.py` 负责显式配置的 Wiley 订阅接口。每篇最多发起一次补取。下载与校验分开计数，`source_quality.py` 验证后才写入来源缓存。独立单篇、深读和 `fulltext` 无此任务上下文。
 
+本地面板的 `weekly_pdf_inbox.py` 在周报页空闲时通过认证的 POST 读取最近任务的 `manual_pdfs`。仅旧任务缺少该字段时，从同一运行的逐篇结果恢复摘要或缺材料的论文。用户逐篇点击 Wiley 阅读器，面板只在本地核验下载，按文件快照复用结果。成功后来源缓存供下次总结使用，面板独立更新剩余清单，历史事件、任务统计及周报不回写。
+
 Wiley TDM 显式环境变量优先，空值禁用，未设置时可从 macOS 钥匙串读取。状态页只检查条目。客户端只在准备请求合格 DOI 时读取并验证 UUID，只向初次 Wiley API 请求加入凭据。单篇无访问权限保留人工入口。明确的令牌拒绝或限流使该任务停止后续接口请求。
 
 可选的 `ui_assets/chrome_helper` 通过用户点击生成的标记绑定当前面板任务。已鉴权的轮询传递短期请求，助手仅处理当前任务的公开论文地址，文件保存在本机下载目录。Python 根据文件内容匹配论文。需要用户介入的事项单列为 `manual_pdfs`，站点冷却、暂时超时与科学审核各自独立。未取得合格全文时保留摘要。
@@ -210,7 +212,7 @@ analysis_capacity 在容量允许时直接使用全部可用正文，超预算�
 
 机器缺省值移至 config/defaults，静态配置说明与提示词移至 config/templates，动态控制、schema 和校验仍在 Python。summary_sources 负责来源转交；summary_coverage 保存正文哈希绑定字段和覆盖状态，回链更新不得删除笔记尾部。
 
-静态周报/深读/人工中转/模型设置表单布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
+侧栏、总览、运行检查和周报/深读/人工中转/模型设置的静态布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
 
 2026-11-19 后续复核修订：自动准入要求 scope=include，弱词 uncertain 不进入总结/周报，缺摘要可在更新补取后复判。report_evidence 对完整字段及每条引用执行等值校验；本地回退保留父字段。source_sections 提供保守区段和完整引用条目判定，analysis_capacity 分列科学证据/参考材料/失败覆盖并拒绝旧错误成功缓存。summary_work 只做本地规划，run_events 逐论文结清、匹配实际分桶历史，嵌套综合阶段不重复估时。
 

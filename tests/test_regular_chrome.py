@@ -218,3 +218,74 @@ def test_wiley_tdm_spacing_and_no_leakage(monkeypatch):
     with pytest.raises(wc.BrowserFailure, match="rate_limited"):
         service.fetch(DOI+"C", 2.)
     assert len(calls) == 2
+
+def manual_job():
+    paper = dict(doi=DOI, title=ROW["title"], journal="JGR", url=desktop.article_url(ROW), reason="403")
+    return dict(status="partial", run_id="a" * 32, run_stats={"manual_pdfs": [paper]})
+
+
+def test_live_inbox_matches_new_download_once_and_preserves_job(tmp_path, directory, monkeypatch):
+    from sciencemonitor.weekly_pdf_inbox import WeeklyPDFInbox
+    monkeypatch.setattr(wc.WeeklyChrome, "_download", lambda *a: pytest.fail("no network"))
+    job = manual_job()
+    inbox = WeeklyPDFInbox()
+    (directory / "old.pdf").write_bytes(pdf())
+    assert inbox.match(tmp_path, job)["pending"] == job["run_stats"]["manual_pdfs"]
+    saved = directory / "download.pdf"
+    saved.write_bytes(pdf("10.1029/wrong"))
+    assert inbox.match(tmp_path, job)["pending"]
+    saved.write_bytes(pdf()[:-50])
+    assert inbox.match(tmp_path, job)["pending"]
+    saved.write_bytes(pdf())
+    assert inbox.match(tmp_path, dict(job, status="running")) == {}
+    assert not load_article_source_cache(tmp_path, doi=DOI)
+    resolved = inbox.match(tmp_path, job)
+    assert resolved == dict(run_id=job["run_id"], total=1, pending=[])
+    assert job == manual_job() and saved.is_file()
+    cached = load_article_source_cache(tmp_path, doi=DOI)
+    assert cached["acquired_via"] == "inbox" and cached["identity_verified"]
+    assert not (tmp_path / "data/fulltext_attempts").exists()
+    monkeypatch.setattr(wc, "pdf_material", lambda *a, **kw: pytest.fail("already validated"))
+    assert inbox.match(tmp_path, job) == resolved
+    saved.unlink()
+    assert WeeklyPDFInbox().match(tmp_path, job) == resolved
+
+
+def test_live_inbox_conflicts_and_cache_failure_stay_pending(tmp_path, directory, monkeypatch):
+    from sciencemonitor.weekly_pdf_inbox import WeeklyPDFInbox
+    job = manual_job()
+    inbox = WeeklyPDFInbox()
+    (directory / (ROW["title"] + ".pdf")).write_bytes(pdf())
+    other = directory / "ScienceMonitor" / "another.pdf"
+    other.write_bytes(pdf(extra="Prior version"))
+    assert "多个版本" in inbox.match(tmp_path, job)["pending"][0]["reason"]
+    other.unlink()
+    with monkeypatch.context() as m:
+        def no_write(*args, **kwargs):
+            raise OSError("private path")
+        m.setattr(wc, "write_article_source_cache", no_write)
+        assert "缓存" in inbox.match(tmp_path, job)["pending"][0]["reason"]
+    assert not inbox.match(tmp_path, job)["pending"]
+    assert job == manual_job()
+
+
+def test_legacy_inbox_only_restores_last_unresolved_results(tmp_path, directory):
+    import json
+    from sciencemonitor.weekly_pdf_inbox import WeeklyPDFInbox
+    run = RunEvents(tmp_path)
+    job = dict(run_id=run.run_id, status="success", run_stats={})
+    run.path.parent.mkdir(parents=True, exist_ok=True)
+    def events(doi, source, run_id=run.run_id):
+        row = dict(run_id=run_id, paper_id=doi)
+        return [dict(row, operation="progress", summary_current_title=ROW["title"], summary_current_journal="JGR"),
+                dict(row, operation="paper_result", source=source)]
+    rows = events(DOI, "abstract") + events("10.1029/second", "abstract") + events("10.1029/second", "full_text")
+    rows += events("10.1029/foreign", "missing", "b" * 32) + events("not-a-doi", "abstract")
+    run.path.write_text("{invalid}\n" + "\n".join(map(json.dumps, rows)))
+    inbox = WeeklyPDFInbox()
+    result = inbox.match(tmp_path, job)
+    assert result["total"] == 1 and result["pending"][0]["doi"] == DOI
+    assert result["pending"][0]["url"] == desktop.article_url(ROW)
+    assert not inbox.match(tmp_path, dict(job, run_stats={"manual_pdfs": []}))["pending"]
+    assert not inbox.match(tmp_path, dict(job, run_id="../" + run.run_id))
+    assert "manual_pdfs" not in job["run_stats"]

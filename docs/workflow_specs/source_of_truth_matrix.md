@@ -37,7 +37,7 @@
 | 代码熵预算 | `config/maintenance_budget.json` + `src/sciencemonitor/entropy.py` | `docs/user_guides/maintenance_governance_runbook.md`、`docs/exec_plans/tech_debt_tracker.md` | 代码体量、超长函数和 import cycle 的预算以 `maintenance_budget.json` 为准；runbook 只解释如何使用 |
 | 全文获取、身份校验、缓存与失败重试 | `article_fetch.py` + `full_text_acquisition.py` + `full_text_discovery.py` + `article_source_cache.py` | `README.md`、`full_text_cli.py` | 不以下载成功代替全文验证；公开版本保留来源 URL；摘要笔记仅在后续生成任务中升级 |
 | 单篇总结最终 Markdown 展示结构 | `config/templates/article_summary_template.md` + `src/sciencemonitor/article_summaries.py` 的模板渲染器 | `docs/workflow_specs/article_summary_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 模板现在控制区块顺序和展示版式；代码继续提供字段内容、兼容修复和校验契约 |
-| 周报 PDF 补取 | `pipeline.py`、`weekly_chrome.py`、`weekly_downloads.py`、`publisher_browser.py`、`wiley_tdm.py`、`source_quality.py` | `config/sources.json`、`ui_assets/chrome_helper/`、`README.md` | 匹配本地文件，按授权使用日常 Chrome 或 Wiley TDM。保留限流与摘要回退。新增期刊需同步发布域、助手权限和入口测试。 |
+| 周报 PDF 补取 | `pipeline.py`、`weekly_chrome.py`、`weekly_downloads.py`、`weekly_pdf_inbox.py`、`publisher_browser.py`、`wiley_tdm.py`、`source_quality.py` | `config/sources.json`、`ui_assets/chrome_helper/`、`README.md` | 匹配本地文件，按授权使用日常 Chrome 或 Wiley TDM。用户逐篇打开订阅阅读器。面板根据原任务和已验证来源缓存更新待补清单，保留历史统计、限流与摘要回退。新增期刊需同步发布域、助手权限和入口测试。 |
 | Wiley TDM 凭据 | `wiley_tdm.py` | `scripts/configure_wiley_tdm.command`、`README.md` | 显式环境变量优先，空值禁用。未设置时仅 macOS 查询钥匙串。面板只显示配置状态，令牌不进入仓库配置与报告。 |
 | 周报笔记分组与诊断 | `summary_coverage.py`、`report_review_notes.py`、`weekly_diagnostics.py`、`run_events.py` | `config_ui_result_cards.py`、`ui_assets/config_ui.js` | 待复核保留链接、理由和词云资格。分析结论仅使用可用组。来源请求次数、受影响的论文数、下载和实际分析分别统计。 |
 | 周报最终 Markdown 展示结构 | `config/templates/daily_report_template.md` + `src/sciencemonitor/reporting.py` 的模板渲染器 | `docs/workflow_specs/daily_report_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 模板控制“周报信息 / 今日概览 / 文章推荐 / 主题推荐 / 各期刊主题汇总 / 其他”的正式结构；代码负责统计、主题聚类和块级内容生成 |
@@ -258,7 +258,7 @@
 - `summary_coverage.py` 的版本化注释保存来源/分析覆盖及绑定正文哈希的一句话和推荐字段；回链和重载必须保留。旧笔记无这些信息时为 unknown。`report_quality.py` 选择已有具体结论；`report_tags.py` 让周报标签审查使用当前条目对应的笔记。
 - `config/templates/project_config_template.md` 只控制配置面板 Markdown 的说明结构；`PROJECT_CONFIG.md` 仍是用户的日常配置入口。静态 prompt prose 在模板资产，Python 仍控制动态输入、schema、来源边界和验证；普通报告展示模板职责不变。
 
-静态周报/深读/人工中转/模型设置表单布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
+侧栏、总览、运行检查和周报/深读/人工中转/模型设置的静态布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
 
 2026-11-19 复核修订：范围准入以 `monitor_scope.py` 的 include 为条件；uncertain 分为 awaiting_abstract 与 no_domain_evidence_in_available_material，均不进入自动分析，更新时可补摘要复判。full 不构成领域证据，历史读取沿用相同判定并保留数据。`report_evidence.py` 持有完整字段证据契约和自动/人工共用校验，`report_quality.py` 的回退也保留完整父字段。`source_sections.py` 是容量模块的保守区段/引用结构识别器；`analysis_capacity.py` 负责科学/参考/失败覆盖及选择性缓存兼容。`summary_work.py` 仅基于本地笔记、开关、来源缓存、冷却和分析缓存规划操作，`run_events.py` 结清逐论文预留并聚合同 provider/model 的实际分桶样本，父操作含子调用耗时只计一次。
 

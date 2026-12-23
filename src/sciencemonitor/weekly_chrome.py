@@ -95,6 +95,14 @@ class WeeklyChrome:
         return replace(material, source_kind=kind, scientific_text=text, cache_path=path,
                        summary_text=packet, abstract_only=False, url=url, error="")
 
+    def import_inbox(self, row, material, files, initial):
+        raw = self.downloads.find(row, files=files, initial=initial)
+        if raw is None:
+            return False
+        self.via = "inbox"
+        self._validated(dict(row, source_id=row.get("source_id", "")), material, raw)
+        return True
+
     def upgrade(self, row, material, http, *, local_only=False):
         row = dict(row)
         source, doi = row.get("source_id"), row.get("doi") or ""

@@ -71,6 +71,36 @@ def test_progress_across_real_ui_polls(tmp_path):
         refresh(stage="fetching", current_source="jgr", current_journal="JGR", run_stats={}, source_messages=[])
         assert todo.is_hidden()
         assert panel.is_hidden() and "JGR" in page.locator(".status-operation-source").inner_text()
+        page.evaluate("""() => {
+          window.fetch = async (url, options) => {
+            if (!url.includes("/match-weekly-pdfs")) return new Response(JSON.stringify({ report_job: window.job }));
+            window.sent = options.method;
+            return new Response(JSON.stringify(window.queue));
+          };
+        }""")
+        paper["doi"] = "10.1029/2025ja012345"
+        run_id = "a" * 32
+        other = dict(paper, title="Another", doi="10.1038/test", url="https://doi.org/10.1038/test")
+        queue = dict(run_id=run_id, pending=[paper, other], total=2)
+        def check_queue(rows):
+            page.evaluate("q => { window.queue = q; }", dict(queue, pending=rows))
+            refresh(run_id=run_id, status="partial", run_stats={"manual_pdfs": [paper, other]})
+        check_queue([paper, other])
+        link = todo.get_by_role("link", name="打开 PDF")
+        link.wait_for(timeout=2000)
+        assert link.count() == 1
+        assert link.get_attribute("href") == "https://agupubs.onlinelibrary.wiley.com/doi/epdf/10.1029/2025JA012345"
+        assert link.get_attribute("rel") == "noopener noreferrer" and link.get_attribute("target") == "_blank"
+        assert page.evaluate("window.sent") == "POST"
+        todo.get_by_text("JGR · Another").focus()
+        check_queue([other])
+        assert todo.locator("li").count() == 1
+        assert todo.get_by_text("JGR · Another").evaluate("el => document.activeElement === el")
+        assert "待处理 1 篇" in todo.inner_text()
+        check_queue([])
+        assert "待处理 0 篇" in todo.inner_text() and not todo.locator("li").count()
+        refresh(run_id="b" * 32, run_stats={"manual_pdfs": [other]})
+        assert "Another" in todo.inner_text() and not errors
         browser.close()
 
 

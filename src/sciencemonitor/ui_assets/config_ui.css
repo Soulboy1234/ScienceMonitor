@@ -72,7 +72,17 @@ body { margin: 0; min-width: 0; overflow: hidden; font-family: -apple-system, Bl
 .weekly-pdf-help { display: grid; gap: 6px; padding: 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); }
 .weekly-pdf-help strong { color: var(--text); }
 .weekly-report-form-card .weekly-pdf-help p, [data-manual-pdfs] p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
-[data-manual-pdfs] li + li { margin-top: 8px; }
+[data-manual-pdfs].status-host-details { margin: 0 0 14px; }
+[data-manual-pdfs] h4 { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; padding-bottom: 6px; }
+[data-inbox-count] { color: #1d4ed8; font-size: 13px; font-variant-numeric: tabular-nums; }
+[data-manual-pdfs].status-host-details ul { list-style: none; max-height: 19rem; padding: 0 8px 0 0; }
+[data-manual-pdfs] li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; font-size: 13px; }
+[data-manual-pdfs] li + li { border-top: 1px solid var(--border); }
+[data-manual-pdfs] li > div { min-width: 0; }
+[data-manual-pdfs] li p { margin-top: 3px; }
+[data-manual-pdfs] .pdf-reader { flex: none; border: 1px solid #bfd3fb; border-radius: 8px; padding: 6px 11px; font-weight: 600; text-decoration: none; background: #eff6ff; }
+[data-manual-pdfs] .pdf-reader:hover { background: #dbeafe; }
+[data-manual-pdfs] [data-inbox-notice] { color: #b45309; }
 [data-manual-pdfs] a, .weekly-pdf-help a { color: #1d4ed8; text-underline-offset: 2px; }
 .weekly-report-form-card,
 .weekly-report-journals-card { min-width: 0; }

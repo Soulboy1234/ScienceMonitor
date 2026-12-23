@@ -14,9 +14,8 @@ from urllib.parse import parse_qs, urlencode, urlparse, unquote
 
 from .analysis_providers import AUTOMATIC_ANALYSIS_PROVIDERS
 from .local_ollama import validate_local_analysis
-from .chatgpt_web_manual import (
-    list_manual_requests,
-)
+from .weekly_pdf_inbox import WeeklyPDFInbox
+from .chatgpt_web_manual import list_manual_requests
 from .config import (
     article_index_root,
     article_summaries_root,
@@ -104,6 +103,8 @@ def _build_handler(project: Path, token: str):
     submit_lock = Lock()
 
     class ConfigUIHandler(BaseHTTPRequestHandler):
+        pdf_inbox = WeeklyPDFInbox()
+
         def do_GET(self) -> None:  # noqa: N802
             _handle_get_request(self, project, token)
 
@@ -247,6 +248,9 @@ def _handle_post_request(handler: BaseHTTPRequestHandler, project: Path, token: 
         return
     try:
         _guard_no_conflicting_ui_task(project, action)
+        if action == "/match-weekly-pdfs":
+            job = read_config_ui_runtime_state(project).get("report_job") or {}
+            return handler._send_json(handler.pdf_inbox.match(project, job))
         if action == "/shutdown-ui":
             payload = _render_shutdown_page(project)
             handler._send_html(payload)  # type: ignore[attr-defined]

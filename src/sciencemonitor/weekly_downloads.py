@@ -53,36 +53,40 @@ class WeeklyDownloads:
         self.directory = downloads()
         self.index = {}
 
-    def find(self, row, before=None):
+    def snapshot(self):
+        return dict(_files(self.directory)) | dict(_files(self.directory / "ScienceMonitor"))
+
+    def find(self, row, before=None, *, files=None, initial=None):
         candidates = set()
-        for folder in (self.directory / "ScienceMonitor", self.directory):
-            for path, stamp in _files(folder):
-                if folder == self.directory and before is None and not _name_matches(path, row):
+        files = self.snapshot() if files is None else files
+        for path, stamp in files.items():
+            if before is None and path.parent == self.directory and (initial is None or initial.get(path) == stamp):
+                if not _name_matches(path, row):
                     continue
-                if before is not None and before.get(path) == stamp:
+            if before is not None and before.get(path) == stamp:
+                continue
+            if not 0 < stamp[1] <= DEFAULT_MAX_RESPONSE_BYTES:
+                continue
+            if (path, stamp) not in self.index:
+                self.index[path, stamp] = _cover(path)
+            first, title = self.index[path, stamp]
+            if not first or not identity_matches(title + "\n" + first, row.get("doi"), row["title"]):
+                continue
+            try:
+                if path.is_symlink() or path.stat().st_mtime_ns != stamp[0] or not path.is_file():
                     continue
-                if not 0 < stamp[1] <= DEFAULT_MAX_RESPONSE_BYTES:
-                    continue
-                if (path, stamp) not in self.index:
-                    self.index[path, stamp] = _cover(path)
-                first, title = self.index[path, stamp]
-                if not first or not identity_matches(title + "\n" + first, row.get("doi"), row["title"]):
-                    continue
-                try:
-                    if path.is_symlink() or path.stat().st_mtime_ns != stamp[0] or not path.is_file():
-                        continue
-                    with path.open("rb") as stream:
-                        raw = stream.read(stamp[1] + 1)
-                    if len(raw) == stamp[1] and b"%%EOF" in raw[-2048:]:
-                        candidates.add(raw)
-                except OSError:
-                    continue
-                if len(candidates) > 1:
-                    raise BrowserFailure("multiple_versions")
+                with path.open("rb") as stream:
+                    raw = stream.read(stamp[1] + 1)
+                if len(raw) == stamp[1] and b"%%EOF" in raw[-2048:]:
+                    candidates.add(raw)
+            except OSError:
+                continue
+            if len(candidates) > 1:
+                raise BrowserFailure("multiple_versions")
         return next(iter(candidates), None)
 
     def fetch(self, row, link, seconds, helper=""):
-        before = dict(_files(self.directory)) | dict(_files(self.directory / 'ScienceMonitor'))
+        before = self.snapshot()
         deadline = time.monotonic() + seconds
         run = active_run()
         if helper:

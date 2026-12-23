@@ -78,8 +78,8 @@ def render_weekly_report_status_card(report_job: object) -> str:
             f"{metric_groups_html}"
             f"</div>"
         )
-    diagnostics = _render_source_failure_host_details(report_job if isinstance(report_job, dict) else {})
-    return _status_panel("weekly-report", "周报运行状态", body, diagnostics)
+    job = report_job if isinstance(report_job, dict) else {}
+    return _status_panel("weekly-report", "周报运行状态", body, _render_source_failure_host_details(job), _manual_pdfs(job))
 
 
 def render_deep_read_status_card(deep_read_job: object) -> str:
@@ -102,11 +102,12 @@ def render_deep_read_status_card(deep_read_job: object) -> str:
     return _status_panel("deep-read", "深度解读运行状态", body, "")
 
 
-def _status_panel(kind, title, body, diagnostics):
+def _status_panel(kind, title, body, diagnostics, before=""):
     return f"""
       <section class="panel span-12" data-{kind}-status-root data-ui-panel="{kind}-status">
         <div class="panel-header"><div><h3>{title}</h3></div></div>
         <div class="panel-body">
+          {before}
           <div class="status-check-list">{body}</div>
           {diagnostics}
         </div>
@@ -136,31 +137,29 @@ def _current_summary_label(report_job: dict) -> str:
     return title
 
 
-def _weekly_report_metric_groups(report_job: dict) -> list[dict[str, object]]:
+def _render_weekly_report_metric_groups(report_job: dict) -> str:
     run_stats = _report_run_stats(report_job)
     summary_success, summary_problem = _summary_metrics(report_job, run_stats["results"])
     material_success, material_problem = _material_metrics(run_stats["sources"], run_stats["coverage"])
     request_success, request_problem = _request_metrics(run_stats["actions"], run_stats["failures"])
-    groups: list[dict[str, object]] = []
-    _append_metric_group(groups, "任务概况", "任务身份、耗时和期刊来源处理进度。", _task_metrics(report_job))
-    _append_metric_group(groups, "采集与筛选", "候选元数据经过范围筛选后如何进入本轮周报。", _collection_metrics(report_job))
-    _append_split_metric_group(
-        groups, "单篇总结结果", "左右两侧合计为本轮论文结果；“分析未完成”是失败的子集。",
-        "成功输出", "复用、新建和更新是互斥的成功归属。", summary_success,
-        "失败与未完成", "失败和待处理是互斥结果；带“失败中”的项目不可再次相加。", summary_problem,
-    )
-    _append_split_metric_group(
-        groups, "材料来源与分析覆盖", "材料来源和分析覆盖是两个独立维度，请分别阅读，不要跨维度相加。",
-        "可用与完整", "左侧包含可用材料及正常完成的覆盖状态。", material_success,
-        "缺失与未完成", "右侧包含材料异常及未完成或未知的覆盖状态。", material_problem,
-    )
-    _append_metric_group(groups, "模型与本轮动作", "模型配置和本轮实际发生的高成本操作。", _model_metrics(report_job, run_stats["actions"]))
-    _append_split_metric_group(
-        groups, "来源请求结果与诊断", "实际请求等于正常访问加请求失败；冷却跳过没有发出请求，单独放在右侧。",
-        "正常访问", "左侧显示真正发出的请求及其中成功返回的部分。", request_success,
-        "失败与未发出", "右侧显示请求失败、失败原因和冷却跳过。", request_problem,
-    )
-    return groups
+    groups = []
+    groups.append(_metric_group("任务概况", "任务身份、耗时和期刊来源处理进度。", _task_metrics(report_job)))
+    groups.append(_metric_group("采集与筛选", "候选元数据经过范围筛选后如何进入本轮周报。", _collection_metrics(report_job)))
+    groups.append(_split_group("单篇总结结果", "左右两侧合计为本轮论文结果；“分析未完成”是失败的子集。",
+        ("成功输出", "复用、新建和更新是互斥的成功归属。", summary_success),
+        ("失败与未完成", "失败和待处理是互斥结果；带“失败中”的项目不可再次相加。", summary_problem),
+    ))
+    groups.append(_split_group("材料来源与分析覆盖", "材料来源和分析覆盖是两个独立维度，请分别阅读，不要跨维度相加。",
+        ("可用与完整", "左侧包含可用材料及正常完成的覆盖状态。", material_success),
+        ("缺失与未完成", "右侧包含材料异常及未完成或未知的覆盖状态。", material_problem),
+    ))
+    groups.append(_metric_group("模型与本轮动作", "模型配置和本轮实际发生的高成本操作。", _model_metrics(report_job, run_stats["actions"])))
+    groups.append(_split_group("来源请求结果与诊断", "实际请求等于正常访问加请求失败；冷却跳过没有发出请求，单独放在右侧。",
+        ("正常访问", "左侧显示真正发出的请求及其中成功返回的部分。", request_success),
+        ("失败与未发出", "右侧显示请求失败、失败原因和冷却跳过。", request_problem),
+    ))
+    body = "".join(groups)
+    return f'<div class="status-metric-groups">{body}</div>' if body else ""
 
 
 def _report_run_stats(report_job: dict) -> dict[str, dict]:
@@ -191,29 +190,22 @@ def _task_metrics(report_job: dict) -> list[tuple[str, str, str]]:
 
 
 def _collection_metrics(report_job: dict) -> list[tuple[str, str, str]]:
-    metrics: list[tuple[str, str, str]] = []
     values = (
         ("已抓取", "fetched_count", "各期刊返回的候选元数据数量，尚未经过最终范围筛选。"),
         ("已保留", "kept_count", "候选中通过范围、相关性和去重后写入数据库的论文数量。"),
         ("周报论文", "paper_count", "当前统计窗口最终进入周报清单的论文数量。"),
         ("期刊数", "journal_count", "当前周报清单实际覆盖的期刊数量。"),
     )
-    for label, key, help_text in values:
-        value = int(report_job.get(key, 0) or 0)
-        if value:
-            _append_metric(metrics, label, value, help_text)
-    return metrics
+    return [(label, str(n), help_text) for label, key, help_text in values
+            if (n := int(report_job.get(key, 0) or 0))]
 
 
 def _summary_metrics(report_job: dict, results: dict) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
     success: list[tuple[str, str, str]] = []
     problem: list[tuple[str, str, str]] = []
     if results:
-        reused = int(results.get("reused", 0) or 0)
-        created = int(results.get("created", 0) or 0)
-        updated = int(results.get("updated", 0) or 0)
-        failed = int(results.get("failed", 0) or 0)
-        pending = int(results.get("pending", 0) or 0)
+        reused, created, updated, failed, pending = (
+            int(results.get(k) or 0) for k in ('reused', 'created', 'updated', 'failed', 'pending'))
         _append_metric(success, "成功完成", reused + created + updated, "互斥结果中复用、新建和更新的总和。")
         _append_metric(success, "其中：复用", reused, "直接使用已有且仍有效的单篇总结，没有重新调用模型。")
         _append_metric(success, "其中：新建", created, "本轮首次生成并写入单篇总结的论文数量。")
@@ -238,10 +230,8 @@ def _material_metrics(sources: dict, coverage: dict) -> tuple[list[tuple[str, st
     success: list[tuple[str, str, str]] = []
     problem: list[tuple[str, str, str]] = []
     if sources:
-        full_text = int(sources.get("full_text", 0) or 0)
-        abstract = int(sources.get("abstract", 0) or 0)
-        missing = int(sources.get("missing", 0) or 0)
-        unknown_source = int(sources.get("unknown", 0) or 0)
+        full_text, abstract, missing, unknown_source = (
+            int(sources.get(k) or 0) for k in ('full_text', 'abstract', 'missing', 'unknown'))
         _append_metric(success, "材料可用", full_text + abstract, "全文和仅摘要的总和；两者是材料来源的互斥分项。")
         _append_metric(success, "其中：全文", full_text, "找到并使用了通过正文质量检查的全文材料。")
         _append_metric(success, "其中：仅摘要", abstract, "没有可用全文，本轮只依据摘要生成或复用总结。")
@@ -321,74 +311,33 @@ def _append_metric(metrics: list[tuple[str, str, str]], label: str, value: objec
     metrics.append((label, str(value), help_text))
 
 
-def _append_metric_group(
-    groups: list[dict[str, object]],
-    title: str,
-    description: str,
-    metrics: list[tuple[str, str, str]],
-) -> None:
-    if metrics:
-        groups.append({"title": title, "description": description, "metrics": metrics})
+def _metric_section(title, description, body):
+    return (f'<section class="status-metric-group"><div class="status-metric-group-heading">'
+            f'<h4>{html.escape(title)}</h4><p>{html.escape(description)}</p></div>{body}</section>')
 
 
-def _append_split_metric_group(
-    groups: list[dict[str, object]],
-    title: str,
-    description: str,
-    left_title: str,
-    left_description: str,
-    left_metrics: list[tuple[str, str, str]],
-    right_title: str,
-    right_description: str,
-    right_metrics: list[tuple[str, str, str]],
-) -> None:
-    columns = [
-        {"title": left_title, "description": left_description, "tone": "success", "metrics": left_metrics},
-        {"title": right_title, "description": right_description, "tone": "problem", "metrics": right_metrics},
-    ]
-    if any(column["metrics"] for column in columns):
-        groups.append({"title": title, "description": description, "columns": columns})
-
-
-def _render_weekly_report_metric_groups(report_job: dict) -> str:
-    sections: list[str] = []
-    for group in _weekly_report_metric_groups(report_job):
-        columns = group.get("columns")
-        if isinstance(columns, list):
-            content_html = '<div class="status-metric-columns">' + "".join(
-                '<div class="status-metric-column '
-                + html.escape(str(column.get("tone", "")))
-                + '"><div class="status-metric-column-heading"><h5>'
-                + html.escape(str(column.get("title", "")))
-                + "</h5><p>"
-                + html.escape(str(column.get("description", "")))
-                + '</p></div><div class="status-metric-grid">'
-                + _render_status_metrics(column.get("metrics", []))
-                + "</div></div>"
-                for column in columns if isinstance(column, dict)
-            ) + "</div>"
-        else:
-            content_html = '<div class="status-metric-grid">' + _render_status_metrics(group.get("metrics", [])) + "</div>"
-        sections.append(
-            '<section class="status-metric-group">'
-            f'<div class="status-metric-group-heading"><h4>{html.escape(str(group["title"]))}</h4>'
-            f'<p>{html.escape(str(group["description"]))}</p></div>'
-            f"{content_html}"
-            "</section>"
-        )
-    return f'<div class="status-metric-groups">{"".join(sections)}</div>' if sections else ""
-
-
-def _render_status_metrics(metrics: object) -> str:
-    if not isinstance(metrics, list):
-        return ""
-    return "".join(
-        '<div class="status-metric">'
-        f'<div class="status-metric-head"><span>{html.escape(label)}</span><strong>{html.escape(value)}</strong></div>'
-        f'<p>{html.escape(help_text)}</p>'
-        "</div>"
+def _metric_grid(metrics):
+    cells = "".join(
+        f'<div class="status-metric"><div class="status-metric-head"><span>{html.escape(label)}</span>'
+        f'<strong>{html.escape(value)}</strong></div><p>{html.escape(help_text)}</p></div>'
         for label, value, help_text in metrics
     )
+    return f'<div class="status-metric-grid">{cells}</div>'
+
+
+def _metric_group(title, description, metrics):
+    return _metric_section(title, description, _metric_grid(metrics)) if metrics else ""
+
+
+def _split_group(title, description, left, right):
+    if not (left[2] or right[2]):
+        return ""
+    columns = "".join(
+        f'<div class="status-metric-column {tone}"><div class="status-metric-column-heading">'
+        f'<h5>{html.escape(heading)}</h5><p>{html.escape(detail)}</p></div>{_metric_grid(metrics)}</div>'
+        for tone, (heading, detail, metrics) in (("success", left), ("problem", right))
+    )
+    return _metric_section(title, description, f'<div class="status-metric-columns">{columns}</div>')
 
 
 def _render_source_failure_host_details(report_job: dict) -> str:
@@ -411,22 +360,31 @@ def _render_source_failure_host_details(report_job: dict) -> str:
     for host, reasons in browser.items():
         detail = " / ".join(f"{key} {n} 篇" for key, n in reasons.items())
         items.append(f"<li>全文补取 · {html.escape(host)} · {html.escape(detail)}</li>")
+    fetch = [f"<li>{html.escape(str(message))}</li>" for message in report_job.get("source_messages") or []]
+    return (
+        f'<section class="status-host-details" data-host-diagnostics{"" if items else " hidden"}>'
+        '<h4>按主机查看失败与跳过诊断</h4><ul tabindex="0" aria-label="按主机查看失败与跳过诊断">' + "".join(items) + "</ul></section>"
+        f'<section class="status-host-details" data-fetch-diagnostics{"" if fetch else " hidden"}>'
+        '<h4>期刊抓取上限与异常</h4><ul tabindex="0" aria-label="期刊抓取上限与异常">' + "".join(fetch) + "</ul></section>"
+    )
+
+
+def _manual_pdfs(job):
+    run_stats = job.get("run_stats") if isinstance(job.get("run_stats"), dict) else {}
     manual = []
-    for paper in run_stats.get("manual_pdfs", []):
+    for paper in run_stats.get("manual_pdfs") or []:
         name = html.escape(f"{paper['journal']} · {paper['title']}")
         url = html.escape(paper["url"])
         if url.startswith("https://"):
             name = f'<a target="_blank" rel="noopener noreferrer" href="{url}">{name}</a>'
         manual.append(f"<li>{name} · {html.escape(paper['reason'])}</li>")
-    fetch = [f"<li>{html.escape(str(message))}</li>" for message in report_job.get("source_messages") or []]
     return (
         f'<section class="status-host-details" data-manual-pdfs{"" if manual else " hidden"}>'
-        '<h4>需要手动处理的全文</h4><p>点击标题在出版商页面查看。保存后再生成周报，勾选「尝试升级摘要总结」。</p>'
+        '<h4>需要手动处理的全文 <span data-inbox-count aria-live="polite"></span></h4>'
+        '<p>逐篇点「打开 PDF」或标题，保存到下载目录。任务结束后自动核验，匹配成功的论文会移出清单。'
+        '下次生成时勾选「尝试升级摘要总结」即可使用全文。</p>'
+        '<p data-inbox-notice hidden>暂时无法检查下载目录，稍后自动重试。</p>'
         '<ul tabindex="0" aria-label="需要手动处理的全文">' + "".join(manual) + "</ul></section>"
-        f'<section class="status-host-details" data-host-diagnostics{"" if items else " hidden"}>'
-        '<h4>按主机查看失败与跳过诊断</h4><ul tabindex="0" aria-label="按主机查看失败与跳过诊断">' + "".join(items) + "</ul></section>"
-        f'<section class="status-host-details" data-fetch-diagnostics{"" if fetch else " hidden"}>'
-        '<h4>期刊抓取上限与异常</h4><ul tabindex="0" aria-label="期刊抓取上限与异常">' + "".join(fetch) + "</ul></section>"
     )
 
 
@@ -478,23 +436,11 @@ def _optional_status_line(label: str, value: str, *, mono: bool = False) -> str:
 def _render_file_summary(project: Path, path: Path, *, ui_token: str = "") -> str:
     if not path.exists():
         return f'<p class="muted">文件不存在：<code>{html.escape(str(path))}</code></p>'
-    if path.suffix.lower() == ".md":
-        return _render_markdown_file_summary(project, path, ui_token=ui_token)
     link = _render_file_link(path, label=path.name, new_tab=True, ui_token=ui_token)
-    relative_hint = _render_relative_hint(project, path)
-    return f'<div class="result-block"><div class="result-path">{link}</div><div class="muted">{relative_hint}</div></div>'
-
-
-def _render_markdown_file_summary(project: Path, path: Path, *, ui_token: str = "") -> str:
-    link = _render_file_link(path, label=path.name, new_tab=True, ui_token=ui_token)
-    relative_hint = _render_relative_hint(project, path)
-    rendered = render_obsidian_markdown_file(path)
-    return f"""
-      <div class="result-block">
-        <div class="result-path">{link}</div>
-        <div class="muted">{relative_hint}</div>
-        <article class="markdown-render">{rendered}</article>
-      </div>"""
+    relative_hint = html.escape(_render_relative_hint(project, path))
+    article = f'<article class="markdown-render">{render_obsidian_markdown_file(path)}</article>' if path.suffix.lower() == ".md" else ""
+    return (f'<div class="result-block"><div class="result-path">{link}</div>'
+            f'<div class="muted">{relative_hint}</div>{article}</div>')
 
 
 def _render_relative_hint(project: Path, path: Path) -> str:

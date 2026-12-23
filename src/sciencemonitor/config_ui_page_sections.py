@@ -29,26 +29,14 @@ def render_sidebar(project: Path, runtime: dict, analysis: dict, paths: dict, do
             f'<span class="nav-label">{html.escape(label)}</span>'
             f"</a>"
         )
-    return f"""
-    <aside class="sidebar">
-      <div class="brand">
-        <h1>ScienceMonitor <span class="brand-version">{html.escape(current_version)}</span></h1>
-      </div>
-      <div class="sidebar-group">
-        <div class="sidebar-title">主导航</div>
-        <div class="nav-list">
-          {''.join(nav_html)}
-        </div>
-      </div>
-      <div class="sidebar-bottom-stack">
-        {runtime_panel}
-        <div class="sidebar-footer">
-          <p class="footer-line"><strong>当前 provider</strong><br>{html.escape(provider)}</p>
-          <p class="footer-line"><strong>面板地址</strong><br><span class="mono">{html.escape(ui_url)}</span></p>
-          <p class="footer-line"><strong>实际输出目录</strong><br><span class="mono">{html.escape(effective_output or "-")}</span></p>
-        </div>
-      </div>
-    </aside>"""
+    return render_inline_asset("render_sidebar.html", {
+        "slot_0": html.escape(current_version),
+        "slot_1": ''.join(nav_html),
+        "slot_2": runtime_panel,
+        "slot_3": html.escape(provider),
+        "slot_4": html.escape(ui_url),
+        "slot_5": html.escape(effective_output or "-"),
+    })
 
 
 def _render_sidebar_runtime_panel(ui_state: dict, manual_pending: int) -> str:
@@ -97,35 +85,18 @@ def render_runtime_checks_panel(project: Path, doctor: dict, ui_state: dict, *, 
         "failed": "maintenance-check 未通过",
         "unknown": "尚未找到 maintenance-check 报告",
     }.get(maintenance_overall, "尚未找到 maintenance-check 报告")
-    code_check_lines = []
-    if maintenance.get("doctor"):
-        code_check_lines.append(f"doctor={maintenance['doctor']}")
-    if maintenance.get("pytest"):
-        code_check_lines.append(f"pytest={maintenance['pytest']}")
-    if maintenance.get("harness"):
-        code_check_lines.append(f"harness={maintenance['harness']}")
-    if maintenance.get("entropy"):
-        code_check_lines.append(f"entropy={maintenance['entropy']}")
+    code_check_lines = [f"{key}={maintenance[key]}" for key in ("doctor", "pytest", "harness", "entropy")
+                        if maintenance.get(key)]
     code_check_text = maintenance_summary
     if maintenance_overall != "ok" and code_check_lines:
         code_check_text = f"{maintenance_summary}（{' / '.join(code_check_lines)}）"
-    return f"""
-      <section class="panel">
-        <div class="panel-header">
-          <div><h3>运行状态检查</h3></div>
-        </div>
-        <div class="panel-body">
-          <div class="status-check-list compact">
-            <div class="status-check-row {'error' if warnings else 'ok'}">
-              <div class="status-check-main"><strong>环境检查：</strong><span>{html.escape(environment_text)}</span></div>
-            </div>
-            <div class="status-check-row {'ok' if maintenance_overall == 'ok' else ''}">
-              <div class="status-check-main"><strong>代码维护检查：</strong><span>{html.escape(code_check_text)}</span></div>
-              {f'<div class="status-check-actions">{maintenance_link}</div>' if maintenance_link else ''}
-            </div>
-          </div>
-        </div>
-      </section>"""
+    return render_inline_asset("render_runtime_checks_panel.html", {
+        "slot_0": 'error' if warnings else 'ok',
+        "slot_1": html.escape(environment_text),
+        "slot_2": 'ok' if maintenance_overall == 'ok' else '',
+        "slot_3": html.escape(code_check_text),
+        "slot_4": f'<div class="status-check-actions">{maintenance_link}</div>' if maintenance_link else '',
+    })
 
 
 def render_overview_view(
@@ -146,32 +117,15 @@ def render_overview_view(
     provider = html.escape(_display_provider_label(str(analysis.get("provider", "codex_local") or "codex_local")))
     model_name = _current_model_label(analysis)
     token_usage_html = _render_token_usage(ui_state)
-    return f"""
-      <section class="view active" data-view="overview">
-        {_render_run_stats_card(status, counts)}
-        <div class="section-grid fixed-layout overview-top-grid">
-          <div class="card span-12">
-            <h4>LLM 状态</h4>
-            <div class="info-lines">
-              <div class="info-line"><strong>当前 provider</strong><span>{provider}</span></div>
-              <div class="info-line"><strong>当前模型</strong><span>{model_name}</span></div>
-              <div class="info-line"><strong>Token 使用</strong><div data-token-usage-root>{token_usage_html}</div></div>
-              <div class="info-line"><strong>人工中转</strong><span>等待响应 {int(provider_status.get("chatgpt_web_manual_pending", 0) or 0)} 个</span></div>
-            </div>
-          </div>
-        </div>
-        {render_runtime_checks_panel(project, doctor, ui_state, ui_token=ui_token)}
-        <div class="section-grid fixed-layout">
-          <div class="card span-12">
-            <h4>运行环境</h4>
-            <div class="info-lines">
-              <div class="info-line"><strong>Python</strong><span class="mono">{current_python}</span></div>
-              <div class="info-line"><strong>环境自检</strong><span class="mono">./scripts/run_science_monitor.sh doctor</span></div>
-              <div class="info-line"><strong>维护入口</strong><span class="mono">maintenance-check / harness-check</span></div>
-            </div>
-          </div>
-        </div>
-      </section>"""
+    return render_inline_asset("render_overview_view.html", {
+        "slot_0": _render_run_stats_card(status, counts),
+        "slot_1": provider,
+        "slot_2": model_name,
+        "slot_3": token_usage_html,
+        "slot_4": int(provider_status.get("chatgpt_web_manual_pending", 0) or 0),
+        "slot_5": render_runtime_checks_panel(project, doctor, ui_state, ui_token=ui_token),
+        "slot_6": current_python,
+    })
 
 
 def render_weekly_report_view(project: Path, runtime: dict, status: dict[str, str], ui_state: dict, *, ui_token: str = "") -> str:

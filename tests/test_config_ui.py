@@ -406,6 +406,18 @@ class ConfigUITest(unittest.TestCase):
                 with urlopen(base_url + "/ui-status?token=secret-token") as response:
                     payload = json.loads(response.read().decode("utf-8"))
                 self.assertIn("report_job", payload)
+                inbox = base_url + "/match-weekly-pdfs"
+                with self.assertRaises(HTTPError) as denied:
+                    urlopen(Request(inbox, method="POST"))
+                self.assertEqual(denied.exception.code, 403)
+                run_id = "1" * 32
+                set_weekly_report_job_state(root, dict(run_id=run_id, status="running", run_stats={"manual_pdfs": []}))
+                with self.assertRaises(HTTPError) as busy:
+                    urlopen(Request(inbox + "?token=secret-token", method="POST"))
+                self.assertEqual(busy.exception.code, 400)
+                set_weekly_report_job_state(root, {"status": "success"})
+                with urlopen(Request(inbox + "?token=secret-token", method="POST")) as response:
+                    self.assertEqual(json.load(response), dict(run_id=run_id, pending=[], total=0))
                 local_href = base_url + "/local-file?" + urlencode({"path": str(report_path), "token": "secret-token"})
                 with urlopen(local_href) as response:
                     self.assertIn("# report", response.read().decode("utf-8"))

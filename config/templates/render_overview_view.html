@@ -1,0 +1,26 @@
+
+      <section class="view active" data-view="overview">
+        {{slot_0}}
+        <div class="section-grid fixed-layout overview-top-grid">
+          <div class="card span-12">
+            <h4>LLM 状态</h4>
+            <div class="info-lines">
+              <div class="info-line"><strong>当前 provider</strong><span>{{slot_1}}</span></div>
+              <div class="info-line"><strong>当前模型</strong><span>{{slot_2}}</span></div>
+              <div class="info-line"><strong>Token 使用</strong><div data-token-usage-root>{{slot_3}}</div></div>
+              <div class="info-line"><strong>人工中转</strong><span>等待响应 {{slot_4}} 个</span></div>
+            </div>
+          </div>
+        </div>
+        {{slot_5}}
+        <div class="section-grid fixed-layout">
+          <div class="card span-12">
+            <h4>运行环境</h4>
+            <div class="info-lines">
+              <div class="info-line"><strong>Python</strong><span class="mono">{{slot_6}}</span></div>
+              <div class="info-line"><strong>环境自检</strong><span class="mono">./scripts/run_science_monitor.sh doctor</span></div>
+              <div class="info-line"><strong>维护入口</strong><span class="mono">maintenance-check / harness-check</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
