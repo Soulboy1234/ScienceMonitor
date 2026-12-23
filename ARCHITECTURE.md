@@ -194,7 +194,11 @@
 `full_text_cli.py` 的 fulltext 命令只补取项目来源缓存。`article_summaries.py` 在用户再次运行总结/周报时检查摘要级笔记是否可升级；补取失败继续复用旧笔记。成功升级改变 LLM 来源类型和文本签名，避免复用摘要级分析缓存。
 
 
+每次 `generate_windowed_report` 都建立任务范围内的 `WeeklyChrome`。单篇来源解析在常规途径缺少可校验正文时才请求该实例，且每篇只尝试一次。专用配置由 `chrome_profile.py` 在用户应用数据目录管理，`publisher_browser.py` 负责受限导航和下载，`source_quality.py` 和来源缓存复用既有 PDF 校验。未授权、限流或下载失败时保留摘要。独立单篇和深读无此浏览器上下文。
+
 ## 8. 周报证据、运行事件与容量边界
+
+`summary_coverage.partition_summaries` 保留两组笔记。可用组进入证据选择。待复核组由 `report_review_notes.py` 校验来源记录并输出单独清单。两组共同提供回链和词云标签。失败和材料缺失另计。`weekly_diagnostics.py` 将抓取条数、来源限制、浏览器校验和实际分析结果分别写入报告。
 
 范围判定统一于 `monitor_scope.py`，细分分类继续由 topics 管理。周报通过 `report_evidence.py` 的稳定论文 ID、原始总结片段和逐条 claims 取证；旧编号防线仍在 report_references。期刊集合与主题集合分开校验，report_batches 在容量不足时分批取证。首版使用摘录式结论，科学真实性仍受单篇材料与人工抽查约束。
 

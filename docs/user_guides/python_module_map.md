@@ -272,6 +272,8 @@
 
 - `article_source_cache.py`：全文缓存读写，保留原缓存键兼容性。
 - `full_text_discovery.py`：OpenAlex、Semantic Scholar 和 arXiv 公开副本定位。
+- `chrome_profile.py`、`publisher_browser.py` 和 `weekly_chrome.py` 管理周报专用会话、出版网站导航和 PDF 校验入库。
+- `report_review_notes.py` 与 `weekly_diagnostics.py` 负责待复核清单、来源和补取诊断。
 - `full_text_acquisition.py`：身份校验、PDF/HTML 提取、限额、失败冷却及摘要升级判断。
 - `full_text_cli.py`：只补取来源、不写输出笔记的 fulltext 命令。
 
