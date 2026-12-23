@@ -8,7 +8,10 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    # The installer tests use macOS tools and the UI fixtures expect China local time.
+    runs-on: macos-15
+    env:
+      TZ: Asia/Shanghai
 
     steps:
       - name: Checkout
