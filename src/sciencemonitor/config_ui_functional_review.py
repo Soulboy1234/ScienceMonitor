@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import project_root
-from .config_ui_review import _sample_rendered_html
+from .config_ui_review import _sample_rendered_html, evaluate_ui_check
 
 
 @dataclass(frozen=True)
@@ -41,53 +41,11 @@ def run_config_ui_functional_review(root: Path | None = None) -> ConfigUIFunctio
 
 
 def _snapshot_ui_state(page) -> dict[str, object]:
-    return page.evaluate(
-        """
-        () => {
-          const activeView = document.querySelector('.view.active');
-          const activeNav = document.querySelector('.nav-link.active');
-          const main = document.querySelector('.main');
-          const title = document.querySelector('[data-current-title]');
-          const hasFormalLink = !!document.querySelector('[data-tag-governance-link="formal"]');
-          const hasPendingLink = !!document.querySelector('[data-tag-governance-link="pending"]');
-          const hasPromoteButton = !!document.querySelector('[data-tag-action="promote-pending"]');
-          const hasDeepReadFolderForm = !!document.querySelector('form[action="/run-deep-read-folder"]');
-          const hasDeepReadFolderButton = !!document.querySelector('[data-task-trigger="deep-read-folder"]');
-          return {
-            active_view: activeView ? activeView.getAttribute('data-view') : '',
-            active_nav: activeNav ? activeNav.getAttribute('data-nav-target') : '',
-            title: title ? title.textContent.trim() : '',
-            scroll_top: main ? main.scrollTop : -1,
-            has_formal_link: hasFormalLink,
-            has_pending_link: hasPendingLink,
-            has_promote_button: hasPromoteButton,
-            has_deep_read_folder_form: hasDeepReadFolderForm,
-            has_deep_read_folder_button: hasDeepReadFolderButton,
-          };
-        }
-        """
-    )
+    return evaluate_ui_check(page, "snapshot")
 
 
 def _provider_visibility_state(page) -> dict[str, bool]:
-    return page.evaluate(
-        """
-        () => {
-          const visible = (value) => {
-            const node = document.querySelector(`[data-provider-only="${value}"]`);
-            if (!node) return false;
-            const style = window.getComputedStyle(node);
-            return style.display !== 'none' && !node.hasAttribute('hidden');
-          };
-          return {
-            codex_visible: visible('codex_local'),
-            openai_visible: visible('openai_api'),
-            openrouter_visible: visible('openrouter_api'),
-            ollama_visible: visible('ollama_api'),
-          };
-        }
-        """
-    )
+    return evaluate_ui_check(page, "provider")
 
 
 def render_config_ui_functional_review_summary(report: ConfigUIFunctionalReviewReport) -> str:
@@ -174,12 +132,7 @@ def _evaluate_functional_states(states: dict[str, dict[str, object]]) -> list[Co
     if not deep_read["has_deep_read_folder_button"]:
         issues.append(ConfigUIFunctionalReviewIssue("deep_read_folder_button", "深度解读页缺少“开始批量深度解读”按钮。"))
     if deep_read["scroll_top"] > 4:
-        issues.append(
-            ConfigUIFunctionalReviewIssue(
-                "deep_read_scroll_reset",
-                f"切换到深度解读后主内容区未回到顶部，scrollTop={deep_read['scroll_top']:.1f}px。",
-            )
-        )
+        issues.append(ConfigUIFunctionalReviewIssue("deep_read_scroll_reset", f"切换到深度解读后主内容区未回到顶部，scrollTop={deep_read['scroll_top']:.1f}px。"))
     if settings["title"] != "设置":
         issues.append(ConfigUIFunctionalReviewIssue("settings_title", f"设置页标题异常：{settings['title']}"))
     if settings["active_view"] != "settings":

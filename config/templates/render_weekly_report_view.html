@@ -22,7 +22,10 @@
               </div>
               <div class="actions">
                 <button type="submit" title="根据当前参数执行周报流程。" data-task-trigger="weekly-report">开始生成周报</button>
+                <button type="submit" class="secondary" formnovalidate formaction="{{slot_14}}">打开专用 Chrome 登录</button>
+                <button type="submit" class="secondary" name="finish_login" value="1" formnovalidate formaction="{{slot_14}}">结束登录并关窗</button>
               </div>
+              <p class="muted">常规获取未找到全文时，周报会自动用专用 Chrome 尝试下载 PDF。首次使用或登录过期时，请先在专用窗口完成机构登录，再点「结束登录并关窗」。日常 Chrome 不受影响。</p>
             </div>
           </form>
           <div class="card span-3 card-fill weekly-report-journals-card" data-ui-panel="weekly-report-journals">

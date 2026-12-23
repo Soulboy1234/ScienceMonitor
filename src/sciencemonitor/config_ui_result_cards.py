@@ -63,20 +63,22 @@ def render_weekly_report_status_card(report_job: object) -> str:
         message = str(report_job.get("message", "") or "暂无状态信息。")
         step = str(report_job.get("step", "") or "处理中")
         metric_groups_html = _render_weekly_report_metric_groups(report_job)
-        current_source = str(report_job.get("current_source", "") or "") if str(report_job.get("stage", "") or "") == "fetching" else ""
+        current_source = str(report_job.get("current_journal") or report_job.get("current_source") or "") if str(report_job.get("stage", "") or "") == "fetching" else ""
         operation_context_html = _render_weekly_operation_context(current_source, message)
         message_html = "" if current_source else f'<p class="status-message">{html.escape(message)}</p>'
-        current_summary_html = _optional_status_line("当前单篇", _current_summary_label(report_job))
+        current = _current_summary_label(report_job)
+        if current:
+            message_html = (f'<p class="status-message status-current-paper"><span>{html.escape(message)}</span>'
+                            f'<span>当前单篇：{html.escape(current)}</span></p>')
         body = (
             f'<div class="{status_class}" data-weekly-report-status-body>'
             f'<strong class="status-step">{html.escape(step)}</strong>'
             f"{operation_context_html}"
             f"{message_html}"
             f"{metric_groups_html}"
-            f"{current_summary_html}"
-            f"{_render_source_failure_host_details(report_job)}"
             f"</div>"
         )
+    diagnostics = _render_source_failure_host_details(report_job if isinstance(report_job, dict) else {})
     return f"""
       <section class="panel span-12" data-weekly-report-status-root data-ui-panel="weekly-report-status">
         <div class="panel-header">
@@ -86,6 +88,7 @@ def render_weekly_report_status_card(report_job: object) -> str:
           <div class="status-check-list">
             {body}
           </div>
+          {diagnostics}
         </div>
       </section>"""
 
@@ -143,6 +146,8 @@ def _deep_read_status_class(deep_read_job: dict) -> str:
 
 
 def _current_summary_label(report_job: dict) -> str:
+    if report_job.get("stage") not in (None, "", "summary_generation") or report_job.get("status") not in (None, "", "running"):
+        return ""
     title = str(report_job.get("summary_current_title", "") or "")
     journal = str(report_job.get("summary_current_journal", "") or "")
     if journal and title.startswith(f"{journal} · "):
@@ -246,6 +251,8 @@ def _summary_metrics(report_job: dict, results: dict) -> tuple[list[tuple[str, s
         completed = int(report_job.get("summary_completed", 0) or 0)
         if total:
             _append_metric(problem, "待处理", max(0, total - completed), "尚未到达最终处理结果的论文数量。")
+    if review := int(report_job.get("review_pending_count", 0) or 0):
+        _append_metric(success, "其中：已生成待复核", review, "已写成笔记并单独列出，暂不参与综合。")
     skipped = int(report_job.get("summary_skipped", 0) or 0)
     if skipped:
         _append_metric(problem, "失败中：分析未完成", skipped, "已有可分析材料，但单篇模型分析或校验未成功完成；它是“失败”的子集。")
@@ -412,8 +419,6 @@ def _render_status_metrics(metrics: object) -> str:
 def _render_source_failure_host_details(report_job: dict) -> str:
     run_stats = report_job.get("run_stats") if isinstance(report_job.get("run_stats"), dict) else {}
     hosts = run_stats.get("source_failures_by_host") if isinstance(run_stats.get("source_failures_by_host"), dict) else {}
-    if not hosts:
-        return ""
     labels = {
         "rate_limited": "限流", "access_denied": "访问被拒绝", "skipped_cooldown": "冷却跳过",
         "timeout": "超时", "no_open_copy": "无公开副本", "invalid_document": "文档不匹配",
@@ -424,10 +429,20 @@ def _render_source_failure_host_details(report_job: dict) -> str:
         if not isinstance(reasons, dict):
             continue
         detail = " / ".join(f'{labels.get(str(key), str(key))} {value}' for key, value in reasons.items())
-        items.append(f"<li><span class=\"mono\">{html.escape(str(host))}</span>：{html.escape(detail)}</li>")
-    if not items:
-        return ""
-    return '<details class="status-host-details"><summary>按主机查看失败与跳过诊断</summary><ul>' + "".join(items) + "</ul></details>"
+        affected = run_stats.get("affected_by_host", {}).get(host)
+        suffix = f" · 涉及 {int(affected)} 篇" if affected else ""
+        items.append(f'<li><span class="mono">{html.escape(str(host))}</span>：{html.escape(detail)}{suffix}</li>')
+    browser = run_stats.get("browser_by_host") or {}
+    for host, reasons in browser.items():
+        detail = " / ".join(f"{key} {n} 篇" for key, n in reasons.items())
+        items.append(f"<li>Chrome · {html.escape(host)} · {html.escape(detail)}</li>")
+    fetch = [f"<li>{html.escape(str(message))}</li>" for message in report_job.get("source_messages") or []]
+    return (
+        f'<section class="status-host-details" data-host-diagnostics{"" if items else " hidden"}>'
+        '<h4>按主机查看失败与跳过诊断</h4><ul tabindex="0" aria-label="按主机查看失败与跳过诊断">' + "".join(items) + "</ul></section>"
+        f'<section class="status-host-details" data-fetch-diagnostics{"" if fetch else " hidden"}>'
+        '<h4>期刊抓取上限与异常</h4><ul tabindex="0" aria-label="期刊抓取上限与异常">' + "".join(fetch) + "</ul></section>"
+    )
 
 
 def _render_weekly_operation_context(current_source: str, message: str) -> str:

@@ -114,30 +114,23 @@ def _build_handler(project: Path, token: str):
         def log_message(self, format: str, *args) -> None:  # noqa: A003
             return
 
-        def _send_html(self, payload: str, status: HTTPStatus = HTTPStatus.OK) -> None:
+        def _send_content(self, payload, status, mime):
             encoded = payload.encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
-
-        def _send_json(self, payload: dict, status: HTTPStatus = HTTPStatus.OK) -> None:
-            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Type", mime + "; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)
 
+        def _send_html(self, payload: str, status: HTTPStatus = HTTPStatus.OK) -> None:
+            self._send_content(payload, status, "text/html")
+
+        def _send_json(self, payload: dict, status: HTTPStatus = HTTPStatus.OK) -> None:
+            self._send_content(json.dumps(payload, ensure_ascii=False), status, "application/json")
+
         def _send_text(self, payload: str, status: HTTPStatus = HTTPStatus.OK) -> None:
-            encoded = payload.encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Length", str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
+            self._send_content(payload, status, "text/plain")
 
         def _send_local_file(self, parsed) -> None:
             _serve_local_file(self, project, parsed)
@@ -286,6 +279,9 @@ def _handle_post_request(handler: BaseHTTPRequestHandler, project: Path, token: 
             params = start_fulltext(project, _text_field(form, "doi"))
         elif action == "/cancel-fulltext":
             params = cancel_fulltext(project, _text_field(form, "run_id"))
+        elif action == "/weekly-chrome-login":
+            from .chrome_profile import open_login
+            params = open_login(close=_text_field(form, "finish_login") == "1")
         elif action == "/run-report":
             params = _start_report_action(project, form)
         elif action == "/run-deep-read":
@@ -322,6 +318,7 @@ def _redirect_fragment_for_action(action: str) -> str:
         "/run-fulltext": "diagnostics",
         "/cancel-fulltext": "diagnostics",
         "/run-report": "weekly-report",
+        "/weekly-chrome-login": "weekly-report",
         "/run-deep-read": "deep-read",
         "/run-deep-read-folder": "deep-read",
         "/manual-llm-create": "manual-llm",

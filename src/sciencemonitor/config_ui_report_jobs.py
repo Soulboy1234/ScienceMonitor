@@ -36,7 +36,9 @@ def start_report_action(project: Path, params: dict[str, Any]) -> dict[str, str]
             "window_days": int(params["window_days"]),
             **dict.fromkeys(("fetched_count kept_count paper_count journal_count source_index source_total summary_total summary_completed summary_current_index summary_token_samples summary_skipped").split(), 0),
             **dict.fromkeys(("summary_current_title summary_provider summary_model summary_reasoning_effort").split(), ""),
-            "summary_avg_tokens": None,
+            "summary_avg_tokens": None, "summary_current_journal": "", "review_pending_count": 0,
+            "stage": "starting", "run_stats": {}, "source_details": [], "source_messages": [],
+            "current_source": "", "current_journal": "", "last_error": "", "summarized_count": 0, "missing_source_count": 0,
             "elapsed_seconds": 0.0,
             "estimated_total_seconds": None, "eta": {"remaining_seconds": None, "confidence": "estimating"},
             "report_path": "",
@@ -83,8 +85,12 @@ def execute_report_action(
                 upgrade_abstract_summaries=params.get("upgrade_abstract_summaries"),
             )
             message = f"本次更新获取 {update_result.fetched_count} 条候选，保留 {update_result.kept_count} 篇。"
-            if update_result.error_count:
-                message += f" 元数据更新有 {update_result.error_count} 个期刊源报错。"
+            details = getattr(update_result, "source_details", [])
+            errors = sum(bool(d["error"]) for d in details) if details else update_result.error_count
+            if errors:
+                message += f" 元数据更新有 {errors} 个期刊源报错。"
+            if update_result.error_count > errors:
+                message += " 另有论文身份冲突，请核对入库记录。"
         else:
             _emit_report_progress(
                 progress_callback,
@@ -105,11 +111,14 @@ def execute_report_action(
         total = int(stats.get("paper_count", 0))
         skipped = int(stats.get("skipped_summary_count", 0))
         missing = int(stats.get("missing_source_count", 0))
-        available = int(stats.get("summarized_count", max(0, total - skipped - missing)))
+        review = int(stats.get("review_pending_count", 0))
+        available = int(stats.get("summarized_count", max(0, total - skipped - missing - review)))
         fallbacks = int(stats.get("report_batch_fallbacks", 0))
         limited = int(stats.get("report_selection_limits", 0))
         title = "周报已生成（有缺项）" if skipped or missing else "周报生成完成"
         message += f" 已处理 {total}/{total} 篇，总结可用 {available} 篇，未完成 {skipped + missing} 篇。"
+        if review:
+            message += f" 另有 {review} 篇已生成待复核，笔记链接见周报。"
         if fallbacks:
             message += f" 周报证据选择有 {fallbacks} 处回退。"
         if limited:
@@ -118,6 +127,7 @@ def execute_report_action(
             "kind": "ok",
             "title": title,
             "summarized_count": str(available),
+            "review_pending_count": str(review),
             "missing_source_count": str(missing),
             "report_batch_fallbacks": str(fallbacks),
             "message": message,
@@ -160,11 +170,13 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
         estimated_total = _estimate_total_seconds(elapsed_seconds, stage, source_index, source_total)
         message = str(state_values.get("message", "") or "")
         if "message" not in updates:
-            operation_label = {"source_acquisition": "补取论文来源", "model_analysis": "模型分析", "cache_lookup": "查询分析缓存", "note_write": "校验并写入笔记", "report_synthesis": "综合周报", "index_sync": "同步索引"}.get(str(updates.get("operation", "")), _report_step_label(stage))
+            operation_label = {"browser_pdf": "通过专用 Chrome 补取 PDF", "source_acquisition": "补取论文来源", "model_analysis": "模型分析", "cache_lookup": "查询分析缓存", "note_write": "校验并写入笔记", "report_synthesis": "综合周报", "index_sync": "同步索引"}.get(str(updates.get("operation", "")), _report_step_label(stage))
             message = f"正在{operation_label}。" if updates.get("operation_status") == "started" else f"{operation_label}：{updates.get('operation_status', '处理中')}。"
         current_source = str(state_values.get("current_source", "") or "")
-        if stage not in {"fetching"}:
-            current_source = ""
+        if stage != "summary_generation":
+            updates.update(summary_current_title="", summary_current_journal="")
+        if stage != "fetching":
+            current_source = updates["current_journal"] = ""
         guarded_state(
             project,
             {
@@ -219,6 +231,8 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
             "status": "partial" if int(result.get("skipped_summary_count", 0)) + int(result.get("missing_source_count", 0)) else "success",
             "step": str(result.get("title") or "已完成"),
             "summarized_count": int(result.get("summarized_count", 0)),
+            "review_pending_count": int(result.get("review_pending_count", 0)),
+            "summary_current_title": "", "summary_current_journal": "",
             "missing_source_count": int(result.get("missing_source_count", 0)),
             "report_batch_fallbacks": int(result.get("report_batch_fallbacks", 0)),
             "message": str(result.get("message", "") or ""),

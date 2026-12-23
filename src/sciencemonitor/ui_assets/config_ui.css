@@ -192,9 +192,12 @@ code { background: #eef2ff; padding: 2px 6px; border-radius: 6px; word-break: br
 .status-metric p,
 .status-check-item.ok .status-metric p,
 .status-check-item.error .status-metric p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
-.status-host-details { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; color: var(--text); }
-.status-host-details summary { cursor: pointer; font-size: 13px; font-weight: 600; }
-.status-host-details ul { margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.status-current-paper { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; }
+.status-current-paper span:first-child { font-weight: 600; color: var(--success-text); }
+.status-current-paper span:last-child { flex: 1 1 270px; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.status-host-details { margin-top: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; color: var(--text); overflow-wrap: anywhere; }
+.status-host-details h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.status-host-details ul { max-height: 15rem; overflow-y: auto; overscroll-behavior: contain; margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .subpanel { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); min-width: 0; }
 .subpanel-title { font-size: 13px; font-weight: 700; margin-bottom: 10px; }
 .file-preview { margin: 0; padding: 14px; border-radius: 14px; background: var(--panel-muted); border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; max-height: 420px; overflow: auto; }

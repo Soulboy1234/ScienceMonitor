@@ -184,6 +184,7 @@ def render_weekly_report_view(project: Path, runtime: dict, status: dict[str, st
     ) or '<p class="muted">当前没有期刊配置。</p>'
     return render_inline_asset('render_weekly_report_view.html', {
         'slot_0': html.escape(_post_action('/run-report', ui_token)),
+        'slot_14': html.escape(_post_action('/weekly-chrome-login', ui_token)),
         'slot_1': _token_input(ui_token),
         'slot_2': render_summary_upgrade_option(runtime, _checkbox),
         'slot_3': _date_input("report_date", date.today().isoformat(), "报告日期", "这是本次周报的目标日期。程序会把它当作统计锚点，决定向前回看哪些文献；改到更早的日期，生成的周报会回到更早的观察窗口。"),

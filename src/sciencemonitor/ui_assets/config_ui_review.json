@@ -1,0 +1,245 @@
+{
+  "sample": {
+    "runtime": {
+      "features": {
+        "weekly_report_enabled": true
+      },
+      "cli_defaults": {
+        "daily_days_back": 7,
+        "daily_max_per_source": 20,
+        "report_window_days": 7
+      },
+      "deep_read": {
+        "search_full_text_when_pdf_missing": true,
+        "pdf_page_limit": 0
+      }
+    },
+    "analysis": {
+      "provider": "openrouter_api",
+      "article_summaries": {
+        "reasoning_effort": "medium"
+      },
+      "report": {
+        "reasoning_effort": "medium"
+      },
+      "deep_reads": {
+        "reasoning_effort": "high"
+      },
+      "codex_local": {
+        "model": "",
+        "sandbox": "read-only",
+        "timeout_seconds": 180
+      },
+      "openai_api": {
+        "model": "gpt-5-mini",
+        "base_url": "https://api.openai.com/v1/responses",
+        "api_key_env": "SCIENCEMONITOR_OPENAI_API_KEY",
+        "api_key": "",
+        "timeout_seconds": 120
+      },
+      "openrouter_api": {
+        "model": "openai/gpt-5-mini",
+        "base_url": "https://openrouter.ai/api/v1/chat/completions",
+        "api_key_env": "SCIENCEMONITOR_OPENROUTER_API_KEY",
+        "api_key": "",
+        "site_url": "https://example.com",
+        "app_name": "ScienceMonitor",
+        "timeout_seconds": 120
+      }
+    },
+    "paths": {
+      "output_root": "out",
+      "local_output_root": "/tmp/private-vault",
+      "effective_output_root": "/tmp/private-vault",
+      "local_paths_config": "/tmp/project/config/local.paths.json"
+    },
+    "doctor": {
+      "warnings": [],
+      "current_python": "/tmp/python",
+      "provider_status": {
+        "provider": "openrouter_api",
+        "chatgpt_web_manual_pending": 1,
+        "chatgpt_web_manual_ready": 2
+      }
+    },
+    "status": {},
+    "manual_requests": [
+      {
+        "request_id": "deep_read_internal_id",
+        "display_label": "【待导入】Li（2026）- JGR.SP - 示例论文",
+        "status": "pending",
+        "request_kind": "deep_read",
+        "title": "示例论文",
+        "response_filename": "sample.json"
+      }
+    ],
+    "ui_state": {
+      "counts": {
+        "article_summaries": 1,
+        "deep_reads": 2,
+        "reports": 3,
+        "manual_files": 4
+      },
+      "journal_groups": [
+        {
+          "label": "核心监测",
+          "items": [
+            "JGR.SP",
+            "SW"
+          ]
+        }
+      ],
+      "token_usage": "今天 0（0次） / 本周 902,594（2次） / 本月 902,594（2次）",
+      "token_usage_periods": {
+        "today": {
+          "label": "今天",
+          "tokens": 0,
+          "runs": 0
+        },
+        "week": {
+          "label": "本周",
+          "tokens": 902594,
+          "runs": 2
+        },
+        "month": {
+          "label": "本月",
+          "tokens": 902594,
+          "runs": 2
+        }
+      },
+      "token_usage_chart": {
+        "max_tokens": 463894,
+        "providers": [
+          {
+            "key": "codex_local",
+            "label": "Codex 本地",
+            "color": "#d9482b"
+          }
+        ]
+      },
+      "report_job": {
+        "status": "running",
+        "step": "抓取与筛选文章",
+        "message": "正在抓取最新论文。",
+        "elapsed_seconds": 15.0,
+        "estimated_total_seconds": 42.0,
+        "fetched_count": 8,
+        "kept_count": 3,
+        "source_index": 2,
+        "source_total": 6,
+        "current_source": "jgr_space_physics",
+        "stage": "fetching",
+        "current_journal": "JGR: Space Physics"
+      },
+      "active_task": {
+        "kind": "weekly_report",
+        "label": "周报任务",
+        "step": "抓取与筛选文章",
+        "message": "正在抓取最新论文。",
+        "status": "running"
+      },
+      "maintenance_status": {
+        "overall": "ok",
+        "doctor": "ok",
+        "pytest": "ok",
+        "harness": "ok",
+        "entropy": "ok"
+      }
+    }
+  },
+  "checks": {
+    "missing_fragment": [
+      "data-view=\"overview\"",
+      "data-view=\"weekly-report\"",
+      "data-view=\"deep-read\"",
+      "data-view=\"manual-llm\"",
+      "data-view=\"settings\"",
+      "data-nav-target=\"overview\"",
+      "data-nav-target=\"weekly-report\"",
+      "data-nav-target=\"deep-read\"",
+      "data-nav-target=\"manual-llm\"",
+      "data-nav-target=\"settings\"",
+      "data-provider-select",
+      "data-provider-only=\"codex_local\"",
+      "data-provider-only=\"openai_api\"",
+      "data-provider-only=\"openrouter_api\"",
+      "data-provider-only=\"ollama_api\"",
+      "data-token-usage-root",
+      "data-token-chart-frame",
+      "data-token-chart-tooltip",
+      "data-weekly-report-status-root",
+      "data-task-trigger=\"weekly-report\"",
+      "data-task-trigger=\"deep-read\"",
+      "data-task-trigger=\"deep-read-folder\"",
+      "data-task-trigger=\"manual-create\"",
+      "data-task-trigger=\"manual-import\"",
+      "action=\"/run-deep-read-folder",
+      "action=\"/manual-llm-import-upload",
+      "data-tag-governance-link=\"formal\"",
+      "data-tag-governance-link=\"pending\"",
+      "data-tag-action=\"promote-pending\"",
+      "data-ui-panel=\"provider-settings\"",
+      "data-ui-panel=\"path-settings\"",
+      "data-ui-panel=\"tag-management\"",
+      "data-ui-panel=\"deep-read-single\"",
+      "data-ui-panel=\"deep-read-folder\"",
+      "data-ui-panel=\"manual-create\"",
+      "data-ui-panel=\"manual-import\"",
+      "markdown-render",
+      "data-tooltip=",
+      "form-stack",
+      "token-chart-column",
+      "token-chart-axis-y-ticks",
+      "token-chart-axis-y",
+      "token-chart-axis-x",
+      "token-chart-axis-labels",
+      "data-host-diagnostics",
+      "data-fetch-diagnostics",
+      "formaction=\"/weekly-chrome-login",
+      "name=\"finish_login\""
+    ],
+    "forbidden_fragment": [
+      "class=\"nav-meta\"",
+      "value=\"chatgpt_web_manual\"",
+      "<h4>输出路径</h4>",
+      "deep_read_internal_id",
+      "周报模式"
+    ],
+    "missing_css_fragment": [
+      ".span-9",
+      ".span-3",
+      ".form-stack",
+      ".weekly-report-grid",
+      ".weekly-report-form-card",
+      ".weekly-report-journals-card",
+      ".status-check-row",
+      ".token-chart-days",
+      ".token-chart-axis-y",
+      ".token-chart-grid",
+      ".token-chart-tooltip",
+      ".token-provider-codex_local",
+      "@media (max-width: 1100px)",
+      ".status-host-details"
+    ],
+    "missing_js_fragment": [
+      "const mainEl = document.querySelector(\".main\");",
+      "mainEl.scrollTo({ top: 0, left: 0, behavior: \"auto\" });",
+      "const weeklyReportStatusRoot = document.querySelector(\"[data-weekly-report-status-root]\");",
+      "const activeTaskTextRoot = document.querySelector(\"[data-active-task-text]\");",
+      "const activeTaskDetailRoot = document.querySelector(\"[data-active-task-detail]\");",
+      "const tokenUsageRoot = document.querySelector(\"[data-token-usage-root]\");",
+      "const uiToken = (document.querySelector('meta[name=\"sciencemonitor-ui-token\"]') || {}).content || \"\";",
+      "button.disabled = hasRunningTask;",
+      "window.fetch(withToken(\"/ui-status\"), { cache: \"no-store\" })",
+      "window.fetch(withToken(`/latest-result?kind=${encodeURIComponent(kind)}`), { cache: \"no-store\" })",
+      "tokenUsageRoot.innerHTML = payload.token_usage_html;",
+      "function handleTokenChartPointer(event) {",
+      "tokenUsageRoot.addEventListener(\"pointermove\", handleTokenChartPointer);",
+      "refreshChangedResults(payload.latest_results || {});",
+      "function updateDiagnosticPanel("
+    ],
+    "forbidden_js_fragment": [
+      "window.location.reload()"
+    ]
+  }
+}

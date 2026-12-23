@@ -58,6 +58,9 @@ def cancel_fulltext(project, run_id):
 def _source_view(record):
     requests = record.get("requests", [])
     services = [f"{r.get('host', '')} · {r.get('reason_code') or 'OK'}" for r in requests if isinstance(r, dict)]
+    if browser := record.get("browser"):
+        from .weekly_chrome import BROWSER_REASONS
+        services.append(f"Chrome · {browser.get('host', '')} · {BROWSER_REASONS.get(browser.get('reason'), '原因未知')}")
     return dict(title=record.get("title", ""), status=record.get("status", ""),
                 reason=record.get("reason_code", ""), services=list(dict.fromkeys(services)),
                 elapsed_ms=record.get("elapsed_ms"), retry=record.get("next_retry_at"))
@@ -117,6 +120,7 @@ def paper_diagnostics(project):
 def _guard_no_conflicting_ui_task(project: Path, action: str) -> None:
     guarded_actions = {
         "/run-report",
+        "/weekly-chrome-login",
         "/run-fulltext",
         "/run-deep-read",
         "/run-deep-read-folder",

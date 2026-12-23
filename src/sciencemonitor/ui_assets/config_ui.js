@@ -281,11 +281,25 @@
       </section>`;
   }
 
+  function updateDiagnosticPanel(selector, rows) {
+    const panel = weeklyReportStatusRoot.querySelector(selector);
+    if (!panel) return;
+    const list = panel.querySelector("ul");
+    panel.hidden = !rows.length;
+    rows.forEach((text, index) => {
+      const row = list.children[index] || list.appendChild(document.createElement("li"));
+      if (row.textContent !== text) row.textContent = text;
+    });
+    while (list.children.length > rows.length) list.lastElementChild.remove();
+  }
+
   function renderWeeklyReportStatus(reportJob) {
     if (!weeklyReportStatusRoot) return;
     const list = weeklyReportStatusRoot.querySelector(".status-check-list");
     if (!list) return;
     if (!reportJob || Object.keys(reportJob).length === 0) {
+      updateDiagnosticPanel("[data-host-diagnostics]", []);
+      updateDiagnosticPanel("[data-fetch-diagnostics]", []);
       list.innerHTML = '<div class="status-check-item" data-weekly-report-status-body><strong>未运行</strong><p>当前没有正在执行的周报任务。</p></div>';
       return;
     }
@@ -330,6 +344,7 @@
     } else if (Number(reportJob.summary_total || 0) > 0) {
       summaryProblemMetrics.push(statusMetric("待处理", Math.max(0, Number(reportJob.summary_total || 0) - Number(reportJob.summary_completed || 0)), "尚未到达最终处理结果的论文数量。"));
     }
+    if (Number(reportJob.review_pending_count || 0) > 0) summarySuccessMetrics.push(statusMetric("其中：已生成待复核", reportJob.review_pending_count, "已写成笔记并单独列出，暂不参与综合。"));
     if (Number(reportJob.summary_skipped || 0) > 0) summaryProblemMetrics.push(statusMetric("失败中：分析未完成", reportJob.summary_skipped, "已有可分析材料，但单篇模型分析或校验未成功完成；它是“失败”的子集。"));
 
     const materialSuccessMetrics = [];
@@ -422,12 +437,16 @@
       ),
     ].join("");
     const hostDetails = Object.entries(counts.source_failures_by_host || {}).map(([host, reasons]) =>
-      `<li><span class="mono">${escapeHtml(host)}</span>：${escapeHtml(Object.entries(reasons).map(([key, n]) => `${reasonLabels[key] || key} ${n}`).join(" / "))}</li>`
-    ).join("");
+      `${host}：${Object.entries(reasons).map(([key, n]) => `${reasonLabels[key] || key} ${n}`).join(" / ")}` +
+      (counts.affected_by_host?.[host] ? ` · 涉及 ${counts.affected_by_host[host]} 篇` : "")
+    );
+    Object.entries(counts.browser_by_host || {}).forEach(([host, reasons]) => {
+      hostDetails.push(`Chrome · ${host} · ${Object.entries(reasons).map(([label, n]) => `${label} ${n} 篇`).join(" / ")}`);
+    });
     const operationContextHtml = reportJob.stage === "fetching" && reportJob.current_source
-      ? `<div class="status-operation-context"><div class="status-operation-source"><span>当前期刊来源</span><strong class="mono">${escapeHtml(reportJob.current_source)}</strong></div><p>${escapeHtml(reportJob.message || "暂无状态信息。")}</p></div>`
+      ? `<div class="status-operation-context"><div class="status-operation-source"><span>当前期刊来源</span><strong class="mono">${escapeHtml(reportJob.current_journal || reportJob.current_source)}</strong></div><p>${escapeHtml(reportJob.message || "暂无状态信息。")}</p></div>`
       : "";
-    const messageHtml = operationContextHtml ? "" : `<p class="status-message">${escapeHtml(reportJob.message || "暂无状态信息。")}</p>`;
+    let messageHtml = operationContextHtml ? "" : `<p class="status-message">${escapeHtml(reportJob.message || "暂无状态信息。")}</p>`;
     const titleAlreadyHasJournal = reportJob.summary_current_journal
       && reportJob.summary_current_title
       && reportJob.summary_current_title.startsWith(`${reportJob.summary_current_journal} · `);
@@ -436,18 +455,26 @@
       : reportJob.summary_current_journal && reportJob.summary_current_title
       ? `${reportJob.summary_current_journal} · ${reportJob.summary_current_title}`
       : (reportJob.summary_current_title || "");
-    const currentSummaryHtml = currentSummaryLabel
-      ? `<p>当前单篇：${escapeHtml(currentSummaryLabel)}</p>`
-      : "";
-    list.innerHTML = `
-      <div class="${statusClass}" data-weekly-report-status-body>
-        <strong class="status-step">${escapeHtml(reportJob.step || "处理中")}</strong>
-        ${operationContextHtml}
-        ${messageHtml}
-        ${metricGroupsHtml ? `<div class="status-metric-groups">${metricGroupsHtml}</div>` : ""}
-        ${currentSummaryHtml}
-        ${hostDetails ? `<details class="status-host-details"><summary>按主机查看失败与跳过诊断</summary><ul>${hostDetails}</ul></details>` : ""}
-      </div>`;
+    const summarizing = (!reportJob.stage || reportJob.stage === "summary_generation")
+      && (!reportJob.status || reportJob.status === "running");
+    if (summarizing && currentSummaryLabel) {
+      messageHtml = `<p class="status-message status-current-paper"><span>${escapeHtml(reportJob.message || "暂无状态信息。")}</span><span>当前单篇：${escapeHtml(currentSummaryLabel)}</span></p>`;
+    }
+    // Keep diagnostic nodes, focus and reading position across polling and title reflow.
+    const scroller = list.closest(".main");
+    const anchor = Array.from(weeklyReportStatusRoot.querySelectorAll(".status-host-details:not([hidden])"))
+      .find(node => node.getBoundingClientRect().bottom > 0 && node.getBoundingClientRect().top < window.innerHeight);
+    const previousTop = anchor && anchor.getBoundingClientRect().top;
+    const status = list.querySelector("[data-weekly-report-status-body]");
+    if (status) {
+      status.className = statusClass;
+      const markup = `<strong class="status-step">${escapeHtml(reportJob.step || "处理中")}</strong>
+        ${operationContextHtml}${messageHtml}${metricGroupsHtml ? `<div class="status-metric-groups">${metricGroupsHtml}</div>` : ""}`;
+      if (status.innerHTML !== markup) status.innerHTML = markup;
+    }
+    updateDiagnosticPanel("[data-host-diagnostics]", hostDetails);
+    updateDiagnosticPanel("[data-fetch-diagnostics]", reportJob.source_messages || []);
+    if (anchor && !anchor.hidden && scroller) scroller.scrollTop += anchor.getBoundingClientRect().top - previousTop;
   }
 
   function renderDeepReadStatus(deepReadJob) {
