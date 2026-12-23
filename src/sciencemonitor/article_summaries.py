@@ -9,6 +9,7 @@ from .run_events import active_run, observed_operation, finish_summary
 from .analysis_capacity import IncompleteAnalysis, ScientificConflict
 from .summary_coverage import read_coverage_marker, attach_analysis_metadata, read_summary_fields, restore_note_metadata, note_needs_reanalysis
 from .summary_work import plan_summary_work
+from .weekly_chrome import current_browser
 from .summary_sources import apply_summary_source_material, fallback_source_material
 from .article_fetch import SummarySourceMaterial, resolve_summary_source_material
 from .article_summary_progress import (
@@ -163,7 +164,8 @@ def generate_article_summary_results(
         if reuse_existing_summaries and not is_metadata_only_record(row) and (
             existing := load_existing_summary_result(existing_files, row, template_text=template_text, root=project, persist_repairs=False)
         ) is not None and not _note_needs_reanalysis(existing.output_path, project, row, analysis_engine) and not (upgrade_abstract_summaries and can_upgrade_summary(existing, row, project, http,
-            lambda: _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)[1])):
+            lambda: _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)[1],
+            allow_browser=current_browser() is not None)):
             results.append(existing)
             finish_summary(row, "reused", existing)
             used_paths.add(existing.output_path)
@@ -177,16 +179,9 @@ def generate_article_summary_results(
         try:
             effective_row, source_material = _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)
             summary_result = _generate_summary_result_for_row(
-                row,
-                effective_row=effective_row,
-                source_material=source_material,
-                template_text=template_text,
-                output_dir=output_dir,
-                analysis_engine=analysis_engine,
-                index=index,
-                used_paths=used_paths,
-                project=project,
-                require_analysis=require_analysis,
+                row, effective_row=effective_row, source_material=source_material,
+                template_text=template_text, output_dir=output_dir, analysis_engine=analysis_engine,
+                index=index, used_paths=used_paths, project=project, require_analysis=require_analysis,
                 existing_output_path=_existing_summary_output_path(existing_files, row) or _existing_summary_output_path(existing_files, effective_row),
             )
             if summary_result is not None:
@@ -321,6 +316,8 @@ def _resolve_effective_summary_row(
         )
     except Exception as exc:
         source_material = fallback_source_material(row, error=exc)
+    if browser := current_browser():
+        source_material = browser.upgrade(row, source_material, http)
     return apply_summary_source_material(row, source_material), source_material
 
 

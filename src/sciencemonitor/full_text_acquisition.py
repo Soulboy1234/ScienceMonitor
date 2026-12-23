@@ -200,13 +200,13 @@ def store_pdf(root, raw):
     return path
 
 
-def can_upgrade_summary(existing, row, root, http, resolve_material) -> bool:
+def can_upgrade_summary(existing, row, root, http, resolve_material, *, allow_browser=False) -> bool:
     if root is None or http is None or '信息来源/仅摘要' not in existing.tags:
         return False
     doi, title = str(row['doi'] or ''), str(row['title'] or '')
     if cached_material(root, doi, title):
         return True
-    if not retry_due(root, doi, title):
+    if not allow_browser and not retry_due(root, doi, title):
         return False
     material = resolve_material()
     return material is not None and bool(material.scientific_text)

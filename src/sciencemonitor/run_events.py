@@ -34,6 +34,7 @@ class RunEvents:
         self.total, self.results = total, {}
         self.actions, self.remaining, self.source_failures = Counter(), Counter(), Counter()
         self.source_failures_by_host = {}
+        self.browser_by_host, self.affected_by_host = {}, {}
         self.work, self.inflight = {}, []
         self.profile = profile
         self.samples = self._history()
@@ -129,6 +130,8 @@ class RunEvents:
         coverage = Counter(v[2] for v in self.results.values())
         return {'results': {**{k: outcomes[k] for k in RESULTS}, 'pending': max(0, self.total-len(self.results))},
                 'sources': {k: sources[k] for k in SOURCES}, 'coverage': dict(coverage), 'actions': dict(self.actions), 'source_failures':dict(self.source_failures),
+                'affected_by_host': {h: len(papers) for h, papers in self.affected_by_host.items()},
+                'browser_by_host': {h: dict(c) for h, c in self.browser_by_host.items()},
                 'source_failures_by_host': {host: dict(counts) for host, counts in self.source_failures_by_host.items()}}
 
     def emit(self, **values):

@@ -26,3 +26,18 @@ def isolate_repository_output(monkeypatch, tmp_path):
         project = root or config.project_root()
         return tmp_path / 'repository-output' if project.resolve() == ROOT else resolve_output(root)
     monkeypatch.setattr(config, 'output_root', isolated_output)
+
+
+@pytest.fixture(autouse=True)
+def isolate_weekly_browser(monkeypatch):
+    """No test should use a desktop login session, including via a real report."""
+    from contextlib import asynccontextmanager
+    from sciencemonitor import chrome_profile, weekly_chrome
+
+    @asynccontextmanager
+    async def offline():
+        raise chrome_profile.BrowserFailure("browser_unavailable")
+        yield
+
+    monkeypatch.setattr(chrome_profile, "browser_context", offline)
+    monkeypatch.setattr(weekly_chrome, "browser_context", offline)

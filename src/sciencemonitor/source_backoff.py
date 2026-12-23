@@ -113,6 +113,8 @@ class SourcePolicy:
                 if run:
                     if reason:
                         run.source_failures[reason] += 1
+                        if run.paper_id:
+                            run.affected_by_host.setdefault(key[0], set()).add(run.paper_id)
                         run.source_failures_by_host.setdefault(key[0], Counter())[reason] += 1
                     if outcome != 'skipped':
                         run.actions['source_requests'] += 1

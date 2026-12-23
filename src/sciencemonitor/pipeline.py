@@ -30,6 +30,7 @@ from .http import HTTPClient
 from .llm import AnalysisEngine
 from .models import Paper, SkippedArticleSummary, SourceConfig
 from .reporting import build_report, cleanup_unused_report_tag_wordclouds, write_report, pending_review
+from .weekly_chrome import WeeklyChrome
 from .storage import Storage
 from .output_guard import snapshot
 from .ollama_runtime import with_analysis_batch
@@ -185,14 +186,13 @@ class ScienceMonitor:
         originals = {p:snapshot(p) for p in (report_path, report_root / "latest.md")}
         changes = {}
         skipped_summary_results: list[SkippedArticleSummary] = []
-        summary_results = self.generate_article_summary_results(
-            report_date=report_date,
-            window_days=window_days,
-            progress_callback=progress_callback,
-            reuse_existing_summaries=reuse_existing_summaries,
-            upgrade_abstract_summaries=upgrade_abstract_summaries,
-            skipped_summary_results=skipped_summary_results,
-        )
+        with WeeklyChrome(self.root) as browser:
+            summary_results = self.generate_article_summary_results(
+                report_date=report_date, window_days=window_days, progress_callback=progress_callback,
+                reuse_existing_summaries=reuse_existing_summaries,
+                upgrade_abstract_summaries=upgrade_abstract_summaries,
+                skipped_summary_results=skipped_summary_results,
+            )
         self._emit_progress(
             progress_callback,
             stage="report_render",

@@ -14,11 +14,12 @@ from .html_extract import html_text_has_web_code
 DOI = re.compile(r'\b10\.\d{4,9}/[-.\w;()/:]+', re.I)
 SUPPLEMENT = re.compile(
     r'(?im)^\s*(?:supporting (?:information|materials?)|supplement(?:ary|al)\s+(?:materials?|information|data)|'
-    r'supplement\s+(?:to|for))\b(?!\s+(?:may|is|are|can)\b)'
+    r'补充材料|辅助材料|附件|supplement\s+(?:to|for))\b(?!\s+(?:may|is|are|can)\b)'
 )
 HEADINGS = re.compile(
     r'(?mi)^(?:\d+(?:\.\d+)*\.?\s+)?(introduction|materials and methods|methods?|results?|'
-    r'discussions?|conclusions?|summary|experiments?|related work)\b'
+    r'discussions?|conclusions?|summary|experiments?|related work|'
+    r'(?:引言|绪论|研究方法|数据与方法|观测结果|结果|讨论|结论|总结)(?=[ \t]*$))\b'
 )
 DEFECT = re.compile(r'[a-z]{35,}|\(cid:\d+\)|\ufffd')
 MULTICOLUMN = re.compile(r'\w.{14,100}\w[ \t]{8,}\w.{14,100}\w')
