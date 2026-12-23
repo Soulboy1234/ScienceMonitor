@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 from .models import Paper
+from .utils import canonical_doi
 
 
 CREATE_PAPERS_SQL = """
@@ -47,6 +48,7 @@ class Storage:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.db_path))
+        self.conn.create_function("canonical_doi", 1, canonical_doi, deterministic=True)
         self.conn.row_factory = sqlite3.Row
         self._initialize()
 
@@ -57,44 +59,62 @@ class Storage:
         with self.conn:
             self.conn.execute(CREATE_PAPERS_SQL)
             self.conn.execute(CREATE_REPORTS_SQL)
+            self.conn.execute("CREATE TABLE IF NOT EXISTS paper_conflicts (fingerprint TEXT, incoming TEXT, PRIMARY KEY(fingerprint,incoming))")
+            self.conn.execute("CREATE TABLE IF NOT EXISTS paper_history (identity TEXT, snapshot TEXT, saved_at TEXT DEFAULT CURRENT_TIMESTAMP)")
 
     def upsert_papers(self, papers: list[Paper]) -> int:
         if not papers:
             return 0
-        sql = """
-        INSERT INTO papers (
-            fingerprint, source_id, source_name, journal_title, title, abstract,
-            published_date, doi, url, authors, topics, topic_labels,
-            relevance_score, tier, mode, raw_container_title, fetched_at, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(fingerprint) DO UPDATE SET
-            abstract = excluded.abstract,
-            url = excluded.url,
-            authors = excluded.authors,
-            topics = excluded.topics,
-            topic_labels = excluded.topic_labels,
-            relevance_score = excluded.relevance_score,
-            fetched_at = excluded.fetched_at,
-            notes = excluded.notes
-        """
+        columns = [r[1] for r in self.conn.execute('PRAGMA table_info(papers)')]
+        accepted = 0
         with self.conn:
-            self.conn.executemany(sql, [paper.as_db_tuple() for paper in papers])
-        return len(papers)
+            if not self.conn.in_transaction:
+                self.conn.execute("BEGIN IMMEDIATE")
+            for paper in papers:
+                current = dict(zip(columns, paper.as_db_tuple(), strict=True))
+                identity = current["doi"] = canonical_doi(paper.doi)
+                if identity:
+                    previous = self.get_paper_by_doi(identity)
+                else:
+                    previous = self.conn.execute(
+                        "SELECT * FROM papers WHERE doi='' AND lower(title)=lower(?) AND authors=? "
+                        "AND substr(published_date,1,4)=? AND authors<>'' ORDER BY fetched_at DESC LIMIT 1",
+                        (paper.title, current['authors'], str(paper.published_date.year))).fetchone()
+                    if not previous and current['authors']:
+                        from hashlib import sha256
+                        current['fingerprint'] = sha256((paper.fingerprint+current['authors']).encode()).hexdigest()
+                collision = self.conn.execute("SELECT * FROM papers WHERE fingerprint=?", (current['fingerprint'],)).fetchone()
+                if not previous and collision:
+                    if (identity != canonical_doi(collision["doi"]) or current["authors"] != collision["authors"]
+                            or current["title"] != collision["title"] or current["published_date"] != collision["published_date"]):
+                        self.conn.execute("INSERT OR IGNORE INTO paper_conflicts VALUES(?,?)",
+                                          (current["fingerprint"], json.dumps(current,ensure_ascii=False)))
+                        continue
+                    previous = collision
+                if previous:
+                    current['fingerprint'] = previous['fingerprint']
+                    for key in ('abstract', 'authors', 'url'):
+                        current[key] = current[key] or previous[key]
+                    if any(previous[k] != current[k] for k in columns if k != 'fetched_at'):
+                        self.conn.execute("INSERT INTO paper_history(identity,snapshot) VALUES(?,?)",
+                                          (identity or current['fingerprint'],json.dumps(dict(previous),ensure_ascii=False)))
+                self.conn.execute("INSERT OR REPLACE INTO papers VALUES (" + ",".join("?" for _ in columns) + ")",
+                                  tuple(current.values()))
+                accepted += 1
+        return accepted
 
     def get_papers_for_date(self, report_date: date) -> list[sqlite3.Row]:
-        sql = """
-        SELECT *
-        FROM papers
-        WHERE published_date = ?
-        ORDER BY relevance_score DESC, source_name ASC, title ASC
-        """
-        return list(self.conn.execute(sql, (report_date.isoformat(),)))
+        return sorted(self.get_recent_papers(report_date, report_date),
+                      key=lambda row: (-row["relevance_score"], row["source_name"], row["title"]))
 
     def get_recent_papers(self, start_date: date, end_date: date) -> list[sqlite3.Row]:
         sql = """
         SELECT *
         FROM papers
-        WHERE published_date BETWEEN ? AND ?
+        WHERE published_date BETWEEN ? AND ? AND rowid IN (
+           SELECT rowid FROM (SELECT rowid, row_number() OVER (
+             PARTITION BY coalesce(nullif(canonical_doi(doi),''), fingerprint)
+             ORDER BY fetched_at DESC, published_date DESC, rowid DESC) AS pos FROM papers) WHERE pos=1)
         ORDER BY published_date DESC, relevance_score DESC
         """
         return list(self.conn.execute(sql, (start_date.isoformat(), end_date.isoformat())))
@@ -103,8 +123,8 @@ class Storage:
         sql = """
         SELECT *
         FROM papers
-        WHERE lower(doi) = lower(?)
-        ORDER BY published_date DESC, relevance_score DESC
+        WHERE canonical_doi(doi) = canonical_doi(?)
+        ORDER BY fetched_at DESC, published_date DESC, rowid DESC
         LIMIT 1
         """
         return self.conn.execute(sql, (doi,)).fetchone()

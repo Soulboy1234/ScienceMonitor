@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from hashlib import sha256
 from email.utils import parsedate_to_datetime
 from threading import Lock
 import time
@@ -28,6 +29,10 @@ def retry_after_seconds(value, now):
             return None
 
 
+def url_key(url):
+    return sha256(url.encode()).hexdigest()[:24]
+
+
 def service_key(url):
     parts = urlsplit(url)
     # APIs share quotas across DOI/query paths; publisher HTML and PDFs remain separate.
@@ -45,7 +50,7 @@ class SourcePolicy:
     def _before(self, url):
         key, now = service_key(url), self.clock()
         with self.lock:
-            until = max(self.cooldowns.get(key, 0), self.url_denials.get(url, 0))
+            until = max(self.cooldowns.get(key, 0), self.url_denials.get(url_key(url), 0))
             if until > now or key in self.probes:
                 raise SourceCooldown(url, max(1., until-now))
             if key in self.cooldowns:
@@ -85,11 +90,14 @@ class SourcePolicy:
                         retry = explicit if explicit is not None else min(300, 15*2**min(count-1, 5))
                         self.cooldowns[key] = now+retry
                     elif status == 403:
-                        self.url_denials[url] = now+60
+                        retry = 60
+                        self.url_denials[url_key(url)] = now+retry
                         if count >= 3:
                             self.cooldowns[key] = now+60
                 if attempt == 0 and (isinstance(exc, TimeoutError) or (status is not None and status >= 500)):
                     continue
+                if reason in ('timeout', 'http_error'):
+                    retry = 120 if reason == 'timeout' else 300
                 raise
             finally:
                 if held_probe:
@@ -97,7 +105,9 @@ class SourcePolicy:
                         self.probes.discard(key)
                 record = dict(provider=key[0], host=key[0], operation=key[1], http_status=status,
                               reason_code=reason, elapsed_ms=round((time.monotonic()-start)*1000, 2),
-                              retry_after=retry, outcome=outcome)
+                              retry_after=retry, outcome=outcome, url_key=url_key(url),
+                              service_cooldown=key in self.cooldowns,
+                              retry_at=self.clock()+retry if retry is not None else None)
                 self.diagnostics.append(record)
                 run = active_run()
                 if run:

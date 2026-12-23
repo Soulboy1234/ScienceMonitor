@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import re
+from hashlib import sha256
 from pathlib import Path
 from sqlite3 import Row
 
-from .article_summary_markdown import build_tag_line, clean_text, normalize_doi, sanitize_filename
+from .article_summary_markdown import IDENTITY_RE, build_tag_line, clean_text, normalize_doi, sanitize_filename
 from .utils import clean_title_text
 
 
@@ -104,7 +105,7 @@ def sentence_case_title(title: str) -> str:
 
 
 def build_doi_url(doi: str, fallback_url: str) -> str:
-    cleaned = clean_text(doi)
+    cleaned = normalize_doi(doi)
     if cleaned:
         return f"https://doi.org/{cleaned.upper() if cleaned.lower().startswith('10.1029/') else cleaned}"
     return fallback_url or ""
@@ -186,22 +187,44 @@ def build_filename(
     return build_filename_from_chinese(row, chinese_title, sanitize_generation_text=sanitize_generation_text)
 
 
+def summary_key(row: Row) -> str:
+    doi = normalize_doi(row_value(row, "doi") or "")
+    url = str(row_value(row, "url") or "")
+    if not doi and re.match(r"https?://(?:dx\.)?doi\.org/10\.\d+/", url, re.I):
+        doi = normalize_doi(url)
+    if re.fullmatch(r"10\.\d+/\S+", doi):
+        return doi
+    fingerprint = row_value(row, "fingerprint") or "\n".join(
+        clean_text(str(row_value(row, field) or "")).casefold() for field in ("title", "authors", "published_date", "source_id")
+    )
+    return "fp:" + sha256(fingerprint.encode()).hexdigest()
+
+
+def identify_summary(markdown: str, row: Row, previous: str) -> str:
+    prior = IDENTITY_RE.match(previous)
+    key = prior.group(1) if prior else summary_key(row)
+    return f"<!-- sciencemonitor-identity:{key} -->\n{markdown}" if re.fullmatch("fp:[0-9a-f]{64}", key) else markdown
+
+
 def unique_output_path(output_dir: Path, filename: str, fingerprint: str, used_paths: set[Path]) -> Path:
+    def available(path):
+        return path not in used_paths and not path.exists() and not path.is_symlink()
+
     base = output_dir / filename
-    if base not in used_paths:
+    if available(base):
         return base
 
     stem = base.stem
     suffix = base.suffix
-    short = fingerprint[:8] if fingerprint else "dup"
+    short = sanitize_filename(fingerprint[:8]) if fingerprint else "dup"
     candidate = output_dir / f"{stem} - {short}{suffix}"
-    if candidate not in used_paths:
+    if available(candidate):
         return candidate
 
     index = 2
     while True:
         indexed = output_dir / f"{stem} - {short}-{index}{suffix}"
-        if indexed not in used_paths:
+        if available(indexed):
             return indexed
         index += 1
 

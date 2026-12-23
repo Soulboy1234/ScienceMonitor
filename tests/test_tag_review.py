@@ -12,6 +12,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from sciencemonitor.tag_governance import ensure_tag_governance_files, refresh_pending_tag_files
+from sciencemonitor.tag_candidates_store import candidate_evidence
 from sciencemonitor.tag_review import (
     reconcile_deep_read_output_tags_with_review,
     reconcile_all_auto_output_tags_with_review,
@@ -155,6 +156,7 @@ class TagReviewTest(unittest.TestCase):
                     "方法/模式识别",
                 ],
                 root=root,
+                record_candidates=True,
                 title_text="E-CHAIM, eclipse response, and Mercury magnetosphere examples",
                 body_text=(
                     "The paper compares E-CHAIM results during a solar eclipse, discusses Mercury magnetotail context, "
@@ -164,10 +166,12 @@ class TagReviewTest(unittest.TestCase):
                 context="article_summary",
                 max_tags=20,
             )
+            pending = {row['tag'] for row in candidate_evidence(root)}
 
+            for candidate in ("模型/E-CHAIM", "事件/日食"):
+                self.assertNotIn(candidate, tags)
+                self.assertIn(candidate, pending)
             for expected in (
-                "模型/E-CHAIM",
-                "事件/日食",
                 "对象/其他行星/水星",
                 "对象/重离子",
                 "方法/统计研究",
@@ -268,6 +272,7 @@ class TagReviewTest(unittest.TestCase):
             tags = review_generated_tags(
                 ["对象/热层/密度", "对象/电离层", "对象/磁层", "对象/地磁", "模型/GED", "仪器/CHAMP"],
                 root=root,
+                record_candidates=True,
                 title_text="A new orthogonal geomagnetic coordinate system: the generalized eccentric dipole",
                 body_text=(
                     "The paper proposes a new orthogonal geomagnetic coordinate system based on IGRF. "
@@ -278,9 +283,11 @@ class TagReviewTest(unittest.TestCase):
                 ),
                 context="article_summary",
             )
+            pending = {row['tag'] for row in candidate_evidence(root)}
 
             self.assertNotIn("对象/热层/密度", tags)
-            self.assertIn("模型/GED", tags)
+            self.assertNotIn("模型/GED", tags)
+            self.assertIn("模型/GED", pending)
             self.assertIn("对象/磁层", tags)
 
     def test_review_generated_tags_drops_satellite_impact_for_non_application_paper(self) -> None:
@@ -308,6 +315,7 @@ class TagReviewTest(unittest.TestCase):
             tags = review_generated_tags(
                 ["对象/太阳风/高速流", "对象/其他行星/火星/逃逸", "对象/太阳射电/III型暴", "事件/太阳耀斑"],
                 root=root,
+                record_candidates=True,
                 title_text="Multiwavelength multipoint observations of the October 28, 2021 Type III radio burst",
                 body_text=(
                     "The paper identifies the solar source region of a type III radio burst and tracks escaping electron beams "
@@ -316,10 +324,12 @@ class TagReviewTest(unittest.TestCase):
                 extra_text="当前文本是摘要级概括，未涉及火星大气逃逸或高速流研究对象。",
                 context="article_summary",
             )
+            pending = {row['tag'] for row in candidate_evidence(root)}
 
             self.assertNotIn("对象/太阳风/高速流", tags)
             self.assertNotIn("对象/其他行星/火星/逃逸", tags)
-            self.assertIn("对象/太阳射电/III型暴", tags)
+            self.assertNotIn("对象/太阳射电/III型暴", tags)
+            self.assertIn("对象/太阳射电/III型暴", pending)
             self.assertIn("事件/太阳耀斑", tags)
 
     def test_review_generated_tags_drops_false_icon_and_euv_tags(self) -> None:
@@ -330,6 +340,7 @@ class TagReviewTest(unittest.TestCase):
             tags = review_generated_tags(
                 ["事件/太阳耀斑", "指数/EUV", "仪器/ICON", "仪器/EOS-08"],
                 root=root,
+                record_candidates=True,
                 title_text="Solar activity during the peak of Solar Cycle 25 captured by SiC UV dosimeter onboard EOS-08",
                 body_text=(
                     "The study uses a three-channel SiC UV dosimeter onboard EOS-08 to track UV-A, UV-B, and UV-C irradiance "
@@ -338,11 +349,13 @@ class TagReviewTest(unittest.TestCase):
                 extra_text="来源文本讨论的是UV-A/B/C辐照度，不是EUV，也未使用ICON或MIGHTI。",
                 context="article_summary",
             )
+            pending = {row['tag'] for row in candidate_evidence(root)}
 
             self.assertNotIn("指数/EUV", tags)
             self.assertNotIn("仪器/ICON", tags)
             self.assertIn("事件/太阳耀斑", tags)
-            self.assertIn("仪器/EOS-08", tags)
+            self.assertNotIn("仪器/EOS-08", tags)
+            self.assertIn("仪器/EOS-08", pending)
 
     def test_deep_read_tags_normalize_chen_index_aliases_and_drop_false_instruments(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -842,6 +855,7 @@ class TagReviewTest(unittest.TestCase):
             tags = review_generated_tags(
                 ["对象/高能粒子/电子", "对象/波粒相互作用/合声波", "对象/波动/EMIC波", "对象/波动/嘶声", "模型/辐射带模型", "应用/卫星影响"],
                 root=root,
+                record_candidates=True,
                 title_text="Calculating quasi-linear diffusion rates using different methods to specify the wave spectrum",
                 body_text=(
                     "The paper compares diffusion-rate calculations in radiation belt models and argues that uncertainty is more likely due "
@@ -850,9 +864,11 @@ class TagReviewTest(unittest.TestCase):
                 extra_text="文章不直接涉及卫星阻力、轨道维持、故障风险或业务化卫星环境评估。",
                 context="article_summary",
             )
+            pending = {row['tag'] for row in candidate_evidence(root)}
 
             self.assertNotIn("应用/卫星影响", tags)
-            self.assertIn("模型/辐射带模型", tags)
+            self.assertNotIn("模型/辐射带模型", tags)
+            self.assertIn("模型/辐射带模型", pending)
 
     def test_review_generated_tags_drops_sun_earth_coupling_for_partial_process_paper(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -924,9 +940,11 @@ class TagReviewTest(unittest.TestCase):
                 context="article_summary",
                 record_candidates=True,
             )
+            pending = {row['tag'] for row in candidate_evidence(root)}
 
             self.assertNotIn("对象/区域/阿拉斯加", tags)
-            self.assertIn("对象/极区/极光电流片", tags)
+            self.assertNotIn("对象/极区/极光电流片", tags)
+            self.assertIn("对象/极区/极光电流片", pending)
 
     def test_review_generated_tags_drops_broad_data_analysis_tag(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1234,16 +1252,19 @@ class TagReviewTest(unittest.TestCase):
                     "事件/亚暴",
                 ],
                 root=root,
+                record_candidates=True,
                 context="deep_read",
                 title_text="Auroral substorms as an electrical discharge phenomenon",
                 body_text="The paper discusses field-aligned currents, Joule heating, and auroral substorms.",
                 max_tags=10,
             )
+            pending = {row['tag'] for row in candidate_evidence(root)}
 
         self.assertNotIn("对象/物理机制/电学放电现象", tags)
         self.assertNotIn("对象/能量转换/电感电路模型", tags)
         self.assertNotIn("对象/过程/场向电流", tags)
-        self.assertIn("模型/电路模型", tags)
+        self.assertNotIn("模型/电路模型", tags)
+        self.assertIn("模型/电路模型", pending)
         self.assertIn("对象/磁层/电流体系", tags)
         self.assertIn("对象/极区/焦耳加热", tags)
         self.assertIn("事件/亚暴", tags)

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import os
+from hashlib import sha256
 import re
-import shutil
-import subprocess
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -12,17 +11,15 @@ from typing import Callable
 
 from .article_fetch import (
     PDF_TEXT_EXTRACTOR_VERSION,
-    build_candidate_article_urls,
+    resolve_summary_source_material,
     extract_pdf_scientific_text,
-    fetch_article_page_snapshot,
     load_article_source_cache,
-    prepare_scientific_source_text,
     write_article_source_cache,
 )
 from .article_summary_markdown import (
     build_tag_line,
     extract_related_report_links,
-    extract_summary_tags,
+    extract_summary_doi,
     normalize_doi,
     obsidian_link,
     obsidian_target,
@@ -65,13 +62,14 @@ from .http import HTTPClient
 from .chatgpt_web_manual import ManualResponsePending
 from .llm import AnalysisEngine, DeepReadAnalysis
 from .storage import Storage
-from .tag_review import review_generated_tags
+from .tag_review import review_generated_tags, review_note_header
+from .tag_evidence import FAC, supports_signal, tag_evidence_text
 from .tags import infer_preferred_tags_from_text, normalize_tags
-from .tag_governance import refresh_pending_tag_files
-from .utils import clean_abstract_text, clean_title_text
+from .output_guard import snapshot, merge_note, attachment_path, publish
+from .source_quality import UnusableDocument
+from .utils import clean_title_text
 
 DEEP_READ_EXCLUDED_SUMMARY_TAG_PREFIXES = ("信息来源/",)
-MAX_PDF_DOWNLOAD_BYTES = 100 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -120,6 +118,7 @@ class FullTextResolution:
     pdf_path: Path | None = None
     source_url: str = ""
     message: str = ""
+    pdf_sha256: str = ""
 
 
 def run_deep_read(
@@ -133,25 +132,27 @@ def run_deep_read(
     output_dir_override: Path | None = None,
     pdf_dir_override: Path | None = None,
     sync_library: bool = True,
+    force_reanalysis: bool = False,
     related_summary_override: Path | None = None,
     runtime_override: dict | None = None,
     progress_callback: Callable[[dict], None] | None = None,
+    analysis_engine: AnalysisEngine | None = None,
 ) -> DeepReadResult:
     project = root or project_root()
     _emit_deep_read_progress(progress_callback, stage="metadata", message="正在解析论文信息。")
     runtime = runtime_override or load_runtime_config(project)
-    if not runtime.get("features", {}).get("weekly_report_enabled", True):
-        # no-op; weekly report toggle should not block deep reads
-        pass
 
-    analysis_engine = AnalysisEngine(project)
+    analysis_engine = analysis_engine or AnalysisEngine(project)
+    if force_reanalysis:
+        analysis_engine.force_reanalysis = True
     if not analysis_engine.deep_read_enabled():
         return DeepReadResult(False, "当前分析后端不可用，深度解读无法继续。请先在设置里切换到可用的 LLM 后端。")
     if not analysis_engine.provider_status().get("provider_supported", False):
         return DeepReadResult(False, "当前 analysis provider 不再受支持。请切换到 codex_local、openai_api、openrouter_api、ollama_api 或人工中转。")
 
     explicit_pdf = Path(pdf_path).expanduser() if pdf_path else None
-    metadata = _resolve_metadata(storage, doi=doi, title=title, journal=journal, url=url, explicit_pdf=explicit_pdf)
+    metadata = _resolve_metadata(storage, doi=doi, title=title, journal=journal, url=url, explicit_pdf=explicit_pdf, project=project,
+                                 online=runtime.get("deep_read", {}).get("search_full_text_when_pdf_missing", True))
     if not metadata.get("title"):
         return DeepReadResult(False, "深度解读需要至少提供 DOI 或题目，且最好能在数据库或 Crossref 中找到论文元数据。")
 
@@ -176,7 +177,7 @@ def run_deep_read(
             return DeepReadResult(False, resolution.message, source_kind=resolution.source_kind)
 
     related_summary = related_summary_override or _find_related_summary(project, metadata.get("doi", ""))
-    related_summary_payload = _summary_payload(related_summary) if related_summary else None
+    related_summary_payload = _summary_payload(related_summary, analysis_engine) if related_summary else None
     manual_context = {
         "request_kind": "deep_read",
         "title": clean_title_text(str(metadata.get("title", "") or "")) or str(metadata.get("doi", "") or "deep_read"),
@@ -208,6 +209,7 @@ def run_deep_read(
         project,
         analysis,
         metadata_title=str(metadata.get("title", "") or ""),
+        doi=str(metadata.get("doi", "") or ""),
         full_text=resolution.full_text,
         related_summary=related_summary,
     )
@@ -218,31 +220,34 @@ def run_deep_read(
     pdf_dir = pdf_dir_override or deep_reads_pdf_root(project)
     pdf_dir.mkdir(parents=True, exist_ok=True)
 
+    changes = {}
     linked_pdf_path = None
-    if resolution.pdf_path and resolution.pdf_path.exists():
-        target_pdf_name = sanitize_filename(resolution.pdf_path.name)
-        linked_pdf_path = pdf_dir / target_pdf_name
-        if resolution.pdf_path.resolve() != linked_pdf_path.resolve():
-            shutil.copy2(resolution.pdf_path, linked_pdf_path)
-        else:
-            linked_pdf_path = resolution.pdf_path
+    if resolution.pdf_path:
+        try:
+            content = resolution.pdf_path.read_bytes()
+        except OSError:
+            return DeepReadResult(False, "无法重新读取 PDF 原件，已保留旧笔记。")
+        if resolution.pdf_sha256 and sha256(content).hexdigest() != resolution.pdf_sha256:
+            return DeepReadResult(False, "分析期间 PDF 原件发生变化，请重新核对后再试。")
+        linked_pdf_path = attachment_path(pdf_dir / sanitize_filename(resolution.pdf_path.name), content)
+        changes[linked_pdf_path] = (None if not linked_pdf_path.exists() else content, content)
 
     template_text = _load_deep_read_template(templates_root(project) / "deep_reading_report_template.md")
     note_path = _build_deep_read_output_path(project, output_dir, metadata, analysis, related_summary)
-    markdown = _render_deep_read_markdown(
-        project=project,
-        template_text=template_text,
-        metadata=metadata,
-        analysis=analysis,
-        related_summary=related_summary,
-        note_path=note_path,
-        pdf_path=linked_pdf_path,
-        source_kind=resolution.source_kind,
-        source_url=resolution.source_url,
-        knowledge_position_text=_build_knowledge_position_text(project, note_path, sync_library=False),
+    previous = snapshot(note_path)
+    expected_doi = normalize_doi(metadata.get("doi", ""))
+    if previous is not None and (not expected_doi or extract_summary_doi(previous.decode()) != expected_doi):
+        return DeepReadResult(False, "同名笔记的 DOI 缺失或不匹配，保留原笔记，请人工复核。")
+    render_options = dict(
+        project=project, template_text=template_text, metadata=metadata,
+        related_summary=related_summary, note_path=note_path, pdf_path=linked_pdf_path,
+        source_kind=resolution.source_kind, source_url=resolution.source_url,
+        knowledge_position_text=_build_knowledge_position_text(project, note_path, sync_library=sync_library and bool(previous)),
     )
+    markdown = _render_deep_read_markdown(analysis=analysis, **render_options)
     _emit_deep_read_progress(progress_callback, stage="review", message="正在审核深度解读格式和标签。")
     markdown, review_issues = _run_deep_read_review_loop(markdown, tags=analysis.tags)
+    markdown = review_note_header(project, note_path, markdown, deep=True, source=resolution.full_text)
     validation_issues = review_issues + _validate_deep_read_markdown(
         markdown,
         is_output_note=_is_note_under_output_root(project, note_path),
@@ -253,37 +258,24 @@ def run_deep_read(
             "深度解读生成结果未通过模板校验：" + "；".join(validation_issues),
             source_kind=resolution.source_kind,
         )
-    note_path.write_text(markdown, encoding="utf-8")
-    refresh_pending_tag_files(project)
+    if coverage := getattr(analysis, "coverage", {}):
+        from .summary_coverage import preserve_coverage_marker
+        markdown = preserve_coverage_marker(markdown, dict(
+            source_status="unknown" if resolution.source_kind == "chatgpt_web_manual_search" else "full_text",
+            analysis_coverage=coverage.get("analysis_coverage","unknown"),
+            science_status=coverage.get("science_review",{}).get("status","unknown"),
+            analysis_manifest=Path(coverage.get("manifest_path") or "").name))
+    prior = previous.decode() if previous else ""
+    markdown = merge_note(prior.replace("\r\n","\n"), markdown)
+    if "\r\n" in prior:
+        markdown = markdown.replace("\n","\r\n")
+    if verify := getattr(analysis_engine, "verify_deep_read", None):
+        verify(markdown, analysis, prior, render_options)
+    changes[note_path] = (previous, markdown.encode())
+    publish(project, changes)
     if sync_library:
         _emit_deep_read_progress(progress_callback, stage="sync", message="正在同步输出索引。")
         sync_out_library(project)
-        resolved_knowledge_position = _build_knowledge_position_text(project, note_path, sync_library=True)
-        updated_markdown = _render_deep_read_markdown(
-            project=project,
-            template_text=template_text,
-            metadata=metadata,
-            analysis=analysis,
-            related_summary=related_summary,
-            note_path=note_path,
-            pdf_path=linked_pdf_path,
-            source_kind=resolution.source_kind,
-            source_url=resolution.source_url,
-            knowledge_position_text=resolved_knowledge_position,
-        )
-        updated_markdown, review_issues = _run_deep_read_review_loop(updated_markdown, tags=analysis.tags)
-        validation_issues = review_issues + _validate_deep_read_markdown(
-            updated_markdown,
-            is_output_note=_is_note_under_output_root(project, note_path),
-        )
-        if validation_issues:
-            return DeepReadResult(
-                False,
-                "深度解读生成结果未通过模板校验：" + "；".join(validation_issues),
-                source_kind=resolution.source_kind,
-            )
-        if updated_markdown != markdown:
-            note_path.write_text(updated_markdown, encoding="utf-8")
     return DeepReadResult(
         success=True,
         message="ok",
@@ -299,8 +291,10 @@ def run_deep_read_folder(
     folder_path: str | Path,
     *,
     recursive: bool = False,
+    force_reanalysis: bool = False,
     runtime_override: dict | None = None,
     progress_callback: Callable[[dict], None] | None = None,
+    analysis_engine: AnalysisEngine | None = None,
 ) -> DeepReadBatchResult:
     project = root or project_root()
     folder = Path(folder_path).expanduser()
@@ -310,6 +304,7 @@ def run_deep_read_folder(
     if not folder.is_dir():
         raise ValueError(f"给定路径不是文件夹：{folder}")
 
+    analysis_engine = analysis_engine or AnalysisEngine(project)
     pdf_files = list_deep_read_pdf_files(folder, recursive=recursive)
     _emit_deep_read_progress(progress_callback, stage="batch_scanning", total=len(pdf_files), completed=0)
     items: list[DeepReadBatchItem] = []
@@ -328,7 +323,8 @@ def run_deep_read_folder(
             result = run_deep_read(
                 root=project,
                 storage=storage,
-                pdf_path=str(pdf_file),
+                pdf_path=str(pdf_file), analysis_engine=analysis_engine,
+                **({"force_reanalysis": True} if force_reanalysis else {}),
                 runtime_override=runtime_override,
                 progress_callback=(
                     lambda payload, *, _index=index, _total=len(pdf_files), _pdf=pdf_file: _emit_deep_read_progress(
@@ -403,6 +399,7 @@ def _resolve_metadata(
     journal: str,
     url: str,
     explicit_pdf: Path | None = None,
+    project: Path | None = None, online: bool = True,
 ) -> dict[str, object]:
     row: Row | None = None
     cleaned_doi = normalize_doi(doi)
@@ -418,7 +415,7 @@ def _resolve_metadata(
     lookup_title = _best_metadata_title(cleaned_title, pdf_title or pdf_filename_title)
     if lookup_doi:
         row = storage.get_paper_by_doi(lookup_doi)
-    if row is None and lookup_title and not _is_weak_metadata_title(lookup_title):
+    if row is None and not lookup_doi and lookup_title and not _is_weak_metadata_title(lookup_title):
         row = storage.search_paper_by_title(lookup_title)
     if row is not None:
         return {
@@ -431,12 +428,17 @@ def _resolve_metadata(
             "raw_authors": row["authors"],
         }
 
-    if lookup_doi:
+    if project and not explicit_pdf:
+        cached = load_article_source_cache(project, doi=lookup_doi, title=lookup_title)
+        if cached and cached.get("title"):
+            return dict(doi=lookup_doi, title=cached["title"], journal=journal or cached.get("journal",""),
+                        url=url or _public_source_url(cached.get("source_url","")), authors="", published_date="", raw_authors="")
+    if lookup_doi and online:
         looked_up = _search_crossref_by_doi(lookup_doi)
         if looked_up:
             return looked_up
 
-    if lookup_title and not _is_weak_metadata_title(lookup_title):
+    if online and not lookup_doi and lookup_title and not _is_weak_metadata_title(lookup_title):
         looked_up = _search_crossref_by_title(lookup_title)
         if looked_up and _metadata_title_matches_query(lookup_title, str(looked_up.get("title", "") or "")):
             return looked_up
@@ -575,149 +577,57 @@ def _crossref_payload_to_metadata(payload: dict | None) -> dict[str, object] | N
     }
 
 
+def _public_source_url(value):
+    return value if value and value.startswith(("https://", "http://")) else ""
+
+
 def _resolve_full_text(
     project: Path,
     metadata: dict[str, str],
     explicit_pdf: Path | None,
     runtime: dict,
 ) -> FullTextResolution:
+    doi, title = metadata.get("doi", ""), metadata.get("title", "")
+    journal, limit = metadata.get("journal", ""), _runtime_pdf_page_limit(runtime)
     if explicit_pdf:
-        if not explicit_pdf.exists():
+        if not explicit_pdf.is_file():
             return FullTextResolution(False, "provided_pdf", message=f"提供的 PDF 不存在：{explicit_pdf}")
-        extracted = _extract_pdf_text(project, explicit_pdf, runtime)
-        if extracted:
-            pdf_page_limit = _runtime_pdf_page_limit(runtime)
-            write_article_source_cache(
-                project,
-                doi=metadata.get("doi", ""),
-                title=metadata.get("title", ""),
-                journal=metadata.get("journal", ""),
-                source_kind="provided_pdf",
-                source_url=str(explicit_pdf),
-                pdf_path=str(explicit_pdf),
-                scientific_text=extracted,
-                summary_packet="",
-                pdf_page_limit=pdf_page_limit,
-            )
-            return FullTextResolution(True, "provided_pdf", full_text=extracted, pdf_path=explicit_pdf, source_url=str(explicit_pdf))
-        return FullTextResolution(False, "provided_pdf", message="提供的 PDF 未能提取出足够文本，请确认 PDF 可读。")
+        provenance = {}
+        try:
+            text = _extract_pdf_text(project, explicit_pdf, runtime, doi=doi, title=title, provenance=provenance)
+        except (OSError, UnusableDocument) as exc:
+            return FullTextResolution(False, "provided_pdf", message=f"提供的 PDF 未通过校验，请复核。{exc}")
+        if not text:
+            return FullTextResolution(False, "provided_pdf", message="提供的 PDF 未能提取出足够文本，请确认 PDF 可读。")
+        source_url = _public_source_url(metadata.get("url"))
+        write_article_source_cache(project, doi=doi, title=title, journal=journal, source_kind="provided_pdf",
+            source_url=source_url, pdf_path=str(explicit_pdf), scientific_text=text, summary_packet="",
+            pdf_page_limit=limit, provenance=provenance)
+        return FullTextResolution(True, "provided_pdf", text, explicit_pdf, source_url, pdf_sha256=provenance.get("pdf_sha256", ""))
 
-    cached = load_article_source_cache(project, doi=metadata.get("doi", ""), title=metadata.get("title", ""))
-    if cached and str(cached.get("scientific_text", "")).strip() and _cached_source_matches_runtime(cached, runtime):
-        cached_pdf = Path(str(cached.get("pdf_path", "") or "")).expanduser() if str(cached.get("pdf_path", "") or "").strip() else None
-        if cached_pdf is not None and not cached_pdf.exists():
-            cached_pdf = None
-        return FullTextResolution(
-            True,
-            str(cached.get("source_kind", "cached_full_text") or "cached_full_text"),
-            full_text=str(cached.get("scientific_text", "")).strip(),
-            pdf_path=cached_pdf,
-            source_url=str(cached.get("source_url", "") or ""),
-        )
-
-    if not runtime.get("deep_read", {}).get("search_full_text_when_pdf_missing", True):
-        return FullTextResolution(False, "missing_pdf", message="当前配置禁止在缺少 PDF 时自动搜索全文。请提供文章 PDF。")
-
-    http = HTTPClient(timeout=20)
-    crossref_meta = _search_crossref_by_doi(metadata.get("doi", "")) if metadata.get("doi") else None
-    snapshot = fetch_article_page_snapshot(
-        http,
-        build_candidate_article_urls(
-            metadata.get("doi", ""),
-            metadata.get("url", ""),
-            extra_urls=[str((crossref_meta or {}).get("url", "") or "")],
-        ),
-    )
-    pdf_urls = list((crossref_meta or {}).get("pdf_urls", []) or [])
-    for item in snapshot.pdf_urls:
-        if item not in pdf_urls:
-            pdf_urls.append(item)
-    for pdf_url in pdf_urls:
-        downloaded = _download_pdf(http, pdf_url, project)
-        if downloaded is None:
-            continue
-        extracted = _extract_pdf_text(project, downloaded, runtime)
-        if extracted:
-            pdf_page_limit = _runtime_pdf_page_limit(runtime)
-            write_article_source_cache(
-                project,
-                doi=metadata.get("doi", ""),
-                title=metadata.get("title", ""),
-                journal=metadata.get("journal", ""),
-                source_kind="downloaded_pdf",
-                source_url=pdf_url,
-                pdf_path=str(downloaded),
-                scientific_text=extracted,
-                summary_packet="",
-                pdf_page_limit=pdf_page_limit,
-            )
-            return FullTextResolution(True, "downloaded_pdf", full_text=extracted, pdf_path=downloaded, source_url=pdf_url)
-    if snapshot.is_full_text:
-        scientific_text = prepare_scientific_source_text(snapshot.full_text)
-        if scientific_text:
-            write_article_source_cache(
-                project,
-                doi=metadata.get("doi", ""),
-                title=metadata.get("title", ""),
-                journal=metadata.get("journal", ""),
-                source_kind="html_full_text",
-                source_url=snapshot.source_url,
-                pdf_path="",
-                scientific_text=scientific_text,
-                summary_packet="",
-            )
-        return FullTextResolution(
-            True,
-            "html_full_text",
-            full_text=scientific_text or snapshot.full_text,
-            pdf_path=None,
-            source_url=snapshot.source_url,
-        )
-
-    return FullTextResolution(
-        False,
-        "search_failed",
-        message="深度解读失败：未提供 PDF，且程序未能根据 DOI/题目获取到可用于深度解读的全文。请提供文章 PDF。",
-    )
+    cached = load_article_source_cache(project, doi=doi, title=title)
+    if not cached and runtime.get("deep_read", {}).get("search_full_text_when_pdf_missing", True):
+        client = HTTPClient(timeout=12)
+        material = resolve_summary_source_material(
+            doi=doi, title=title, journal=journal, url=metadata.get("url", ""), abstract="", authors=[],
+            published_date=metadata.get("published_date", ""), http=client, crossref=CrossrefClient(client),
+            project_root=project)
+        if material.scientific_text:
+            cached = load_article_source_cache(project, doi=doi, title=title)
+    if not cached:
+        return FullTextResolution(False, "missing_pdf", message="未取得可验证的全文，请提供文章 PDF。")
+    if not _cached_source_matches_runtime(cached, runtime):
+        return FullTextResolution(False, "page_limit",
+            message=f"缓存 PDF 共 {cached.get('page_count', '未知')} 页，当前读取上限为 {limit} 页，请调整后重试。")
+    path = Path(cached.get("pdf_path") or "").expanduser()
+    return FullTextResolution(True, cached["source_kind"], cached["scientific_text"],
+                              path if cached.get("pdf_path") else None, _public_source_url(cached.get("source_url", "")),
+                              pdf_sha256=cached.get("pdf_sha256", ""))
 
 
-def _download_pdf(http: HTTPClient, pdf_url: str, project: Path) -> Path | None:
-    try:
-        raw = http.get_bytes(pdf_url, headers={"Accept": "application/pdf,*/*"}, max_bytes=MAX_PDF_DOWNLOAD_BYTES)
-    except Exception:
-        return None
-    if not raw.startswith(b"%PDF"):
-        return None
-    tmp_dir = project / "tmp" / "downloaded_pdf"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    filename = sanitize_filename(pdf_url.rsplit("/", 1)[-1] or "downloaded.pdf")
-    if not filename.lower().endswith(".pdf"):
-        filename += ".pdf"
-    path = tmp_dir / filename
-    path.write_bytes(raw)
-    return path
-
-
-def _extract_pdf_text(project: Path, pdf_path: Path, runtime: dict) -> str:
-    page_limit = _runtime_pdf_page_limit(runtime)
-    extracted = extract_pdf_scientific_text(pdf_path, project_root=project, page_limit=page_limit)
-    if extracted:
-        return extracted
-    pdftotext_bin = shutil.which("pdftotext") or str(project / ".venv" / "bin" / "pdftotext")
-    command = [pdftotext_bin, "-nopgbrk", "-f", "1"]
-    if page_limit > 0:
-        command.extend(["-l", str(page_limit)])
-    command.extend([str(pdf_path), "-"])
-    try:
-        result = subprocess.run(
-            command,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-    except Exception:
-        return ""
-    return clean_abstract_text(result.stdout)
+def _extract_pdf_text(project: Path, pdf_path: Path, runtime: dict, **context) -> str:
+    return extract_pdf_scientific_text(pdf_path, project_root=project,
+                                       page_limit=_runtime_pdf_page_limit(runtime), **context)
 
 
 def _runtime_pdf_page_limit(runtime: dict) -> int:
@@ -734,6 +644,12 @@ def _cached_source_matches_runtime(cached: dict, runtime: dict) -> bool:
         return True
     if str(cached.get("text_extractor_version", "") or "") != PDF_TEXT_EXTRACTOR_VERSION:
         return False
+    if cached.get("truncated"):
+        return False
+    limit = _runtime_pdf_page_limit(runtime)
+    count = cached.get("page_count")
+    if isinstance(count, int) and count > 0:
+        return cached.get("pages_read") == count and (not limit or count <= limit)
     if "pdf_page_limit" not in cached:
         return False
     try:
@@ -744,43 +660,34 @@ def _cached_source_matches_runtime(cached: dict, runtime: dict) -> bool:
 
 
 def _find_related_summary(project: Path, doi: str) -> Path | None:
-    if not doi:
-        return None
     normalized = normalize_doi(doi)
+    if not normalized:
+        return None
+    matches = []
     for note in article_summaries_root(project).glob("*.md"):
+        if note.is_symlink():
+            continue
         try:
-            text = note.read_text(encoding="utf-8")
-        except Exception:
+            if extract_summary_doi(note.read_text(encoding="utf-8")) == normalized:
+                matches.append(note)
+        except (OSError, UnicodeDecodeError):
             continue
-        if normalize_doi(normalized) and normalize_doi(normalized) in normalize_doi(text):
-            return note
-        doi_link = build_doi_url(doi, "")
-        if doi_link and doi_link in text:
-            return note
-    return None
+    return max(matches, key=lambda note: (note.stat().st_mtime_ns, note.name), default=None)
 
 
-def _summary_payload(summary_path: Path) -> dict[str, str]:
+def _summary_payload(summary_path: Path, engine) -> dict[str, str] | None:
+    from .summary_coverage import read_coverage_marker, read_summary_fields
+    from .article_summary_markdown import extract_summary_body, extract_summary_tags
+    from .task_model import route_key
     text = summary_path.read_text(encoding="utf-8")
-    title = summary_path.stem
-    tags = []
-    for line in text.splitlines():
-        if line.startswith("- ") and "#" in line:
-            tags = [item for item in line.split() if item.startswith("#")]
-            break
-    one_sentence = ""
-    for line in text.splitlines():
-        if line.startswith("- 正文内容"):
-            continue
-        if "一句话" in line:
-            one_sentence = line.strip()
-            break
-    return {
-        "path": str(summary_path),
-        "chinese_title": title,
-        "tags": " ".join(tags),
-        "one_sentence": one_sentence,
-    }
+    marker = read_coverage_marker(text)
+    if marker.get("science_status") != "quotes_located":
+        return None
+    engine._ensure_supported_provider()
+    fields = read_summary_fields(text, extract_summary_body(text))
+    if not fields or marker.get("model_route") != route_key(engine):
+        return None
+    return dict(chinese_title=summary_path.stem, tags=" ".join(extract_summary_tags(text)), one_sentence=fields["one_sentence"])
 
 
 def _build_deep_read_output_path(
@@ -884,22 +791,19 @@ def _normalize_deep_read_analysis(
     metadata_title: str,
     full_text: str,
     related_summary: Path | None = None,
+    doi: str = "",
 ) -> DeepReadAnalysis:
-    summary_tags = _load_related_summary_tags(related_summary)
+    # Related summaries inform the model prompt, never seed labels independently of the paper.
     inferred_tags = _infer_additional_deep_read_tags(
         project,
         metadata_title=metadata_title,
         full_text=full_text,
     )
     merged_tags = list(analysis.tags)
-    for tag in summary_tags:
-        if tag not in merged_tags:
-            merged_tags.append(tag)
     for tag in inferred_tags:
         if tag not in merged_tags:
             merged_tags.append(tag)
     merged_tags = _filter_deep_read_source_status_tags(merged_tags)
-    related_summary_tag_evidence = "related_summary_tags: " + " ".join(summary_tags) if summary_tags else ""
     normalized_tags = _filter_deep_read_tags(
         project,
         metadata_title=metadata_title,
@@ -912,9 +816,12 @@ def _normalize_deep_read_analysis(
             record_candidates=True,
             title_text=metadata_title,
             body_text=full_text,
-            extra_text=related_summary_tag_evidence,
+            doi=doi,
         ),
     )
+    from .tag_evidence import corroborated_missions
+    normalized_tags = corroborated_missions(normalized_tags,analysis.tags,metadata_title,
+                        "\n".join([analysis.how,analysis.one_sentence_overview,analysis.key_results]),full_text)
     return replace(
         analysis,
         chinese_title=clean_title_text(analysis.chinese_title),
@@ -936,16 +843,6 @@ def _normalize_deep_read_analysis(
     )
 
 
-def _load_related_summary_tags(summary_path: Path | None) -> list[str]:
-    if summary_path is None or not summary_path.exists():
-        return []
-    try:
-        text = summary_path.read_text(encoding="utf-8")
-    except Exception:
-        return []
-    return extract_summary_tags(text)
-
-
 def _filter_deep_read_source_status_tags(tags: list[str]) -> list[str]:
     return [
         tag
@@ -955,6 +852,7 @@ def _filter_deep_read_source_status_tags(tags: list[str]) -> list[str]:
 
 
 def _infer_additional_deep_read_tags(project: Path, *, metadata_title: str, full_text: str) -> list[str]:
+    full_text = tag_evidence_text(full_text)
     inferred_candidates = infer_preferred_tags_from_text(
         title_text=metadata_title,
         body_text=full_text,
@@ -978,12 +876,12 @@ def _infer_additional_deep_read_tags(project: Path, *, metadata_title: str, full
     signal_rules = (
         (r"\bsubstorms?\b|亚暴", "事件/亚暴"),
         (r"\baurora\w*\b|极光", "对象/极区/极光"),
-        (r"field[-\s]?aligned current|FACs?\b|场向电流|电流体系|current\s*lines?|currentlines?|电流线", "对象/磁层/电流体系"),
+        (FAC, "对象/磁层/电流体系"),
         (r"solar wind.{0,3}magnetosphere|solarwind.{0,3}magnetosphere|S[-–—]M dynamo|太阳风[-－—]磁层|太阳风耦合", "对象/磁层/太阳风耦合"),
         (r"magnetic reconnection|磁重联", "事件/磁重联"),
     )
     for pattern, tag in signal_rules:
-        if re.search(pattern, evidence_text, flags=re.IGNORECASE) and tag not in extra:
+        if tag not in extra and re.search(pattern, evidence_text, flags=re.IGNORECASE) and supports_signal(tag, evidence_text):
             extra.append(tag)
     return extra
 

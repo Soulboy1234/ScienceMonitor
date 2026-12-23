@@ -46,6 +46,8 @@
 
 它回答的是：**当前环境和控制面是否可运行**。
 
+`doctor --consistency-only` 只核对静态状态，保留配置差异，不探测模型或扫描笔记。需要核对设备与服务时运行完整 `doctor`。输出库和 UI 的专门检查仍由相应 profile 负责。
+
 ### 2. `harness-check`
 
 命令：
@@ -229,6 +231,10 @@
 ```bash
 ./scripts/run_science_monitor.sh real-eval --check-fixtures
 ```
+
+## 验收与基线维护
+
+自 V3 起，验收拒绝用更新标记、重名替换、缺失或待核真实稿通过。默认检查不调用模型生成真实案例。真实评测须显式请求，并与程序一致性和人工签署分别报告。详见[操作说明](eval_governance_runbook.md)。
 
 ## 结果和日志去哪里看
 

@@ -13,7 +13,11 @@ def build_summary_progress_tracker(analysis_engine: AnalysisEngine | None, *, to
     reasoning_effort = ""
     seen_logs: dict[str, Path] = {}
     if analysis_engine is not None:
-        status = analysis_engine.provider_status()
+        # Display the selected model without probing a service for a progress label.
+        if getattr(analysis_engine, "provider", "") == "ollama_api" and hasattr(analysis_engine, "config"):
+            status = {"provider": "ollama_api", "ollama_model": analysis_engine.config["ollama_api"]["model"]}
+        else:
+            status = analysis_engine.provider_status()
         provider = str(status.get("provider", "") or "")
         if provider == "codex_local":
             model = str(status.get("codex_model", "") or "本机默认")

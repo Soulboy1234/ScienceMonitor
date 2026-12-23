@@ -5,10 +5,11 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 
-from .article_summary_markdown import build_tag_line, extract_summary_tags
+from .article_summary_markdown import HASH_TAG_RE, build_tag_line, decode_obsidian_tag, extract_summary_tags
+from .output_guard import publish, snapshot
+from .tag_evidence import tag_evidence_text
 from .config import (
     article_summaries_root,
     deep_reads_root,
@@ -19,7 +20,8 @@ from .config import (
     pending_tags_markdown_path,
     project_root,
 )
-from .tags import normalize_haystack_text
+from .tags import DEFAULT_CATEGORY_PREFIXES, normalize_haystack_text, tag_rules
+from .tag_candidates_store import candidate_counts, export_evidence, record_candidates, review_candidates
 
 
 FORMAL_TAGS_TITLE = "# 正式标签"
@@ -31,246 +33,8 @@ MARKDOWN_BULLET_RE = re.compile(r"^(?P<indent>\s*)-\s+(?:(?P<checkbox>\[[ xX]\])
 PENDING_REVIEW_BODY_RE = re.compile(
     r"^(?P<label>.+?)\s*[（(]\s*(?P<count>\d+)\s*次(?:[^）)]*)?[）)](?P<tail>.*)$"
 )
-EXISTING_OUTPUT_TAG_ALIAS_MAP = {
-    "仪器/数据": ["数据"],
-    "仪器/数据/数据对比": ["数据/数据对比"],
-    "太阳风-磁层能量耦合": ["对象/磁层/太阳风耦合"],
-    "磁层-电离层耦合": ["对象/磁层/电离层耦合"],
-    "Space-X事件": ["事件/SpaceX事件"],
-    "模拟研究": ["方法/数值模拟"],
-    "模式模拟": ["方法/数值模拟"],
-    "建模/经验建模": ["方法/建模/经验模型"],
-    "建模/数值模拟": ["方法/数值模拟"],
-    "模型/数值模拟": ["方法/数值模拟"],
-    "模型/MSIS/修正": ["模型/MSIS"],
-    "磁暴/HILDCAAs": ["事件/HILDCAAs"],
-    "事件/HILDCAA": ["事件/HILDCAAs"],
-    "HILDCAA": ["事件/HILDCAAs"],
-    "事件/SC": ["事件/磁暴/急始"],
-    "SC": ["事件/磁暴/急始"],
-    "事件/行星际扰动": ["对象/行星际环境"],
-    "事件/极光电喷流/AE指数": ["对象/极区/极光电集流", "指数/AE"],
-    "电离层/EIA/X-Pattern": ["对象/电离层/EIA", "对象/电离层/X-Pattern"],
-    "极区/HP": ["指数/HP"],
-    "极区/CPCP": ["指数/CPCP"],
-    "特征/MTM": ["对象/热层/MTM"],
-    "特征/午夜密度最大值": ["对象/热层/MTM"],
-    "热层/数据": ["数据"],
-    "深度学习": ["方法/建模/机器学习"],
-    "Alfvén波": ["对象/Alfven波"],
-    "热层/伺服理论": ["对象/热层/风场/伺服理论"],
-    "热层/时间延迟": ["对象/热层/响应时延"],
-    "热层/加热冷却时延": ["对象/热层/响应时延"],
-    "低热层/温度": ["对象/热层/低热层", "对象/热层/温度"],
-    "指数/太阳风": ["对象/太阳风"],
-    "工具": ["方法/建模"],
-    "热层/风": ["对象/热层/风场"],
-    "对象/热层/风": ["对象/热层/风场"],
-    "热层/质量密度": ["对象/热层/密度"],
-    "重力波/潮汐": ["对象/重力波", "对象/潮汐"],
-    "方法/统计分析": ["方法/统计研究"],
-    "方法/趋势拟合": ["方法/统计研究"],
-    "方法/频谱分析": ["方法/统计研究"],
-    "方法/模型验证": ["方法/误差估计"],
-    "方法/交叉对比": ["数据/数据对比"],
-    "方法/观测基准": ["数据/数据对比"],
-    "方法/滞后相关分析": ["特征/时滞相关"],
-    "方法/潮汐分析": ["对象/潮汐"],
-    "方法/模式识别": ["方法/建模/机器学习"],
-    "方法/数据增强": ["方法/建模/机器学习"],
-    "方法/图像翻译": ["方法/图像处理"],
-    "方法/亮度强度分析": ["方法/图像处理"],
-    "方法/MHD模拟": ["方法/数值模拟"],
-    "模型/MHD模拟": ["方法/数值模拟"],
-    "方法/PIC模拟": ["方法/数值模拟"],
-    "模型/双流体模型": ["方法/数值模拟"],
-    "模型/3D全局混合模拟": ["方法/数值模拟"],
-    "应用/模型调优": ["方法/误差估计"],
-    "极区对流/边界": ["对象/极区/对流边界"],
-    "对象/极区对all": ["对象/极区/等离子体对流"],
-    "事件/日冕物质抛": ["事件/磁暴/CME"],
-    "卫星/阻力": ["应用/卫星影响"],
-    "对象/空间天气/地磁暴": ["事件/磁暴"],
-    "对象/物理机制/Joule加热": ["对象/极区/焦耳加热"],
-    "对象/行星空间环境": ["对象/行星际环境"],
-    "对象/行星空间环境/IMF构型": ["指数/IMF"],
-    "对象/行星际环境/IMF构型": ["指数/IMF"],
-    "对象/行星空间环境/日冕物质抛射CME": ["事件/磁暴/CME"],
-    "对象/行星际环境/日冕物质抛射CME": ["事件/磁暴/CME"],
-    "仪器/磁力计": ["仪器/磁强计"],
-    "应用/空间天气预报": ["应用/预测"],
-    "应用/空间天气/预报": ["应用/预测"],
-    "应用/卫星再入/轨迹预测": ["应用/卫星轨道衰减"],
-    "模型/深度学习": ["方法/建模/机器学习"],
-    "模型/残差网络": ["方法/建模/机器学习"],
-    "方法/物理信息神经网络": ["方法/建模/机器学习/PINN"],
-    "方法/物理约束神经网络": ["方法/建模/机器学习/PINN"],
-    "方法/PINN": ["方法/建模/机器学习/PINN"],
-    "方法/PINNs": ["方法/建模/机器学习/PINN"],
-    "方法/可解释性人工智能": ["方法/可解释模型/XAI"],
-    "方法/可解释人工智能": ["方法/可解释模型/XAI"],
-    "方法/XAI": ["方法/可解释模型/XAI"],
-    "方法/机器学习/人工神经网络": ["方法/建模/机器学习"],
-    "方法/模拟": ["方法/数值模拟"],
-    "方法/评估指标": ["方法/误差估计"],
-    "方法/数据同算/IRIDEA": ["方法/数据同化"],
-    "对象/统计分析": ["方法/统计研究"],
-    "对象/计算机模拟": ["方法/数值模拟"],
-    "对象/神经网络": ["方法/建模/机器学习"],
-    "对象/人工神经网络": ["方法/建模/机器学习"],
-    "对象/数据科学": ["方法/建模/机器学习"],
-    "对象/中层大气": ["对象/中间层"],
-    "对象/低纬度电离层": ["对象/电离层/低纬"],
-    "对象/F层": ["对象/电离层"],
-    "对象/电离层/F层": ["对象/电离层"],
-    "对象/电离层/F2层": ["对象/电离层"],
-    "对象/电离层/F层峰高": ["对象/电离层/hmF2"],
-    "对象/电离层/F2层峰高": ["对象/电离层/hmF2"],
-    "对象/全球平均TEC": ["对象/电离层/TEC"],
-    "对象/EUV加热": ["指数/EUV"],
-    "对象/中性温度": ["对象/热层/温度"],
-    "对象/热层/水平风": ["对象/热层/风场"],
-    "对象/热层/一氧化氮": ["对象/热层/成分"],
-    "对象/中纬度低层热层": ["对象/热层/低热层"],
-    "对象/二维模型": ["方法/数值模拟"],
-    "对象/大气波": ["对象/重力波", "对象/潮汐"],
-    "对象/极光电子沉形成": ["对象/电子沉降"],
-    "对象/气动力学阻力": ["应用/卫星影响"],
-    "对象/电网": ["应用/基础设施"],
-    "对象/电流/极地电喷流": ["对象/极区/PEJ"],
-    "对象/电离层电导率": ["对象/电离层"],
-    "对象/磁场/行星际磁场": ["指数/IMF"],
-    "对象/航空": ["应用/空间天气影响"],
-    "对象/Swarm卫星": ["仪器/Swarm"],
-    "对象/地磁场": ["对象/地磁"],
-    "对象/极光带": ["对象/极区/极光"],
-    "对象/极区/极光椭圆": ["对象/极区/极光"],
-    "对象/极区/极帽": ["对象/极区/极盖"],
-    "对象/一氧化氮": ["对象/热层/成分"],
-    "对象/热层/NO": ["对象/热层/成分"],
-    "对象/成分/二氧化碳": ["对象/热层/成分"],
-    "仪器/NO": ["对象/热层/成分"],
-    "仪器/O": ["对象/热层/成分"],
-    "仪器/He": ["对象/热层/成分"],
-    "仪器/Ar": ["对象/热层/成分"],
-    "仪器/TADs": ["对象/热层/TAD"],
-    "仪器/IMFBy": ["指数/IMF/By"],
-    "仪器/M10.7": ["指数/M10.7"],
-    "仪器/S10.7": ["指数/S10.7"],
-    "仪器/AEJ": ["对象/极区/PEJ"],
-    "仪器/EEJ": ["对象/电离层/EEJ"],
-    "仪器/ENSO": ["事件/ENSO"],
-    "仪器/全天相机": ["仪器/全天空相机"],
-    "仪器/Digisonde": ["仪器/电离层测高仪"],
-    "仪器/不相干散射雷达": ["仪器/ISR"],
-    "对象/行星际磁场": ["指数/IMF"],
-    "对象/磁场/IMFBy": ["指数/IMF/By"],
-    "对象/磁场/IMFB_y": ["指数/IMF/By"],
-    "对象/IMFB_y": ["指数/IMF/By"],
-    "指数/IMF_By": ["指数/IMF/By"],
-    "对象/磁层/IMFBz": ["指数/IMF/Bz"],
-    "对象/磁场/IMFB_z": ["指数/IMF/Bz"],
-    "对象/IMFB_z": ["指数/IMF/Bz"],
-    "指数/IMF_Bz": ["指数/IMF/Bz"],
-    "对象/金星/感应磁层": ["对象/其他行星/金星"],
-    "对象/水星/磁尾": ["对象/其他行星/水星"],
-    "对象/磁尾/O+": ["对象/重离子"],
-    "对象/磁尾/O2+": ["对象/重离子"],
-    "对象/高能粒子/相对论性电子": ["对象/相对论电子"],
-    "对象/OMNI数据": ["仪器/OMNI"],
-    "模型/TIE-GCM": ["模型/TIEGCM"],
-    "仪器/TIE-GCM": ["模型/TIEGCM"],
-    "模型/TIEGCO": ["模型/TIEGCM"],
-    "模型/NRLMSIS": ["模型/NRLMSISE-00"],
-    "模型/SD-WACCMX": ["模型/WACCM-X"],
-    "模型/Weimer电势模型": ["模型/Weimer"],
-    "方法/数值模拟/SD-WACCMX": ["模型/WACCM-X"],
-    "方法/建模/误差传播": ["方法/误差估计"],
-    "方法/文献综introspective": ["综述"],
-    "仪器/THEMIS": ["仪器/THEMIS_A-E"],
-    "仪器/thEMiS": ["仪器/THEMIS_A-E"],
-    "仪器/地面磁力计": ["仪器/磁强计"],
-    "仪器/ACE卫星": ["仪器/ACE"],
-    "仪器/GRACEA": ["仪器/GRACE"],
-    "对象/低地球轨道/卫星": ["应用/卫星轨道"],
-    "对象/低地球轨道卫星": ["应用/卫星轨道"],
-    "对象/卫星星座": ["应用/卫星轨道"],
-    "应用/碰撞风险评估": ["应用/卫星轨道"],
-    "应用/碰撞概率预测": ["应用/卫星轨道"],
-    "应用/风险评估": ["应用/空间天气影响"],
-    "赤道/质量密度异常": ["对象/热层/EMA"],
-    "研究星球/土星": ["对象/其他行星/土星"],
-    "研究星球/木星": ["对象/其他行星/木星"],
-}
-DEFAULT_CATEGORY_PREFIXES = {
-    "热层": "research_object",
-    "电离层": "research_object",
-    "极区": "research_object",
-    "磁层": "research_object",
-    "日地耦合": "research_object",
-    "重力波": "research_object",
-    "其他行星": "research_object",
-    "低热层": "research_object",
-    "火星": "research_object",
-    "逃逸层": "research_object",
-    "赤道": "research_object",
-    "中间层": "research_object",
-    "场": "research_object",
-    "地磁": "research_object",
-    "环电流": "research_object",
-    "等离子体层": "research_object",
-    "粒子注入": "research_object",
-    "磁层顶": "research_object",
-    "弓激波": "research_object",
-    "周期扰动": "research_object",
-    "动力学过程": "research_object",
-    "Alfvén波": "research_object",
-    "潮汐": "research_object",
-    "磁暴": "event_driver",
-    "太阳风": "event_driver",
-    "行星际激波": "event_driver",
-    "SSW": "event_driver",
-    "亚暴": "event_driver",
-    "磁重联": "event_driver",
-    "SEP": "event_driver",
-    "Space-X事件": "event_driver",
-    "太空台风": "event_driver",
-    "仪器": "instrument_data",
-    "数据": "instrument_data",
-    "卫星": "instrument_data",
-    "探测器": "instrument_data",
-    "台站": "instrument_data",
-    "指数": "index_control",
-    "参数": "index_control",
-    "模型": "model_method",
-    "建模": "model_method",
-    "深度学习": "model_method",
-    "模拟研究": "model_method",
-    "数据同化": "model_method",
-    "统计研究": "model_method",
-    "误差估计": "model_method",
-    "工具": "model_method",
-    "可解释模型": "model_method",
-    "方法": "model_method",
-    "特征": "result_feature",
-    "空间天气": "application_impact",
-    "卫星影响": "application_impact",
-    "业务化预报": "application_impact",
-    "卫星轨道衰减": "application_impact",
-    "空间天气影响": "application_impact",
-    "预测": "application_impact",
-    "应用": "application_impact",
-    "信息来源": "status",
-    "综述": "status",
-    "Todo": "status",
-    "重要": "status",
-    "展望": "status",
-    "科学思考": "status",
-    "同行评审": "status",
-    "摘要缺失": "status",
-    "元数据": "status",
-    "状态": "status",
-}
+_RULES = tag_rules("governance")
+EXISTING_OUTPUT_TAG_ALIAS_MAP = _RULES["EXISTING_OUTPUT_TAG_ALIAS_MAP"]
 
 
 @dataclass(frozen=True)
@@ -362,249 +126,14 @@ PENDING_FAMILY_SPECS = (
     PendingTagFamilySpec("data_assets", "F. 数据资产家族"),
     PendingTagFamilySpec("models_methods", "G. 模型-方法家族"),
     PendingTagFamilySpec("applications_impacts", "H. 应用-工程影响家族"),
+    PendingTagFamilySpec("other_events", "I. 其他事件与驱动"),
 )
 PENDING_FAMILY_BY_ID = {item.id: item for item in PENDING_FAMILY_SPECS}
 PENDING_FAMILY_TITLES = {item.title: item.id for item in PENDING_FAMILY_SPECS}
-PENDING_DROP_PREFIXES = (
-    "对象/原行星盘",
-    "对象/形成/卵石吸积",
-    "对象/恒星",
-    "对象/系外行星",
-    "对象/脉冲星",
-    "对象/同行评审",
-    "对象/期刊/编务",
-    "对象/区域/",
-    "对象/地区/",
-    "对象/时间/",
-    "对象/学科/",
-    "对象/组织/",
-    "对象/领域/",
-    "对象/人群/",
-    "对象/观测站/",
-    "对象/多点观测/",
-    "对象/活动区/",
-    "对象/活动指标/",
-    "对象/太阳活动周/",
-    "对象/太阳周/",
-    "对象/参数/",
-    "对象/指标/",
-    "对象/观测/",
-    "对象/探测/",
-    "对象/载荷/",
-    "对象/介质/",
-    "对象/驱动/",
-    "对象/通信/",
-    "对象/物理机制/",
-    "对象/物理对象/",
-    "对象/物理量/",
-    "对象/物理过程/",
-    "对象/现象/",
-    "对象/空间天气/",
-    "对象/评估/",
-)
-PENDING_DROP_EXACT_TAGS = {
-    "对象/地方时",
-    "对象/预条件",
-    "对象/多年统计",
-    "对象/时变",
-    "对象/时空过程",
-    "对象/演化/时空过程",
-    "对象/雷达",
-    "仪器/Honolulu",
-    "对象/辐射/X射线",
-    "对象/空间天气",
-    "对象/卫星",
-    "仪器/卫星",
-    "对象/数据管理",
-    "方法/数据分析",
-    "对象/数据分析",
-    "模型/物理模型",
-    "数据分析",
-}
+PENDING_DROP_PREFIXES = tuple(_RULES["PENDING_DROP_PREFIXES"])
+PENDING_DROP_EXACT_TAGS = set(_RULES["PENDING_DROP_EXACT_TAGS"])
 PENDING_DROP_KEYWORDS = ("同行评审", "编务", "原行星盘", "系外行星", "脉冲星", "调查问卷", "早期职业科研人员")
-PENDING_DIRECT_REWRITE_MAP = {
-    "对象/南北不对称": "特征/南北半球不对称性",
-    "事件/平流层突然增温": "事件/SSW",
-    "事件/HILDCAA": "事件/HILDCAAs",
-    "事件/SC": "事件/磁暴/急始",
-    "事件/行星际扰动": "对象/行星际环境",
-    "事件/极光电喷流/AE指数": "指数/AE",
-    "对象/日食": "事件/日食",
-    "对象/低层大气波动/平流层突然增温": "事件/SSW",
-    "对象/轨道数据/TLE": "数据/TLE",
-    "对象/太阳与日球层/太阳耀斑": "事件/太阳耀斑",
-    "对象/太阳与日球层/太阳质子事件": "事件/SEP",
-    "对象/太阳/紫外辐照度": "指数/EUV",
-    "对象/太阳活动/耀斑": "事件/太阳耀斑",
-    "对象/耀斑/紧凑耀斑": "事件/太阳耀斑",
-    "方法/深度神经网络": "方法/建模/机器学习",
-    "方法/深度学习": "方法/建模/机器学习",
-    "方法/人工神经网络": "方法/建模/机器学习",
-    "方法/物理信息神经网络": "方法/建模/机器学习/PINN",
-    "方法/物理约束神经网络": "方法/建模/机器学习/PINN",
-    "方法/PINN": "方法/建模/机器学习/PINN",
-    "方法/PINNs": "方法/建模/机器学习/PINN",
-    "方法/可解释性人工智能": "方法/可解释模型/XAI",
-    "方法/可解释人工智能": "方法/可解释模型/XAI",
-    "方法/XAI": "方法/可解释模型/XAI",
-    "方法/WideLearning": "方法/建模/机器学习",
-    "方法/机器学习/人工神经网络": "方法/建模/机器学习",
-    "方法/模拟": "方法/数值模拟",
-    "方法/MHD模拟": "方法/数值模拟",
-    "模型/MHD模拟": "方法/数值模拟",
-    "方法/PIC模拟": "方法/数值模拟",
-    "模型/双流体模型": "方法/数值模拟",
-    "模型/3D全局混合模拟": "方法/数值模拟",
-    "方法/趋势拟合": "方法/统计研究",
-    "方法/频谱分析": "方法/统计研究",
-    "方法/交叉对比": "数据/数据对比",
-    "方法/观测基准": "数据/数据对比",
-    "方法/滞后相关分析": "特征/时滞相关",
-    "方法/潮汐分析": "对象/潮汐",
-    "方法/模式识别": "方法/建模/机器学习",
-    "方法/数据增强": "方法/建模/机器学习",
-    "方法/图像翻译": "方法/图像处理",
-    "方法/亮度强度分析": "方法/图像处理",
-    "方法/模型验证": "方法/误差估计",
-    "应用/模型调优": "方法/误差估计",
-    "方法/评估指标": "方法/误差估计",
-    "方法/数据同算/IRIDEA": "方法/数据同化",
-    "对象/统计分析": "方法/统计研究",
-    "对象/计算机模拟": "方法/数值模拟",
-    "对象/神经网络": "方法/建模/机器学习",
-    "对象/人工神经网络": "方法/建模/机器学习",
-    "对象/数据科学": "方法/建模/机器学习",
-    "对象/太阳活动/F10.7": "指数/F107",
-    "对象/高能粒子/电子通量": "对象/高能粒子/电子",
-    "对象/高能粒子/辐射带电子": "对象/高能粒子/电子",
-    "对象/日球层/太阳风参数": "对象/太阳风",
-    "对象/太阳风/磁偏折": "对象/太阳风",
-    "对象/太阳风/阿尔芬面": "对象/太阳/日球层",
-    "对象/行星空间环境": "对象/行星际环境",
-    "对象/行星空间环境/IMF构型": "指数/IMF",
-    "对象/行星际环境/IMF构型": "指数/IMF",
-    "对象/行星空间环境/日冕物质抛射CME": "事件/磁暴/CME",
-    "对象/行星际环境/日冕物质抛射CME": "事件/磁暴/CME",
-    "对象/行星际环境驱动/低动压": "对象/太阳风/动压",
-    "对象/行星际环境驱动/低阿尔芬马赫数太阳风": "对象/太阳风",
-    "对象/日地耦合/太阳风-地磁耦合": "对象/磁层/太阳风耦合",
-    "对象/日地耦合/前震": "对象/磁层/弓激波",
-    "对象/地磁场/地磁扰动": "对象/地磁",
-    "对象/磁场/地磁坐标": "对象/地磁",
-    "对象/地磁扰动": "对象/地磁",
-    "对象/极区/极光带": "对象/极区/极光",
-    "对象/极光带": "对象/极区/极光",
-    "对象/中层大气": "对象/中间层",
-    "对象/低纬度电离层": "对象/电离层/低纬",
-    "对象/F层": "对象/电离层",
-    "对象/电离层/F层": "对象/电离层",
-    "对象/电离层/F2层": "对象/电离层",
-    "对象/电离层/F层峰高": "对象/电离层/hmF2",
-    "对象/电离层/F2层峰高": "对象/电离层/hmF2",
-    "对象/全球平均TEC": "对象/电离层/TEC",
-    "对象/EUV加热": "指数/EUV",
-    "对象/中性温度": "对象/热层/温度",
-    "对象/热层/风": "对象/热层/风场",
-    "对象/热层/水平风": "对象/热层/风场",
-    "对象/热层/一氧化氮": "对象/热层/成分",
-    "对象/极区对all": "对象/极区/等离子体对流",
-    "事件/日冕物质抛": "事件/磁暴/CME",
-    "对象/中纬度低层热层": "对象/热层/低热层",
-    "对象/二维模型": "方法/数值模拟",
-    "对象/大气波": "对象/重力波",
-    "对象/极光电子沉形成": "对象/电子沉降",
-    "对象/气动力学阻力": "应用/卫星影响",
-    "对象/电网": "应用/基础设施",
-    "对象/电流/极地电喷流": "对象/极区/PEJ",
-    "对象/电离层电导率": "对象/电离层",
-    "对象/磁场/行星际磁场": "指数/IMF",
-    "对象/航空": "应用/空间天气影响",
-    "对象/Swarm卫星": "仪器/Swarm",
-    "对象/地磁场": "对象/地磁",
-    "对象/极区/极光椭圆": "对象/极区/极光",
-    "对象/极区/极帽": "对象/极区/极盖",
-    "对象/一氧化氮": "对象/热层/成分",
-    "对象/热层/NO": "对象/热层/成分",
-    "对象/成分/二氧化碳": "对象/热层/成分",
-    "仪器/NO": "对象/热层/成分",
-    "仪器/O": "对象/热层/成分",
-    "仪器/He": "对象/热层/成分",
-    "仪器/Ar": "对象/热层/成分",
-    "仪器/TADs": "对象/热层/TAD",
-    "仪器/IMFBy": "指数/IMF/By",
-    "仪器/M10.7": "指数/M10.7",
-    "仪器/S10.7": "指数/S10.7",
-    "仪器/AEJ": "对象/极区/PEJ",
-    "仪器/EEJ": "对象/电离层/EEJ",
-    "仪器/ENSO": "事件/ENSO",
-    "仪器/全天相机": "仪器/全天空相机",
-    "仪器/Digisonde": "仪器/电离层测高仪",
-    "仪器/不相干散射雷达": "仪器/ISR",
-    "对象/热层/白昼气辉": "对象/气辉",
-    "对象/平流层/极涡": "对象/中间层",
-    "对象/电离层/中纬度": "对象/电离层/中纬",
-    "对象/电离层/中高纬": "对象/电离层/高纬",
-    "对象/电离层/振幅闪烁": "对象/电离层/闪烁",
-    "对象/近地空间/激波": "对象/行星际激波",
-    "对象/磁层/外辐射带": "对象/高能粒子/电子",
-    "对象/感应电流/GIC指数": "应用/基础设施",
-    "对象/事件统计/强度分级": "方法/统计研究",
-    "对象/空间天气/地磁暴": "事件/磁暴",
-    "对象/物理机制/Joule加热": "对象/极区/焦耳加热",
-    "对象/能量转换/Joule加热": "对象/极区/焦耳加热",
-    "对象/太阳驱动/EUV通量": "指数/EUV",
-    "对象/太阳驱动/EUV辐射": "指数/EUV",
-    "对象/太阳活动/F10.7指数": "指数/F107",
-    "对象/行星际磁场": "指数/IMF",
-    "对象/磁场/IMFBy": "指数/IMF/By",
-    "对象/磁场/IMFB_y": "指数/IMF/By",
-    "对象/IMFB_y": "指数/IMF/By",
-    "指数/IMF_By": "指数/IMF/By",
-    "对象/磁层/IMFBz": "指数/IMF/Bz",
-    "对象/磁场/IMFB_z": "指数/IMF/Bz",
-    "对象/IMFB_z": "指数/IMF/Bz",
-    "指数/IMF_Bz": "指数/IMF/Bz",
-    "对象/OMNI数据": "仪器/OMNI",
-    "模型/TIE-GCM": "模型/TIEGCM",
-    "仪器/TIE-GCM": "模型/TIEGCM",
-    "模型/TIEGCO": "模型/TIEGCM",
-    "模型/NRLMSIS": "模型/NRLMSISE-00",
-    "模型/SD-WACCMX": "模型/WACCM-X",
-    "模型/Weimer电势模型": "模型/Weimer",
-    "方法/数值模拟/SD-WACCMX": "模型/WACCM-X",
-    "方法/建模/误差传播": "方法/误差估计",
-    "方法/文献综introspective": "综述",
-    "仪器/THEMIS": "仪器/THEMIS_A-E",
-    "仪器/thEMiS": "仪器/THEMIS_A-E",
-    "仪器/地面磁力计": "仪器/磁强计",
-    "仪器/ACE卫星": "仪器/ACE",
-    "仪器/GRACEA": "仪器/GRACE",
-    "方法/问卷调查": "方法/统计研究",
-    "仪器/MIGHTI": "仪器/ICON",
-    "仪器/TIMED-SABER": "仪器/SABER",
-    "仪器/RadioSolarNetwork": "仪器/射电",
-    "仪器/全天空相机": "仪器/极光图像",
-    "仪器/磁力计": "仪器/磁强计",
-    "应用/预报/短时预报": "应用/预测",
-    "应用/预报/短期预测": "应用/预测",
-    "应用/空间天气预报": "应用/预测",
-    "应用/空间天气/预报": "应用/预测",
-    "应用/预报": "应用/预测",
-    "应用/卫星再入/轨迹预测": "应用/卫星轨道衰减",
-    "对象/低地球轨道/卫星": "应用/卫星轨道",
-    "对象/低地球轨道卫星": "应用/卫星轨道",
-    "对象/卫星星座": "应用/卫星轨道",
-    "应用/碰撞风险评估": "应用/卫星轨道",
-    "应用/碰撞概率预测": "应用/卫星轨道",
-    "应用/风险评估": "应用/空间天气影响",
-    "对象/金星/感应磁层": "对象/其他行星/金星",
-    "对象/水星/磁尾": "对象/其他行星/水星",
-    "对象/磁尾/O+": "对象/重离子",
-    "对象/磁尾/O2+": "对象/重离子",
-    "对象/高能粒子/相对论性电子": "对象/相对论电子",
-    "方法/E-CHAIM": "模型/E-CHAIM",
-    "仪器/E-CHAIM": "模型/E-CHAIM",
-}
+PENDING_DIRECT_REWRITE_MAP = _RULES["PENDING_DIRECT_REWRITE_MAP"]
 
 
 def _pending_family_specs() -> tuple[PendingTagFamilySpec, ...]:
@@ -635,9 +164,9 @@ def _infer_pending_context_prefixes(*, title_text: str = "", body_text: str = ""
         return ()
     hints: list[str] = []
     signal_rules = (
-        (r"ionosphere|电离层|tec|fof2|hmf2|eia|epb|equatorial|esf|mstid", "对象/电离层"),
-        (r"polar|极区|aurora|auroral|superdarn|cusp|polarcap|fac|saps", "对象/极区"),
-        (r"thermosphere|热层|neutralwind|neutral wind|density|mass density", "对象/热层"),
+        (r"ionosphere|电离层|(?<![a-z0-9])(?:tec|fof2|hmf2|eia|epb|esf|mstid)(?![a-z0-9])|equatorial", "对象/电离层"),
+        (r"polar|极区|aurora|auroral|superdarn|cusp|polarcap|(?<![a-z0-9])(?:facs?|saps)(?![a-z0-9])", "对象/极区"),
+        (r"thermosphere|热层|neutralwind|neutral wind|neutral density|thermospheric density", "对象/热层"),
         (r"magnetosphere|磁层|radiation belt|ring current|plasmasphere|substorm", "对象/磁层"),
     )
     for pattern, prefix in signal_rules:
@@ -760,7 +289,11 @@ def _infer_pending_family_id(tag: str, category_id: str) -> str:
     if category_id == "application_impact":
         return "applications_impacts"
     if category_id == "event_driver":
-        return "solar_corona_heliosphere"
+        if clean.startswith(("事件/太阳", "事件/日食", "事件/日冕", "事件/耀斑", "事件/HSS")):
+            return "solar_corona_heliosphere"
+        if clean.startswith(("事件/磁", "事件/亚暴", "事件/极光")):
+            return "magnetosphere_particles"
+        return "other_events"
     return "it_coupling_extensions" if clean.startswith("对象/") else "solar_corona_heliosphere"
 
 
@@ -968,62 +501,63 @@ def resolve_existing_output_tag(tag: str, formal_labels: set[str]) -> list[str] 
     return None
 
 
+def managed_tag_rows(text: str):
+    """Yield generated tag suffixes only. Stop at the first user-editable block."""
+    for index, line in enumerate(text.splitlines(keepends=True)):
+        stripped = line.lstrip()
+        if stripped.startswith(("- 「文中引用」", "- 「好句子」", "- 「关联报告」", "记录时间戳")):
+            break
+        if not stripped.startswith(("- 标签：", "- 标签:", "- [DOI]", "- [PDF]", "- #")):
+            continue
+        suffix = re.search(r"(?<!\S)(?:#[^\s#]+[ \t]*)+(\r?\n)?\Z", line)
+        if suffix:
+            tags = [decode_obsidian_tag(item) for item in HASH_TAG_RE.findall(suffix.group())]
+            yield index, tags, line[:suffix.start()].rstrip(), suffix.group(1) or ""
+
+
+def _managed_tags(text: str) -> list[str]:
+    return list(dict.fromkeys(tag for _, tags, _, _ in managed_tag_rows(text) for tag in tags))
+
+
+def _rewrite_tag_rows(text: str, resolve):
+    lines = text.splitlines(keepends=True)
+    changes = []
+    for index, tags, prefix, ending in managed_tag_rows(text):
+        rebuilt = []
+        for tag in tags:
+            targets = tuple(resolve(tag))
+            if targets != (tag,):
+                changes.append((tag, targets))
+            for target in targets:
+                clean = _clean_markdown_tag_label(target)
+                if clean and clean not in rebuilt:
+                    rebuilt.append(clean)
+        if rebuilt != tags:
+            lines[index] = f"{prefix} {build_tag_line(rebuilt)}".rstrip() + ending
+    return "".join(lines), _dedupe_change_pairs(changes)
+
+
 def reconcile_output_markdown_tags(
-    base_dir: Path,
-    *,
-    formal_labels: set[str],
+    base_dir: Path, *, formal_labels: set[str], root: Path | None = None,
 ) -> OutputTagRewriteResult:
     scanned_files = 0
-    modified_entries: list[OutputTagRewriteEntry] = []
+    modified_entries = []
     remaining_nonformal_counts: dict[str, int] = {}
+    writes = {}
     for path in sorted(base_dir.rglob("*.md")):
         if path.name.startswith("."):
             continue
         scanned_files += 1
-        text = path.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        changed = False
-        changes: list[tuple[str, tuple[str, ...]]] = []
-        for index, line in enumerate(lines):
-            if not line.startswith("- ") or "#" not in line:
-                continue
-            original_tags = extract_summary_tags(line)
-            if not original_tags:
-                continue
-            rebuilt_tags: list[str] = []
-            seen: set[str] = set()
-            line_changed = False
-            for original in original_tags:
-                resolved = resolve_existing_output_tag(original, formal_labels)
-                resolved_tags = resolved if resolved else [original]
-                if tuple(resolved_tags) != (original,):
-                    changes.append((original, tuple(resolved_tags)))
-                    line_changed = True
-                for item in resolved_tags:
-                    canonical = _clean_markdown_tag_label(item)
-                    if canonical and canonical not in seen:
-                        seen.add(canonical)
-                        rebuilt_tags.append(canonical)
-            if line_changed:
-                prefix = line.split("#", 1)[0].rstrip()
-                tag_line = build_tag_line(rebuilt_tags)
-                lines[index] = f"{prefix} {tag_line}".rstrip()
-                changed = True
-        updated_text = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
-        if changed:
-            path.write_text(updated_text, encoding="utf-8")
-        current_tags = extract_summary_tags(updated_text)
-        remaining_nonformal = tuple(tag for tag in current_tags if tag not in formal_labels)
-        if changed:
-            modified_entries.append(
-                OutputTagRewriteEntry(
-                    path=path,
-                    changes=_dedupe_change_pairs(changes),
-                    remaining_nonformal=remaining_nonformal,
-                )
-            )
-        for tag in remaining_nonformal:
-            remaining_nonformal_counts[tag] = int(remaining_nonformal_counts.get(tag, 0) or 0) + 1
+        old = snapshot(path)
+        updated, changes = _rewrite_tag_rows(old.decode(), lambda tag: resolve_existing_output_tag(tag, formal_labels) or (tag,))
+        remaining = tuple(tag for tag in _managed_tags(updated) if tag not in formal_labels)
+        if changes:
+            writes[path] = old, updated.encode()
+            modified_entries.append(OutputTagRewriteEntry(path, changes, remaining))
+        for tag in remaining:
+            remaining_nonformal_counts[tag] = remaining_nonformal_counts.get(tag, 0) + 1
+    if writes:
+        publish(root or base_dir, writes)
     return OutputTagRewriteResult(
         scanned_files=scanned_files,
         modified_entries=modified_entries,
@@ -1093,70 +627,22 @@ def write_tag_candidates_report(root: Path | None = None, *, min_count: int = 2,
     del min_count, limit
     project = root or project_root()
     refresh_pending_tag_files(project)
+    export_evidence(project)
     return pending_tags_markdown_path(project)
 
 
 def record_pending_tags(
-    root: Path | None,
-    tags: list[str],
-    *,
-    context: str = "",
-    categories: dict[str, str] | None = None,
+    root: Path | None, tags: list[str], *, context: str = "", categories: dict[str, str] | None = None,
+    doi: str = "", title_text: str = "", body_text: str = "",
 ) -> None:
+    """Register evidence locally. Only explicit review refreshes project assets."""
+    del categories  # classification always uses the same taxonomy as review
     project = root or project_root()
-    ensure_tag_governance_files(project)
-    focus_payload = _load_json_file(focus_tags_config_path(project), default={})
-    formal_labels = {str(item.get("label", "")).strip() for item in focus_payload.get("tags", []) if str(item.get("label", "")).strip()}
-    payload = _load_json_file(pending_tags_json_path(project), default=_default_pending_payload())
-    payload.setdefault("tags", {})
-    raw_tags = payload["tags"]
-    if not isinstance(raw_tags, dict):
-        raw_tags = {}
-        payload["tags"] = raw_tags
-    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    changed = False
-    for tag in tags:
-        decision = govern_pending_candidate_tag(
-            str(tag or "").strip(),
-            formal_labels=formal_labels,
-            focus_payload=focus_payload,
-        )
-        if decision.status != "pending":
-            continue
-        canonical = decision.tag
-        entry = raw_tags.get(canonical)
-        if not isinstance(entry, dict):
-            entry = {
-                "category": decision.category_id,
-                "family": decision.family_id,
-                "count": 0,
-                "first_seen": now,
-                "last_seen": now,
-                "contexts": {},
-                "selected": False,
-                "note": "",
-                "usage_count": 0,
-                "usage_by_kind": {"article_summaries": 0, "deep_reads": 0},
-            }
-        entry["category"] = str(entry.get("category", "") or decision.category_id or (categories or {}).get(canonical) or _infer_category_id(canonical, focus_payload))
-        entry["family"] = str(entry.get("family", "") or decision.family_id or _infer_pending_family_id(canonical, entry["category"]))
-        entry["count"] = int(entry.get("count", 0) or 0) + 1
-        entry.setdefault("first_seen", now)
-        entry["last_seen"] = now
-        contexts = entry.get("contexts")
-        if not isinstance(contexts, dict):
-            contexts = {}
-        if context:
-            contexts[context] = int(contexts.get(context, 0) or 0) + 1
-        entry["contexts"] = contexts
-        entry.setdefault("selected", False)
-        entry.setdefault("note", "")
-        entry.setdefault("usage_count", 0)
-        entry.setdefault("usage_by_kind", {"article_summaries": 0, "deep_reads": 0})
-        raw_tags[canonical] = entry
-        changed = True
-    if changed:
-        _write_json_if_changed(pending_tags_json_path(project), payload)
+    focus = _load_json_file(focus_tags_config_path(project), default={})
+    formal = {item["label"] for item in focus.get("tags", []) if isinstance(item, dict) and item.get("label")}
+    candidates = [govern_pending_candidate_tag(tag, formal_labels=formal, focus_payload=focus) for tag in tags]
+    record_candidates(project, [item.tag for item in candidates if item.status == "pending"],
+                      context=context, doi=doi, title=title_text, source=body_text)
 
 
 def refresh_pending_tag_files(root: Path | None = None) -> Path:
@@ -1168,93 +654,47 @@ def refresh_pending_tag_files(root: Path | None = None) -> Path:
     payload["version"] = 2
     payload["description"] = _default_pending_payload()["description"]
     payload.setdefault("tags", {})
-    raw_tags = payload["tags"] if isinstance(payload.get("tags"), dict) else {}
+    raw_tags = payload["tags"] if isinstance(payload["tags"], dict) else {}
     review_state = _parse_pending_tag_review_state(pending_tags_markdown_path(project))
-    formal_labels = {str(item.get("label", "")).strip() for item in focus_payload.get("tags", []) if str(item.get("label", "")).strip()}
+    formal = {item.get("label") for item in focus_payload.get("tags", []) if isinstance(item, dict)}
     usage_counts = collect_pending_tag_usage(project)
-
-    normalized_registry: dict[str, dict] = {}
-    for tag, entry in raw_tags.items():
-        if not isinstance(entry, dict):
-            entry = {}
-        decision = govern_pending_candidate_tag(
-            str(tag or "").strip(),
-            formal_labels=formal_labels,
-            focus_payload=focus_payload,
-        )
+    observations = candidate_counts(project)
+    normalized = {}
+    for tag in dict.fromkeys([*raw_tags, *observations, *usage_counts]):
+        decision = govern_pending_candidate_tag(tag, formal_labels=formal, focus_payload=focus_payload)
         if decision.status != "pending":
             continue
         canonical = decision.tag
-        bucket = normalized_registry.setdefault(
-            canonical,
-            {
-                "category": decision.category_id,
-                "family": decision.family_id,
-                "count": 0,
-                "first_seen": "",
-                "last_seen": "",
-                "contexts": {},
-                "selected": False,
-                "note": "",
-                "usage_count": 0,
-                "usage_by_kind": {"article_summaries": 0, "deep_reads": 0},
-            },
-        )
-        bucket["category"] = decision.category_id
-        bucket["family"] = decision.family_id
-        bucket["count"] = int(bucket.get("count", 0) or 0) + int(entry.get("count", 0) or 0)
-        bucket["first_seen"] = _earlier_timestamp(str(bucket.get("first_seen", "") or ""), str(entry.get("first_seen", "") or ""))
-        bucket["last_seen"] = _later_timestamp(str(bucket.get("last_seen", "") or ""), str(entry.get("last_seen", "") or ""))
-        bucket["contexts"] = _merge_count_maps(bucket.get("contexts", {}), entry.get("contexts", {}))
-        preserved_state = review_state.get(canonical, review_state.get(str(tag or "").strip(), {}))
-        bucket["selected"] = bool(preserved_state.get("selected", entry.get("selected", False)) or bucket.get("selected", False))
-        bucket["note"] = str(preserved_state.get("note", "") or entry.get("note", "") or bucket.get("note", ""))
-
-    for canonical, usage in usage_counts.items():
-        decision = govern_pending_candidate_tag(
-            canonical,
-            formal_labels=formal_labels,
-            focus_payload=focus_payload,
-        )
-        if decision.status != "pending":
+        entry = raw_tags.get(tag, {})
+        entry = entry if isinstance(entry, dict) else {}
+        observed = observations.get(tag, {})
+        review = review_state.get(tag, review_state.get(canonical, entry))
+        usage = usage_counts.get(canonical, {})
+        historical = bool(entry.get("usage_count") or entry.get("historical"))
+        if not (usage or observed or historical or review.get("selected") or review.get("note")):
             continue
-        bucket = normalized_registry.setdefault(
-            decision.tag,
-            {
-                "category": decision.category_id,
-                "family": decision.family_id,
-                "count": 0,
-                "first_seen": "",
-                "last_seen": "",
-                "contexts": {},
-                "selected": False,
-                "note": "",
-                "usage_count": 0,
-                "usage_by_kind": {"article_summaries": 0, "deep_reads": 0},
-            },
-        )
-        bucket["category"] = decision.category_id
-        bucket["family"] = decision.family_id
-        preserved_state = review_state.get(decision.tag, {})
-        bucket["selected"] = bool(preserved_state.get("selected", bucket.get("selected", False)))
-        bucket["note"] = str(preserved_state.get("note", "") or bucket.get("note", ""))
-        bucket["usage_count"] = int(usage.get("count", 0) or 0)
-        bucket["usage_by_kind"] = {
-            "article_summaries": int((usage.get("by_kind", {}) or {}).get("article_summaries", 0) or 0),
-            "deep_reads": int((usage.get("by_kind", {}) or {}).get("deep_reads", 0) or 0),
-        }
-
-    normalized: dict[str, dict] = {}
-    for canonical, entry in normalized_registry.items():
-        usage_count = int(entry.get("usage_count", 0) or 0)
-        if usage_count <= 0:
-            continue
-        normalized[canonical] = entry
+        bucket = normalized.setdefault(canonical, dict(
+            category=decision.category_id, family=decision.family_id, count=0, contexts={},
+            usage_count=int(usage.get("count", 0)),
+            usage_by_kind=usage.get("by_kind", {"article_summaries": 0, "deep_reads": 0}),
+            selected=False, note="", first_seen="", last_seen=""))
+        bucket["first_seen"] = _earlier_timestamp(bucket["first_seen"], str(entry.get("first_seen") or observed.get("first_seen", "")))
+        bucket["last_seen"] = _later_timestamp(bucket["last_seen"], str(observed.get("last_seen") or entry.get("last_seen", "")))
+        bucket["count"] += int(observed.get("count", entry.get("count", 0)) or 0)
+        bucket["contexts"] = _merge_count_maps(bucket["contexts"], observed.get("contexts", entry.get("contexts")))
+        bucket["selected"] |= bool(review.get("selected"))
+        bucket["note"] = str(review.get("note") or bucket["note"])
+        if historical and not usage:
+            bucket["historical"] = True
+        if observed:
+            bucket["observed_papers"] = int(observed["count"])
     payload["tags"] = normalized
     _write_json_if_changed(pending_tags_json_path(project), payload)
     markdown_path = pending_tags_markdown_path(project)
     markdown_path.parent.mkdir(parents=True, exist_ok=True)
-    markdown_path.write_text(render_pending_tags_markdown(payload, focus_payload), encoding="utf-8")
+    text = render_pending_tags_markdown(payload, focus_payload)
+    if not markdown_path.exists() or markdown_path.read_text(encoding="utf-8") != text:
+        markdown_path.write_text(text, encoding="utf-8")
     return markdown_path
 
 
@@ -1286,7 +726,7 @@ def collect_output_tag_usage(root: Path | None = None) -> dict[str, dict[str, ob
             except Exception:
                 continue
             seen = []
-            for tag in extract_summary_tags(text):
+            for tag in _managed_tags(text):
                 if tag not in seen:
                     seen.append(tag)
             for tag in seen:
@@ -1316,9 +756,9 @@ def collect_pending_tag_usage(root: Path | None = None) -> dict[str, dict[str, o
                 text = path.read_text(encoding="utf-8")
             except Exception:
                 continue
-            context_prefixes = _infer_pending_context_prefixes(title_text=path.stem, body_text=text)
+            context_prefixes = _infer_pending_context_prefixes(title_text=path.stem, body_text=tag_evidence_text(text))
             seen: set[str] = set()
-            for raw_tag in extract_summary_tags(text):
+            for raw_tag in _managed_tags(text):
                 decision = govern_pending_candidate_tag(
                     raw_tag,
                     formal_labels=formal_labels,
@@ -1393,50 +833,20 @@ def _apply_pending_review_to_outputs(
 
     protected_files: list[Path] = []
     rewritten_entries: list[OutputTagRewriteEntry] = []
+    writes = {}
     for path in _iter_auto_output_paths(project):
-        text = path.read_text(encoding="utf-8")
-        file_tags = extract_summary_tags(text)
-        protected_delete_request = any(tag in remove_only_tags for tag in file_tags)
-        if protected_delete_request:
+        old = snapshot(path)
+        text = old.decode()
+        if remove_only_tags.intersection(_managed_tags(text)):
             protected_files.append(path)
-        lines = text.splitlines()
-        changed = False
-        changes: list[tuple[str, tuple[str, ...]]] = []
-        for index, line in enumerate(lines):
-            if not line.startswith("- ") or "#" not in line:
-                continue
-            original_tags = extract_summary_tags(line)
-            if not original_tags:
-                continue
-            rebuilt_tags: list[str] = []
-            seen: set[str] = set()
-            line_changed = False
-            for original in original_tags:
-                replacement_tags = replacements.get(original, (original,))
-                if tuple(replacement_tags) != (original,):
-                    changes.append((original, tuple(replacement_tags)))
-                    line_changed = True
-                for item in replacement_tags:
-                    canonical = _clean_markdown_tag_label(item)
-                    if canonical and canonical not in seen:
-                        seen.add(canonical)
-                        rebuilt_tags.append(canonical)
-            if line_changed:
-                prefix = line.split("#", 1)[0].rstrip()
-                lines[index] = f"{prefix} {build_tag_line(rebuilt_tags)}".rstrip()
-                changed = True
-        if changed:
-            updated_text = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
-            path.write_text(updated_text, encoding="utf-8")
-            rewritten_entries.append(
-                OutputTagRewriteEntry(
-                    path=path,
-                    changes=_dedupe_change_pairs(changes),
-                    remaining_nonformal=tuple(
-                        tag for tag in extract_summary_tags(updated_text) if tag not in formal_labels
-                    ),
-                )
-            )
+        updated, changes = _rewrite_tag_rows(text, lambda tag: replacements.get(tag, (tag,)))
+        if changes:
+            writes[path] = old, updated.encode()
+            rewritten_entries.append(OutputTagRewriteEntry(
+                path, changes, tuple(tag for tag in _managed_tags(updated) if tag not in formal_labels)
+            ))
+    if writes:
+        publish(project, writes)
     return protected_files, rewritten_entries
 
 
@@ -1486,6 +896,7 @@ def apply_pending_tag_review_actions(root: Path | None = None) -> PendingTagRevi
 def _drop_pending_tags_after_review(project: Path, tags: set[str]) -> None:
     if not tags:
         return
+    review_candidates(project, tags)
     pending_path = pending_tags_json_path(project)
     payload = _load_json_file(pending_path, default=_default_pending_payload())
     raw_tags = payload.get("tags", {}) if isinstance(payload.get("tags"), dict) else {}
@@ -1576,10 +987,10 @@ def render_pending_tags_markdown(pending_payload: dict, focus_payload: dict) -> 
     lines = [
         PENDING_TAGS_TITLE,
         "",
-        "> 这份文件列出尚未进入正式体系、且仍真实存在于输出库中的预选标签。",
+        "> 这份文件列出尚未进入正式体系的预选标签，包含历史使用和新论文提出的候选。",
         "> 程序会先做前缀清洗、重复簇归并和低价值条目剔除，再把候选项放入下列审阅家族。",
         "> 勾选条目后，在设置页点击“标签转正”即可转入正式标签；转正完成后会自动从这里剔除。",
-        "> 每个标签后的次数，只统计真实输出库中已有的文章总结和深度解读文件。",
+        "> 次数统计输出库已有总结和深读。候选篇数按论文去重，原文依据另存于 data/tag_candidate_evidence.json。",
         "",
     ]
     rendered_any = False
@@ -1596,6 +1007,7 @@ def render_pending_tags_markdown(pending_payload: dict, focus_payload: dict) -> 
                 checkbox_state=checkbox_state,
                 usage_counts=usage_counts,
                 note_state=note_state,
+                observed={tag: pending_payload["tags"][tag].get("observed_papers", 0) for tag in category_tags},
             )
         )
         lines.append("")
@@ -1932,6 +1344,7 @@ def _render_pending_tag_lines(
     checkbox_state: dict[str, bool],
     usage_counts: dict[str, int],
     note_state: dict[str, str],
+    observed: dict[str, int],
 ) -> list[str]:
     lines: list[str] = []
     for tag in tags:
@@ -1942,7 +1355,8 @@ def _render_pending_tag_lines(
         count = int(usage_counts.get(canonical, 0) or 0)
         note = str(note_state.get(canonical, "") or "").strip()
         note_suffix = f" - {note}" if note else ""
-        lines.append(f"- {checkbox} {canonical} （{count}次）{note_suffix}")
+        count_suffix = f"，候选 {observed[canonical]} 篇" if observed.get(canonical) else ""
+        lines.append(f"- {checkbox} {canonical} （{count}次{count_suffix}）{note_suffix}")
     return lines
 
 

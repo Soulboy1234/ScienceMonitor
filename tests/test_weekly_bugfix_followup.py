@@ -185,7 +185,8 @@ def test_b2_domain_positives_reach_real_filter_chain(title):
     ('References\nSatellite measurements show a 30% increase.\nSmith (2020). Earlier measurements. https://doi.org/10.1/a', False),
     ('We compare our results with References in Smith (2020) https://doi.org/10.1/a.', False),
     ('Our measurement is robust. Smith (2020) https://doi.org/10.1/a\nLee (2021) https://doi.org/10.1/b\nWu (2022) https://doi.org/10.1/c', False),
-    ('References\n', False),
+    # PDF cleanup can leave only this heading; there is no scientific body to prove.
+    ('References\n', True),
 ])
 def test_b3_reference_decision_checks_all_material(text, reference):
     from sciencemonitor.analysis_capacity import _reference_material
@@ -423,6 +424,7 @@ def test_r6_id_selection_retrieves_complete_negative_parent():
 
 
 def test_r6_daily_nested_plan_has_one_synthesis_and_no_false_work(tmp_path, monkeypatch):
+    monkeypatch.setattr("sciencemonitor.task_model.installed_digest", lambda *args: "offline")
     from pathlib import Path
     import shutil
     from tests.test_pipeline import FakeCrossrefClient, _stable_summary_material, _fake_article_analysis
@@ -453,5 +455,8 @@ def test_r6_golden_eval_does_not_write_configured_output(tmp_path, monkeypatch):
     shutil.copytree(root/'config',tmp_path/'config',ignore=shutil.ignore_patterns('local.paths.json'))
     guarded=tmp_path/'private-vault';guarded.mkdir();marker=guarded/'keep.txt';marker.write_text('keep')
     monkeypatch.setenv('SCIENCEMONITOR_OUTPUT_ROOT',str(guarded))
-    assert all(item.passed for item in run_golden_eval(tmp_path))
+    assert all(not item.passed and not item.updated for item in run_golden_eval(tmp_path))
+    assert not (tmp_path/"evals").exists()
+    shutil.copytree(root/"evals/golden", tmp_path/"evals/golden")
+    assert all(item.passed and not item.updated for item in run_golden_eval(tmp_path))
     assert list(guarded.rglob('*'))==[marker] and marker.read_text()=='keep'

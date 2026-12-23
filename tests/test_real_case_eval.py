@@ -90,12 +90,19 @@ class RealCaseEvalTest(unittest.TestCase):
             root = pathlib.Path(tmpdir)
             _write_minimal_real_case_project(root)
 
+            # An unspecified CLI model intentionally gets a new identity per task.
+            # Give the mocked analysis a stable route for the two snapshot comparisons.
+            (root / "config/analysis.json").write_text(json.dumps({
+                "provider": "codex_local", "codex_local": {"model": "fixture-model"}
+            }))
+            analysis = _article_analysis()
+            analysis.coverage["science_review"] = {"status": "quotes_located"}
             with mock.patch(
                 "sciencemonitor.article_summaries.resolve_summary_source_material",
                 return_value=_summary_source(),
             ), mock.patch(
                 "sciencemonitor.llm.AnalysisEngine.analyze_article",
-                return_value=_article_analysis(),
+                return_value=analysis,
             ), mock.patch(
                 "sciencemonitor.llm.AnalysisEngine.analyze_report",
                 return_value=ReportAnalysis(),

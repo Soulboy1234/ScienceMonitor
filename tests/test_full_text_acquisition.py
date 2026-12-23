@@ -167,7 +167,7 @@ def test_upgrade_flags_have_independent_semantics(tmp_path):
     updated=replace(existing,tags=['对象/热层/密度'],source_status='full_text')
     template=Path(__file__).resolve().parents[1]/'config/templates/article_summary_template.md'
     for reuse,upgrade in [(True,False),(True,True),(False,False),(False,True)]:
-        with patch('sciencemonitor.article_summaries.index_existing_summary_files',return_value={existing.row['doi']:existing.output_path}), patch('sciencemonitor.article_summaries.load_existing_summary_result',return_value=existing), patch('sciencemonitor.article_summaries.can_upgrade_summary',return_value=True) as check, patch('sciencemonitor.article_summaries._generate_summary_result_for_row',return_value=updated) as generate, patch('sciencemonitor.article_summaries.refresh_pending_tag_files'):
+        with patch('sciencemonitor.article_summaries.index_existing_summary_files',return_value={existing.row['doi']:existing.output_path}), patch('sciencemonitor.article_summaries.load_existing_summary_result',return_value=existing), patch('sciencemonitor.article_summaries.can_upgrade_summary',return_value=True) as check, patch('sciencemonitor.article_summaries._generate_summary_result_for_row',return_value=updated) as generate:
             result=generate_article_summary_results([existing.row],template,tmp_path/'out',root=tmp_path,require_analysis=False,reuse_existing_summaries=reuse,upgrade_abstract_summaries=upgrade)
         assert result==([existing] if reuse and not upgrade else [updated])
         assert check.call_count==int(reuse and upgrade)

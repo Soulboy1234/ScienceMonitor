@@ -1,0 +1,44 @@
+<section class="view" data-view="diagnostics">
+  <div class="section-grid fixed-layout">
+    <div class="card span-12" data-ui-panel="source-recovery">
+      <h4>单篇全文补取</h4>
+      <p>只更新来源缓存，已有有效全文会直接复用。下次生成总结时可使用新全文。补取不调用模型，不改笔记。</p>
+      <form class="form-stack" method="post" action="{{slot_0}}">
+        <div>
+          <label for="recovery-doi">论文 DOI</label>
+          <input type="text" name="doi" id="recovery-doi" placeholder="10.xxxx/…" maxlength="285" required>
+        </div>
+        <div class="actions">
+          <button type="submit" data-task-trigger="fulltext">补取全文</button>
+          <span class="muted" data-fulltext-status role="status"></span>
+        </div>
+      </form>
+      <form method="post" action="{{slot_1}}" data-cancel-fulltext hidden>
+        <input type="hidden" name="run_id">
+        <button class="button-soft" type="submit">取消本次补取</button>
+      </form>
+    </div>
+    <div class="card span-12 form-stack" data-ui-panel="paper-checks">
+      <div class="actions">
+        <h4>逐篇诊断</h4>
+        <button type="button" class="button-soft" data-refresh-diagnostics>刷新记录</button>
+      </div>
+      <div class="actions">
+        <span class="muted" data-paper-count role="status"></span>
+        <label><input type="checkbox" data-failed-only checked> 只看失败和待复核</label>
+      </div>
+      <input type="text" aria-label="筛选记录" data-paper-search placeholder="按 DOI、题名或候选标签筛选">
+      <div class="info-lines diagnostics-list" data-papers></div>
+    </div>
+    <div class="card span-12 form-stack" data-ui-panel="candidate-evidence">
+      <h4>待审核候选标签</h4>
+      <p>仅展示程序记录的原文片段。请核对研究语境，再到<a href="#settings">设置</a>审核转正。</p>
+      <div class="info-lines diagnostics-list" data-candidates></div>
+    </div>
+    <div class="card span-12">
+      <h4>研究偏好</h4>
+      <p>当前生效的研究重点和优先信号可在 PROJECT_CONFIG.md 的 research_preferences.json 同步段修改。</p>
+      <div class="info-lines" data-preferences></div>
+    </div>
+  </div>
+</section>

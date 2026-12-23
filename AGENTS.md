@@ -225,3 +225,7 @@ Provider 语义：
 领域与覆盖二次修订：`monitor_scope.py` 是领域对象/关系证据的唯一代码入口；`topics.py` 使用同一准入决策作为锚点，主题映射仍以 `config/topics.json` 为准。`source_sections.py` 在完整区段证明参考属性，身份连同偏移、哈希、规则版本与原因传给分块/缓存/完成校验，科学章节不可降级。`analysis_capacity.py` 的 capacity-v5 拒绝旧 chunked 上层成功并重验可复用块；`summary_coverage.py` 复核笔记关联 manifest，失败回退保留旧文件且不夸大覆盖。验收见 `docs/user_guides/scope_coverage_round2_validation.md`。
 
 真实周报运行优化：`html_extract.py` 和 `article_source_cache.py` 控制网页正文质量与版本；`report_batches.py` 按容量对各组进行一次选材，`report_evidence.py` 校验证据、栏目预算与跨栏回指，`reporting.py` 渲染逐篇条目。统计窗口、可用总结、未完成和分析覆盖须分别报告。
+
+## v3.0.0 开发边界
+
+保留 `local_ollama_only`。本机分析需核实模型和回环地址。程序检查、模型意见和人工核准应分开记录。真实案例基准更新和验收分开执行。不得将私有路径、论文原件、试验题库和评审记录加入公开仓库。

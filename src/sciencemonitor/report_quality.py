@@ -44,7 +44,11 @@ def solar_polar_without_terrestrial_evidence(title_text='',body_text=''):
 
 def note_evidence_title(path, text):
     citation=next((line for line in text.splitlines() if line.startswith('- _') and re.search(r'\(\d{4}\)',line)), '')
-    return path.stem+' '+citation
+    explicit = re.search(r"(?m)^- \*\*题目\*\*：([^\n]+)", text)
+    if explicit:
+        return explicit[1].strip()
+    matched = re.search(r"\(\d{4}\)\. (.+)\. [^.]+\. https?://(?:dx\.)?doi\.org/", citation)
+    return matched[1] if matched else path.stem
 
 
 def supported_instrument_acronym(tag, formal_labels, *evidence):

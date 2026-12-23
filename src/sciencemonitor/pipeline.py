@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import multiprocessing as mp
+from queue import Empty
 import re
 import time
 from .run_events import active_run, with_run_events, operation
@@ -28,11 +29,12 @@ from .crossref import CrossrefClient
 from .http import HTTPClient
 from .llm import AnalysisEngine
 from .models import Paper, SkippedArticleSummary, SourceConfig
-from .reporting import build_report, cleanup_unused_report_tag_wordclouds, write_report
+from .reporting import build_report, cleanup_unused_report_tag_wordclouds, write_report, pending_review
 from .storage import Storage
+from .output_guard import snapshot
 from .ollama_runtime import with_analysis_batch
 from .topics import TopicClassifier, monitor_scope_decision
-from .utils import build_fingerprint, clean_abstract_text
+from .utils import canonical_doi, build_fingerprint, clean_abstract_text
 
 NON_RESEARCH_TITLE_PATTERNS = [
     r"^issue information(?: and (?:table of )?contents?)?$",
@@ -56,6 +58,7 @@ class UpdateResult:
     report_date: date
     error_count: int
     errors: list[str]
+    capped_sources: tuple[str,...] = ()
 
 
 def _crossref_fetch_worker(
@@ -74,7 +77,7 @@ def _crossref_fetch_worker(
             until_date=date.fromisoformat(until_date_iso),
             max_rows=max_rows,
         )
-        queue.put(("ok", papers))
+        queue.put(("ok", (papers, client.limit_reached)))
     except Exception as exc:  # pragma: no cover - worker failure path is exercised via parent handling.
         queue.put(("error", f"{type(exc).__name__}: {exc}"))
 
@@ -117,6 +120,7 @@ class ScienceMonitor:
         kept: list[Paper] = []
         errors: list[str] = []
         sources = self._iter_sources(source_ids)
+        capped = []
 
         def publish(stage, index=0, **updates):
             values = dict(stage=stage, source_total=len(sources), source_index=index, fetched_count=fetched_total, kept_count=len(kept))
@@ -135,6 +139,8 @@ class ScienceMonitor:
                 errors.append(f"{source.id}: {exc}")
                 publish("fetching", index, last_error=str(exc), current_source=source.id)
                 continue
+            if getattr(self, "_limit_reached", False):
+                capped.append(source.id)
             fetched_total += len(papers)
             kept.extend(self._collect_kept_papers_from_source(papers, source, hydrate))
 
@@ -143,14 +149,16 @@ class ScienceMonitor:
         # Deduplicate across sources by DOI first, then title/date.
         publish("deduplicating", len(sources))
         deduped = self._deduplicate(kept)
-        self.storage.upsert_papers(deduped)
-        publish("update_complete", len(sources), error_count=len(errors), kept_count=len(deduped))
+        kept_count = self.storage.upsert_papers(deduped)
+        if kept_count != len(deduped):
+            errors.append(f"有 {len(deduped)-kept_count} 条论文身份冲突，请检查 paper_conflicts。")
+        publish("update_complete", len(sources), error_count=len(errors), kept_count=kept_count)
         return UpdateResult(
             fetched_count=fetched_total,
-            kept_count=len(deduped),
+            kept_count=kept_count,
             report_date=report_date,
             error_count=len(errors),
-            errors=errors,
+            errors=errors, capped_sources=tuple(capped),
         )
 
     def generate_report(self, report_date: date) -> tuple[Path, dict]:
@@ -165,12 +173,17 @@ class ScienceMonitor:
         progress_callback: Callable[[dict], None] | None = None,
         reuse_existing_summaries: bool | None = None,
         upgrade_abstract_summaries: bool | None = None,
+        update_result: UpdateResult | None = None,
     ) -> tuple[Path, dict]:
         if not self.weekly_report_enabled():
             raise RuntimeError("Weekly report generation is disabled in config/runtime.json.")
         if active_run():
             active_run().replace_work("report", {"report_synthesis": 1, "index_sync": 1})
         self._emit_progress(progress_callback, stage="summary_generation", report_date=report_date.isoformat(), window_days=window_days)
+        report_root = reports_root(self.root)
+        report_path = report_root / f"{report_date.isoformat()} 周报.md"
+        originals = {p:snapshot(p) for p in (report_path, report_root / "latest.md")}
+        changes = {}
         skipped_summary_results: list[SkippedArticleSummary] = []
         summary_results = self.generate_article_summary_results(
             report_date=report_date,
@@ -200,12 +213,13 @@ class ScienceMonitor:
             window_days=window_days,
             analysis_engine=self.analysis_engine,
             root=self.root,
-            require_analysis=True,
+            require_analysis=True, changes=changes, update_result=update_result,
         )
         with operation("report_write"):
-            report_path = write_report(reports_root(self.root), report_date, markdown)
+            sync_summary_report_links([s for s in summary_results if not pending_review(s, self.analysis_engine)], report_path, root=self.root, changes=changes)
+            write_report(report_root, report_date, markdown, project=self.root, changes=changes, originals=originals)
+            markdown = report_path.read_text()
         cleanup_unused_report_tag_wordclouds(self.root)
-        sync_summary_report_links(summary_results, report_path, root=self.root)
         self.storage.save_report(
             report_date=report_date,
             path=report_path,
@@ -396,7 +410,7 @@ class ScienceMonitor:
             kept_count=update_result.kept_count,
         )
         report_path, stats = self.generate_windowed_report(
-            report_date,
+            report_date, update_result=update_result,
             window_days=days_back,
             progress_callback=progress_callback,
             reuse_existing_summaries=reuse_existing_summaries,
@@ -473,12 +487,15 @@ class ScienceMonitor:
         max_rows: int,
     ) -> list[Paper]:
         if not self.use_isolated_crossref_fetch:
-            return self.crossref.fetch_recent_works(
+            papers = self.crossref.fetch_recent_works(
                 source=source,
                 since_date=since_date,
                 until_date=until_date,
                 max_rows=max_rows,
             )
+
+            self._limit_reached = getattr(self.crossref, "limit_reached", len(papers) >= max_rows)
+            return papers
 
         ctx = mp.get_context("spawn")
         queue = ctx.Queue()
@@ -494,23 +511,21 @@ class ScienceMonitor:
             ),
         )
         process.start()
-        process.join(self.crossref_fetch_timeout + 5)
-        if process.is_alive():
-            process.terminate()
-            process.join(2)
-            raise TimeoutError(
-                f"{source.id} fetch exceeded {self.crossref_fetch_timeout}s and was terminated"
-            )
-
-        if not queue.empty():
-            status, payload = queue.get()
-            if status == "ok":
-                return payload
-            raise RuntimeError(payload)
-
-        if process.exitcode not in (0, None):
-            raise RuntimeError(f"{source.id} worker exited with code {process.exitcode}")
-        return []
+        # Read before joining: a large abstract payload may otherwise fill the queue pipe.
+        try:
+            status, payload = queue.get(timeout=self.crossref_fetch_timeout * ((max_rows+99)//100) + 5)
+            if status != "ok":
+                raise RuntimeError(payload)
+            papers, self._limit_reached = payload
+            return papers
+        except Empty as exc:
+            raise TimeoutError(f"{source.id} fetch worker timed out") from exc
+        finally:
+            process.join(0.3)
+            if process.is_alive():
+                process.terminate()
+                process.join(2)
+            queue.close()
 
     def _should_hydrate_paper(self, paper: Paper, source: SourceConfig, result) -> bool:
         if paper.abstract and len(paper.abstract) >= 80:
@@ -592,5 +607,5 @@ class ScienceMonitor:
 
     def _paper_key(self, paper: Paper) -> str:
         if paper.doi:
-            return f"doi::{paper.doi.lower()}"
-        return f"title::{paper.title.strip().lower()}::{paper.published_date.isoformat()}"
+            return f"doi::{canonical_doi(paper.doi)}"
+        return f"title::{paper.title.strip().lower()}::{paper.authors}::{paper.published_date.year}"

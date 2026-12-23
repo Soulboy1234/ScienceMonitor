@@ -197,6 +197,7 @@ def test_very_long_pure_references_reduce_without_inventing_facts(tmp_path):
 
 @pytest.fixture
 def isolated_project(tmp_path,monkeypatch):
+    monkeypatch.setattr("sciencemonitor.task_model.installed_digest", lambda *args: "offline")
     import shutil
     from pathlib import Path
     from sciencemonitor.config import output_root,data_root,logs_root,state_root

@@ -21,6 +21,7 @@ from .article_summary_meta import (
 )
 from .llm import ArticleAnalysis
 from .models import ArticleSummaryResult
+from .tag_evidence import tag_evidence_text
 from .tag_review import review_generated_tags, should_keep_formal_tag
 from .tags import clean_tag_text, group_tags, infer_preferred_tags_from_text
 from .utils import clean_title_text
@@ -94,6 +95,7 @@ def sanitize_tags(
     max_tags: int = 14,
     context: str = "",
     record_candidates: bool = False,
+    doi: str = "",
     title_text: str = "",
     body_text: str = "",
     extra_text: str = "",
@@ -104,6 +106,7 @@ def sanitize_tags(
         max_tags=max_tags,
         context=context,
         record_candidates=record_candidates,
+        doi=doi,
         title_text=title_text,
         body_text=body_text,
         extra_text=extra_text,
@@ -171,6 +174,7 @@ def validate_summary_fields(
             root=root,
             context=candidate_context,
             record_candidates=bool(root),
+            doi=row_value(row, "doi") or "",
             title_text=title_context,
             body_text=clean_text(row["abstract"]),
             extra_text=extra_context,
@@ -181,12 +185,15 @@ def validate_summary_fields(
             root=root,
             context=candidate_context,
             record_candidates=bool(root),
+            doi=row_value(row, "doi") or "",
             title_text=title_context,
-            body_text="\n".join(filter(None, [clean_text(row["abstract"]), body])),
+            body_text=row_value(row, "summary_full_text") or row["abstract"] or body,
             extra_text="\n".join(filter(None, [extra_context, supplement, recommendation, one_sentence])),
         )
     if not cleaned_tags:
-        cleaned_tags = sanitize_tags(get_focus_tags(row, analysis=None, root=root), root=root)
+        cleaned_tags = sanitize_tags(get_focus_tags(row, analysis=None, root=root), root=root,
+                                     context=candidate_context or "article_summary", title_text=title_context,
+                                     body_text=clean_text(row["abstract"]))
 
     cleaned_title = sanitize_generation_text(chinese_title)
     if is_placeholder_title(cleaned_title):
@@ -208,6 +215,7 @@ def validate_summary_fields(
             root=root,
             context=candidate_context,
             record_candidates=bool(root),
+            doi=row_value(row, "doi") or "",
             title_text=title_context,
             body_text=cleaned_body,
             extra_text=cleaned_supplement,
@@ -218,6 +226,7 @@ def validate_summary_fields(
             root=root,
             context=candidate_context,
             record_candidates=bool(root),
+            doi=row_value(row, "doi") or "",
             title_text=title_context,
             body_text=cleaned_body,
             extra_text=cleaned_supplement,
@@ -327,7 +336,7 @@ def build_chinese_title(row: Row, analysis: ArticleAnalysis | None = None, root:
 
 def get_focus_tags(row: Row, analysis: ArticleAnalysis | None = None, root: Path | None = None) -> list[str]:
     title_context = display_title(row)
-    abstract_context = clean_text(row["abstract"])
+    abstract_context = tag_evidence_text(row["abstract"])
     extra_context = "\n".join(filter(None, [clean_text(row["notes"]), "\n".join(topic_labels(row))]))
     override = get_override(row)
     if override and "tags" in override:
@@ -335,20 +344,12 @@ def get_focus_tags(row: Row, analysis: ArticleAnalysis | None = None, root: Path
     if is_metadata_only_record(row):
         return sanitize_tags([METADATA_ONLY_TAG], root=root, title_text=title_context, body_text=abstract_context, extra_text=extra_context)
     if analysis:
-        inferred = infer_tags_from_parts(
-            title_text=display_title(row),
-            body_text=abstract_context,
-            extra_text="\n".join(filter(None, [clean_text(row["notes"]), "\n".join(topic_labels(row))])),
-            root=root,
-        )
-        source_inferred = infer_tags_from_parts(
-            body_text=clean_text(row["abstract"]),
-            root=root,
-        )
-        source_grouped = group_tags(source_inferred, root=root)
-        body_driver_tags = source_grouped.get("event_driver", [])
+        # Full text is often supplied in the abstract slot. Use it to check proposed tags,
+        # not to add a tag for every term in a literature review or a discussion.
+        lead = "" if len(abstract_context)>3000 or row_value(row,"summary_full_text")==row["abstract"] else abstract_context
+        inferred = infer_tags_from_parts(title_text=title_context, body_text=lead, root=root)
         return sanitize_tags(
-            list(analysis.tags) + inferred + body_driver_tags,
+            list(analysis.tags) + inferred,
             root=root,
             title_text=title_context,
             body_text=abstract_context,
@@ -374,8 +375,7 @@ def get_focus_tags(row: Row, analysis: ArticleAnalysis | None = None, root: Path
 def get_focus_tags_by_group(row: Row, root: Path | None = None) -> dict[str, list[str]]:
     inferred = infer_tags_from_parts(
         title_text=display_title(row),
-        body_text=clean_text(row["abstract"]),
-        extra_text="\n".join(filter(None, [clean_text(row["notes"]), "\n".join(topic_labels(row))])),
+        body_text=tag_evidence_text(row["abstract"]),
         root=root,
     )
     if not inferred:
@@ -617,6 +617,7 @@ def infer_rule_based_tags_from_parts(
     extra_text: str = "",
     root: Path | None = None,
 ) -> list[str]:
+    title_text, body_text, extra_text = map(tag_evidence_text, (title_text, body_text, extra_text))
     haystack = f" {title_text.lower()} {body_text.lower()} {extra_text.lower()} "
     candidate_tags: list[str] = []
     if any(keyword in haystack for keyword in ("thermosphere", "thermospheric", "热层")):
@@ -637,7 +638,7 @@ def infer_rule_based_tags_from_parts(
         if any(keyword in haystack for keyword in ("wind", "winds", "风场", "中性风")):
             candidate_tags.append("对象/热层/风场")
     if any(keyword in haystack for keyword in ("ionosphere", "ionospheric", "电离层", "equatorial ionosphere", "低纬电离层")):
-        if any(keyword in haystack for keyword in ("tec",)):
+        if re.search(r"(?<![a-z0-9])tec(?![a-z0-9])", haystack):
             candidate_tags.append("对象/电离层/TEC")
         if any(keyword in haystack for keyword in ("electron density", "电子密度")):
             candidate_tags.append("对象/电离层/电子密度")
@@ -645,7 +646,7 @@ def infer_rule_based_tags_from_parts(
         candidate_tags.append("事件/磁暴")
     if any(keyword in haystack for keyword in ("substorm", "亚暴")):
         candidate_tags.append("事件/亚暴")
-    if any(keyword in haystack for keyword in ("champ",)):
+    if re.search(r"(?<![a-z0-9])champ(?![a-z0-9])", haystack):
         candidate_tags.append("仪器/CHAMP")
     if any(keyword in haystack for keyword in ("grace-fo",)):
         candidate_tags.append("仪器/GRACE-FO")

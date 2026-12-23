@@ -248,42 +248,29 @@ class ArticleFetchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             project_root = pathlib.Path(tmpdir)
             (project_root / "data").mkdir(parents=True, exist_ok=True)
-            with mock.patch(
-                "sciencemonitor.article_fetch._extract_local_pdf_text",
-                return_value=("Full text from local PDF with methods and results.", "Summary packet from local PDF."),
-            ):
+            from tests.test_full_text_acquisition import DOI, TITLE, pdf_bytes
+            from sciencemonitor.source_quality import pdf_material
+            raw = pdf_bytes()
+            pdf = project_root / "example.pdf"
+            pdf.write_bytes(raw)
+            expected, info = pdf_material(raw, DOI, TITLE)
+            with mock.patch.object(FakeCrossrefClient, "lookup_work_by_doi") as lookup:
                 material = resolve_summary_source_material(
-                    doi="10.1000/example",
-                    url="https://example.org/blocked",
-                    title="Example Paper",
-                    journal="JGR: Space Physics",
-                    abstract="Short abstract",
-                    authors=[],
-                    published_date="2026-03-14",
-                    http=FakeHTTPClient({}),
-                    crossref=FakeCrossrefClient(
-                        by_doi={
-                            "doi": "10.1000/example",
-                            "title": "Example Paper",
-                            "journal": "JGR: Space Physics",
-                            "url": "https://example.org/landing",
-                            "authors": ["A Author"],
-                            "published_date": "2026-03-14",
-                            "abstract": "Crossref abstract.",
-                            "pdf_urls": [],
-                        }
-                    ),
-                    local_pdf_path=pathlib.Path("/tmp/example.pdf"),
-                    project_root=project_root,
+                    doi=DOI, title=TITLE, journal="JGR: Space Physics",
+                    abstract="Short abstract", authors=[], published_date="2026-03-14",
+                    url="https://example.org/blocked", http=FakeHTTPClient({}),
+                    crossref=FakeCrossrefClient(), local_pdf_path=pdf, project_root=project_root,
                 )
+                lookup.assert_not_called()
             self.assertEqual(material.source_kind, "local_pdf_full_text")
             self.assertFalse(material.abstract_only)
-            self.assertIn("Crossref abstract.", material.summary_text)
-            self.assertEqual(material.scientific_text, "Full text from local PDF with methods and results.")
+            self.assertIn("Short abstract", material.summary_text)
+            self.assertEqual(material.scientific_text, expected)
             self.assertTrue(material.cache_path)
-            cached = load_article_source_cache(project_root, doi="10.1000/example", title="Example Paper")
+            cached = load_article_source_cache(project_root, doi=DOI, title=TITLE)
             self.assertIsNotNone(cached)
-            self.assertEqual(cached["scientific_text"], "Full text from local PDF with methods and results.")
+            self.assertEqual(cached["scientific_text"], expected)
+            self.assertEqual(cached["pdf_sha256"], info["pdf_sha256"])
             self.assertEqual(cached["pdf_page_limit"], 6)
 
     def test_extract_local_pdf_text_passes_page_limit_to_pdftotext(self) -> None:

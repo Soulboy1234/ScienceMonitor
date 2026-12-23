@@ -364,7 +364,8 @@ class ArticleSummariesTest(unittest.TestCase):
 
             self.assertIsNotNone(result)
             assert result is not None
-            self.assertIn("模型/GED", result.tags)
+            self.assertNotIn("模型/GED", result.tags)
+            self.assertIn("对象/地磁", result.tags)
             self.assertNotIn("对象/热层/密度", result.tags)
 
     def test_load_existing_summary_result_does_not_reintroduce_planet_alias_tags(self) -> None:
@@ -764,12 +765,12 @@ class ArticleSummariesTest(unittest.TestCase):
             tags = sanitize_tags(["卫星影响", "极区/极光电流片", "区域/阿拉斯加"], root=root, context="deep_read", record_candidates=True)
 
             self.assertIn("应用/卫星影响", tags)
-            self.assertIn("对象/极区/极光电流片", tags)
+            self.assertNotIn("对象/极区/极光电流片", tags)
             self.assertNotIn("对象/区域/阿拉斯加", tags)
-            payload = json.loads((root / "config" / "pending_tags.json").read_text(encoding="utf-8"))
-            self.assertIn("对象/极区/极光电流片", payload["tags"])
-            self.assertNotIn("对象/区域/阿拉斯加", payload["tags"])
-            self.assertEqual(payload["tags"]["对象/极区/极光电流片"]["contexts"]["deep_read"], 1)
+            from sciencemonitor.tag_candidates_store import candidate_evidence
+            self.assertEqual([(item['tag'], item['context']) for item in candidate_evidence(root)],
+                             [("对象/极区/极光电流片", "deep_read")])
+
 
     def test_sanitize_tags_maps_summary_drift_back_to_canonical_labels(self) -> None:
         tags = sanitize_tags(

@@ -216,24 +216,23 @@ class DeepReadTest(unittest.TestCase):
         self.assertIn("离子-中性", text)
         self.assertIn("630.0 nm", text)
 
-    def test_relation_to_my_work_drops_downstream_items_without_breaking_numbering(self) -> None:
+    def test_relation_to_my_work_preserves_items_without_tag_rewriting(self) -> None:
         text = _normalize_relation_to_my_work_text(
             "它提示两个重要方向。1. 可以继续跟踪东亚中纬边界区受极区过程直接控制的判据。2. 风场快速反转和摩擦加热可直接用于热层密度模型和阻力预报。",
             tags=["热层/风场", "极区/对流边界"],
         )
-        self.assertIn("它和当前主线的直接关系主要体现在以下几点。", text)
+        self.assertIn("它提示两个重要方向。", text)
         self.assertIn("1. 可以继续跟踪东亚中纬边界区受极区过程直接控制的判据。", text)
-        self.assertNotIn("2.", text)
-        self.assertIn("不宜直接外推到业务化或定量应用。", text)
-        self.assertNotIn("两个重要方向", text)
+        self.assertIn("2. 风场快速反转和摩擦加热可直接用于热层密度模型和阻力预报。", text)
+        self.assertNotIn("不宜直接外推到业务化或定量应用。", text)
 
-    def test_relation_to_my_work_uses_ai_method_closing_for_pinn_xai_papers(self) -> None:
+    def test_relation_to_my_work_preserves_ai_method_boundary(self) -> None:
         text = _normalize_relation_to_my_work_text(
             "间接相关。可提醒后续建模不要把统计相关直接解释为物理因果。",
             tags=["方法/建模/机器学习/PINN", "方法/可解释模型/XAI"],
         )
 
-        self.assertIn("机器学习模型可靠性", text)
+        self.assertEqual("间接相关。可提醒后续建模不要把统计相关直接解释为物理因果。", text)
         self.assertNotIn("边界区动力学个例", text)
 
     def test_relation_to_my_work_does_not_duplicate_ai_method_closing(self) -> None:
@@ -270,7 +269,7 @@ class DeepReadTest(unittest.TestCase):
         )
         self.assertIn("主要有三层原因。\n1. 第一层原因。\n2. 第二层原因。\n3. 第三层原因。", text)
 
-    def test_goal_text_rewrites_not_but_pattern_to_direct_problem_statement(self) -> None:
+    def test_goal_text_preserves_negative_scientific_context(self) -> None:
         from sciencemonitor.deep_reads import _normalize_goal_text
 
         text = _normalize_goal_text(
@@ -278,10 +277,10 @@ class DeepReadTest(unittest.TestCase):
             tags=["热层/风场", "极区/对流边界"],
         )
         self.assertIn(
-            "作者要解决的问题是：在亚洲扇区几何磁纬相对较低的中纬地区，漠河这样的站点是否会被极区过程直接控制，以及这种控制在热层风上会呈现什么样的时序特征。",
+            "作者真正要解决的是：在亚洲扇区几何磁纬相对较低的中纬地区，漠河这样的站点是否会被极区过程直接控制，以及这种控制在热层风上会呈现什么样的时序特征。",
             text,
         )
-        self.assertNotIn("核心问题不是", text)
+        self.assertIn("核心问题不是", text)
         self.assertIn("主要有三层原因。\n1. 第一层原因。\n2. 第二层原因。\n3. 第三层原因。", text)
 
     def test_goal_text_strips_redundant_author_wants_to_answer_prefix(self) -> None:
@@ -373,8 +372,8 @@ class DeepReadTest(unittest.TestCase):
             )
             reviewed, issues = _run_deep_read_review_loop(markdown, tags=["热层/风场", "极区/对流边界"])
         self.assertFalse(issues)
-        self.assertIn("作者要解决的问题是：边界区站点是否会被极区过程直接控制。", reviewed)
-        self.assertNotIn("不是“磁暴会不会扰动热层风”", reviewed)
+        self.assertIn("而是：边界区站点是否会被极区过程直接控制。", reviewed)
+        self.assertIn("不是“磁暴会不会扰动热层风”", reviewed)
         self.assertIn("主要有三层原因。\n1. 第一层原因。\n2. 第二层原因。", reviewed)
         self.assertIn("#### 硬结论\n1. 第一条。", reviewed)
 
@@ -443,8 +442,8 @@ class DeepReadTest(unittest.TestCase):
         self.assertFalse(issues)
         self.assertIn("#### 硬结论\n1. 第一条。\n2. 第二条。", reviewed)
         self.assertIn("#### 次级结论\n1. 第三条。", reviewed)
-        self.assertIn("这篇文章的新意与贡献在于把驱动分解和空间结构识别结合起来。", reviewed)
-        self.assertNotIn("不在于", reviewed)
+        self.assertIn("而在于把驱动分解和空间结构识别结合起来。", reviewed)
+        self.assertIn("不在于再一次报告 TMD 存在 9 天或 27 天振荡", reviewed)
         self.assertIn("- 后续值得追踪的问题：\n1. 问题一？\n2. 问题二？", reviewed)
 
     def test_render_deep_read_markdown_uses_relative_links_for_eval_outputs(self) -> None:
@@ -1060,11 +1059,11 @@ class DeepReadTest(unittest.TestCase):
             self.assertIn("论文深度阅读报告", text)
             self.assertNotIn("文件名：", text)
             self.assertNotIn("全文来源", text)
-            self.assertNotRegex(text, r"不是[^。\n]*而是")
-            self.assertIn("这篇文章的目标是", text)
-            self.assertIn("热层日际变化", text)
-            self.assertIn("消融实验", text)
-            self.assertIn("基线对照", text)
+            self.assertIn("不是“行星际环境会不会影响热层密度”", text)
+            self.assertIn("行星际环境变率本身能否独立驱动", text)
+            self.assertIn("day-to-day thermosphere variability", text)
+            self.assertIn("ablation 实验", text)
+            self.assertIn("benchmark 对比", text)
             self.assertIn("### 与已有工作的关系", text)
             self.assertIn("1. 最硬的结果是热层密度变化与阻力环境存在清晰对应关系。", text)
             self.assertIn("\n2. 第二个结果说明这种联系在多个场景下都成立。", text)
@@ -1076,29 +1075,17 @@ class DeepReadTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = pathlib.Path(tmpdir)
             _write_minimal_project(root)
-            cache_root = root / "data" / "article_source_cache"
-            cache_root.mkdir(parents=True, exist_ok=True)
-            cache_key = hashlib.sha1("source_v4|10.1000/example".encode("utf-8")).hexdigest()[:24]
-            (cache_root / f"{cache_key}.json").write_text(
-                json.dumps(
-                    {
-                        "doi": "10.1000/example",
-                        "title": "Example Paper",
-                        "journal": "JGR: Space Physics",
-                        "source_kind": "local_pdf_full_text",
-                        "source_url": "file:///tmp/example.pdf",
-                        "pdf_path": "",
-                        "pdf_page_limit": 10,
-                        "text_extractor_version": PDF_TEXT_EXTRACTOR_VERSION,
-                        "scientific_text": "Full scientific text from cache.",
-                        "summary_packet": "Summary packet.",
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                )
-                + "\n",
-                encoding="utf-8",
-            )
+            from tests.test_full_text_acquisition import DOI, TITLE, TEXT, pdf_bytes
+            from sciencemonitor.article_source_cache import write_article_source_cache
+            from sciencemonitor.source_quality import pdf_material
+            raw = pdf_bytes(TEXT.replace(DOI,"10.1000/example").replace(TITLE,"Example Paper"))
+            pdf = root / "example.pdf"
+            pdf.write_bytes(raw)
+            text, info = pdf_material(raw, "10.1000/example", "Example Paper")
+            self.assertEqual(info["pdf_sha256"], hashlib.sha256(raw).hexdigest())
+            write_article_source_cache(root,doi="10.1000/example",title="Example Paper",
+                journal="JGR: Space Physics", source_kind="local_pdf_full_text", source_url="",
+                pdf_path=str(pdf),pdf_page_limit=10,scientific_text=text,summary_packet="",provenance=info)
             storage = Storage(root / "data" / "science_monitor.db")
             fake_analysis = DeepReadAnalysis(
                 chinese_title="缓存全文深度阅读",
@@ -1137,6 +1124,17 @@ class DeepReadTest(unittest.TestCase):
                         title="Example Paper",
                         journal="JGR: Space Physics",
                     )
+                    before = result.output_path.read_bytes()
+                    def replace_during_analysis(event):
+                        if event.get("stage") == "analysis":
+                            pdf.write_bytes(b"unrelated replacement")
+                    changed = run_deep_read(root=root, storage=storage, doi="10.1000/example",
+                                            progress_callback=replace_during_analysis)
+                    self.assertFalse(changed.success)
+                    self.assertIn("原件", changed.message)
+                    self.assertEqual(result.output_path.read_bytes(), before)
+                    self.assertEqual(result.pdf_output_path.read_bytes(), raw)
+                    self.assertEqual(list(result.pdf_output_path.parent.glob("*.pdf")), [result.pdf_output_path])
             finally:
                 storage.close()
 
@@ -1256,7 +1254,8 @@ class DeepReadTest(unittest.TestCase):
             self.assertEqual(result.pdf_output_path.parent, pdf_dir)
             self.assertEqual(result.output_path.name, "Li 2026 - JGR.SP - 示例单篇总结 深度解读.md")
             text = result.output_path.read_text(encoding="utf-8")
-            self.assertIn("#事件/磁暴", text)
+            # A related summary alone cannot establish a storm. FPI is in the supplied text.
+            self.assertNotIn("#事件/磁暴", text)
             self.assertIn("#仪器/FPI", text)
             sync_mock.assert_not_called()
 

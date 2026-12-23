@@ -85,6 +85,9 @@ class ArticleSummaryResult:
     source_status: str = "unknown"
     analysis_coverage: str = "unknown"
     analysis_manifest: str = ""
+    science_status: str = "unknown"
+    note_contract: str = ""
+    model_route: str = ""
 
 
 @dataclass(frozen=True)

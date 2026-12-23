@@ -4,7 +4,7 @@ import json
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html import unescape
 from pathlib import Path
 from urllib.error import HTTPError
@@ -17,9 +17,10 @@ from .article_source_text import (
 )
 # Compatibility re-export for existing callers of article_fetch.
 from .article_source_cache import PDF_TEXT_EXTRACTOR_VERSION, load_article_source_cache, obsolete_html_source, write_article_source_cache
-from .full_text_acquisition import acquire_full_text, cached_material, retry_due
+from .full_text_acquisition import acquire_full_text, cached_material, retry_due, restore_backoff, _public_url
+from .source_quality import UnusableDocument, identity_matches, pdf_material, quality_issues
 from .crossref import CrossrefClient
-from .html_extract import extract_full_text_from_html, extract_page_metadata, extract_pdf_urls, extract_redirect_urls, html_text_has_web_code, is_scientific_html_text
+from .html_extract import abstract_with_indices, extract_full_text_from_html, extract_page_metadata, extract_pdf_urls, extract_redirect_urls, html_text_has_web_code, is_scientific_html_text, is_subscription_preview
 from .http import HTTPClient
 from .utils import clean_abstract_text, clean_title_text
 
@@ -44,6 +45,7 @@ class ArticlePageSnapshot:
     pdf_urls: list[str] = field(default_factory=list)
     redirect_urls: list[str] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)
+    restricted_hosts: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -76,15 +78,7 @@ def build_candidate_article_urls(doi: str = "", url: str = "", extra_urls: list[
     if doi_url:
         values.append(doi_url)
 
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for item in values:
-        clean = item.strip()
-        if not clean or clean in seen:
-            continue
-        deduped.append(clean)
-        seen.add(clean)
-    return deduped
+    return list(dict.fromkeys(filter(None, values)))
 
 
 def build_doi_lookup_url(doi: str) -> str:
@@ -96,13 +90,16 @@ def build_doi_lookup_url(doi: str) -> str:
     return f"https://doi.org/{clean}"
 
 
-def fetch_article_page_snapshot(http: HTTPClient, candidate_urls: list[str]) -> ArticlePageSnapshot:
+def fetch_article_page_snapshot(http: HTTPClient, candidate_urls: list[str], *, doi="", title="") -> ArticlePageSnapshot:
     best = ArticlePageSnapshot()
     pending = list(candidate_urls)
     seen: set[str] = set()
+    restricted_hosts = set()
     diagnostics: list[str] = []
     for candidate in pending:
-        if candidate in seen:
+        if len(seen) >= 8:
+            break
+        if candidate in seen or not _public_url(candidate):
             continue
         seen.add(candidate)
         try:
@@ -114,18 +111,27 @@ def fetch_article_page_snapshot(http: HTTPClient, candidate_urls: list[str]) -> 
             diagnostics.append(f"{_diagnostic_host(candidate)}: {type(exc).__name__}")
             continue
 
-        page_title, abstract = extract_page_metadata(html)
+        identity = {}
+        page_title, abstract = extract_page_metadata(html, identity=identity)
         pdf_urls = extract_pdf_urls(html, candidate)
         redirect_urls = extract_redirect_urls(html, candidate)
         for redirect_url in redirect_urls:
             if redirect_url not in seen and redirect_url not in pending:
                 pending.append(redirect_url)
         full_text, is_full_text = extract_full_text_from_html(html)
+        cover = identity["doi"] + "\n" + (page_title or full_text[:1500])
+        if (doi or title) and (is_full_text or abstract or page_title) and not identity_matches(cover, doi, title):
+            diagnostics.append(f"{_diagnostic_host(candidate)}: identity_mismatch")
+            is_full_text, page_title, abstract = False, "", ""
         full_text = prepare_scientific_source_text(full_text) if is_full_text else full_text
-        is_full_text = is_full_text and is_scientific_html_text(full_text)
+        is_full_text = is_full_text and is_scientific_html_text(full_text) and not quality_issues(full_text)
         if html_text_has_web_code(abstract) or page_title.strip(" .!").lower() in INVALID_PAGE_TITLES:
             abstract = ""
-        if not is_full_text and full_text and len(full_text) >= 3000:
+        if is_subscription_preview(full_text):
+            diagnostics.append(f"{_diagnostic_host(candidate)}: subscription_preview")
+            restricted_hosts.add(urlparse(candidate).hostname)
+            pdf_urls = []
+        elif not is_full_text and full_text and len(full_text) >= 3000:
             diagnostics.append(f"{_diagnostic_host(candidate)}: 网页未通过正文质量验证")
         current = ArticlePageSnapshot(
             source_url=candidate,
@@ -141,18 +147,7 @@ def fetch_article_page_snapshot(http: HTTPClient, candidate_urls: list[str]) -> 
             return current
         if _page_snapshot_score(current) > _page_snapshot_score(best):
             best = current
-    if diagnostics != best.diagnostics:
-        best = ArticlePageSnapshot(
-            source_url=best.source_url,
-            page_title=best.page_title,
-            abstract=best.abstract,
-            full_text=best.full_text,
-            is_full_text=best.is_full_text,
-            pdf_urls=best.pdf_urls,
-            redirect_urls=best.redirect_urls,
-            diagnostics=diagnostics,
-        )
-    return best
+    return replace(best, diagnostics=diagnostics, restricted_hosts=frozenset(restricted_hosts))
 
 
 def resolve_summary_source_material(
@@ -170,37 +165,36 @@ def resolve_summary_source_material(
     project_root: Path | None = None,
     local_pdf_page_limit: int = 6,
     retry_full_text: bool = False,
+    refresh_full_text: bool = False,
 ) -> SummarySourceMaterial:
     cached = cached_material(project_root, doi, title) if local_pdf_path is None else None
-    if cached:
-        return SummarySourceMaterial(doi=doi, title=title, journal=journal, url=cached["source_url"],
+    if cached and not refresh_full_text:
+        source_url = cached.get("source_url") or ""
+        abstract = abstract_with_indices(cached["scientific_text"], abstract)
+        return SummarySourceMaterial(doi=doi, title=title, journal=journal, url=source_url if _public_url(source_url) else url or build_doi_lookup_url(doi),
             authors=list(authors or []), published_date=published_date, abstract=abstract,
             summary_text=build_summary_packet_from_scientific_text(cached["scientific_text"], abstract_override=abstract),
             scientific_text=cached["scientific_text"], source_kind=cached["source_kind"], cache_path=cached.get("cache_path", ""))
     obsolete_html = project_root is not None and obsolete_html_source(project_root, doi, title)
-    if (cooldown := _summary_cooldown_material(project_root, local_pdf_path, retry_full_text, doi, title, journal, url, authors, published_date, abstract)) is not None:
+    if (cooldown := _summary_cooldown_material(project_root, local_pdf_path, retry_full_text or refresh_full_text, doi, title, journal, url, authors, published_date, abstract)) is not None:
         return cooldown
     if isinstance(http, HTTPClient):
         http._paper_diagnostic_start = len(http.source_policy.diagnostics)
     diagnostics = ["历史网页全文抽取需复验"] if obsolete_html else []
-    crossref_meta = _lookup_source_metadata(crossref, doi, title, diagnostics)
-
-    local_pdf_full_text, local_pdf_summary = _extract_local_pdf_text(
-        local_pdf_path,
-        project_root=project_root,
-        page_limit=local_pdf_page_limit,
-    )
-    if local_pdf_full_text:
-        page_snapshot = ArticlePageSnapshot()
-    else:
-        page_snapshot = fetch_article_page_snapshot(
-            http,
-            build_candidate_article_urls(
-                doi,
-                url,
-                extra_urls=[str((crossref_meta or {}).get("url", "") or "")],
-            ),
-        )
+    provenance = {}
+    try:
+        local_pdf_full_text, local_pdf_summary = _extract_local_pdf_text(
+            local_pdf_path, project_root=project_root, page_limit=local_pdf_page_limit,
+            doi=doi, title=title, provenance=provenance)
+    except (OSError, UnusableDocument) as exc:
+        diagnostics.append(f"local_pdf: {exc}")
+        local_pdf_full_text, local_pdf_summary = "", ""
+    restore_backoff(project_root, doi, title, http)
+    crossref_meta = None if local_pdf_full_text and provenance else _lookup_source_metadata(crossref, doi, title, diagnostics)
+    page_snapshot = ArticlePageSnapshot()
+    if not local_pdf_full_text:
+        urls = build_candidate_article_urls(doi, url, extra_urls=[(crossref_meta or {}).get("url", "")])
+        page_snapshot = fetch_article_page_snapshot(http, urls, doi=doi, title=title)
 
     clean_stored_abstract = clean_abstract_text(abstract)
     crossref_abstract = clean_abstract_text(str((crossref_meta or {}).get("abstract", "") or ""))
@@ -208,7 +202,7 @@ def resolve_summary_source_material(
     diagnostics.extend(page_snapshot.diagnostics)
     diagnostics.extend(_metadata_diagnostics(page_snapshot, crossref_meta, crossref_abstract))
     external_material = None
-    if not best_abstract and doi.strip():
+    if not best_abstract and doi.strip() and not local_pdf_full_text and not page_snapshot.is_full_text:
         external_material = resolve_external_abstract_material(
             doi=doi,
             title=title,
@@ -227,6 +221,7 @@ def resolve_summary_source_material(
     elif page_snapshot.is_full_text:
         source_kind = "html_full_text"
         scientific_text = page_snapshot.full_text
+        best_abstract = abstract_with_indices(scientific_text, best_abstract)
         summary_text = build_summary_packet_from_scientific_text(scientific_text, abstract_override=best_abstract)
         abstract_only = False
     else:
@@ -236,12 +231,14 @@ def resolve_summary_source_material(
     acquired = {}
     if not scientific_text and project_root is not None:
         acquired = acquire_full_text(project_root, doi, title, http,
-            list((crossref_meta or {}).get("pdf_urls", []) or []) + page_snapshot.pdf_urls,
-            journal=journal, diagnostics=diagnostics, retry=retry_full_text)
+            list((crossref_meta or {}).get("pdf_urls", []) or []) + page_snapshot.pdf_urls + (external_material.pdf_urls if external_material else []),
+            journal=journal, diagnostics=diagnostics, retry=retry_full_text, refresh=refresh_full_text,
+            restricted_hosts=page_snapshot.restricted_hosts)
         diagnostics = acquired.get("diagnostics", diagnostics)
         if acquired.get("scientific_text"):
             scientific_text = acquired["scientific_text"]
             source_kind, abstract_only = acquired["source_kind"], False
+            best_abstract = abstract_with_indices(scientific_text, best_abstract)
             summary_text = build_summary_packet_from_scientific_text(scientific_text, abstract_override=best_abstract)
             cache_path = acquired.get("cache_path", "")
 
@@ -250,9 +247,7 @@ def resolve_summary_source_material(
         str((crossref_meta or {}).get("title", "") or ""),
         title,
     )
-    resolved_journal = clean_title_text(
-        str((crossref_meta or {}).get("journal", "") or "") or journal
-    )
+    resolved_journal = clean_title_text(str((crossref_meta or {}).get("journal", "") or "") or journal)
     resolved_url = (
         acquired.get("source_url", "") or page_snapshot.source_url
         or (external_material.source_url if external_material else "")
@@ -284,7 +279,8 @@ def resolve_summary_source_material(
             journal=resolved_journal,
             source_kind=source_kind,
             source_url=resolved_url,
-            pdf_path=str(local_pdf_path or ""),
+            pdf_path=str(local_pdf_path or "") if local_pdf_full_text else "",
+            provenance=provenance or {"identity_verified": page_snapshot.is_full_text},
             scientific_text=scientific_text,
             summary_packet=summary_text,
             pdf_page_limit=local_pdf_page_limit if source_kind == "local_pdf_full_text" else None,
@@ -318,6 +314,10 @@ def _lookup_source_metadata(crossref, doi, title, diagnostics):
         crossref_meta = None
         diagnostics.append(f"Crossref: {type(exc).__name__} {getattr(exc, 'code', '')}")
 
+    if crossref_meta and ((doi and str(crossref_meta.get("doi") or doi).lower() != doi.lower())
+            or (not doi and not identity_matches(str(crossref_meta.get("title") or ""), "", title))):
+        diagnostics.append("Crossref: identity_mismatch")
+        return None
     return crossref_meta
 
 
@@ -385,6 +385,8 @@ def _lookup_openalex_abstract(doi: str, *, http: HTTPClient) -> ExternalAbstract
         return ExternalAbstractMaterial(diagnostics=[f"OpenAlex: HTTP {exc.code}"])
     except Exception as exc:
         return ExternalAbstractMaterial(diagnostics=[f"OpenAlex: {type(exc).__name__}"])
+    if not isinstance(payload, dict) or (payload.get("doi") and str(payload['doi']).lower().removeprefix('https://doi.org/') != clean_doi.lower()):
+        return ExternalAbstractMaterial(diagnostics=["OpenAlex: identity_mismatch"])
     abstract = _openalex_abstract_from_inverted_index(payload.get("abstract_inverted_index"))
     open_access = payload.get("open_access") if isinstance(payload.get("open_access"), dict) else {}
     primary = payload.get("primary_location") if isinstance(payload.get("primary_location"), dict) else {}
@@ -420,6 +422,11 @@ def _lookup_semantic_scholar_abstract(doi: str, *, http: HTTPClient) -> External
         return ExternalAbstractMaterial(diagnostics=[f"Semantic Scholar: HTTP {exc.code}"])
     except Exception as exc:
         return ExternalAbstractMaterial(diagnostics=[f"Semantic Scholar: {type(exc).__name__}"])
+    if not isinstance(payload, dict):
+        return ExternalAbstractMaterial(diagnostics=["Semantic Scholar: invalid response"])
+    identifiers = payload.get("externalIds") or {}
+    if isinstance(identifiers, dict) and identifiers.get("DOI") and str(identifiers["DOI"]).lower() != clean_doi.lower():
+        return ExternalAbstractMaterial(diagnostics=["Semantic Scholar: identity_mismatch"])
     abstract = clean_abstract_text(str(payload.get("abstract", "") or ""))
     open_pdf = payload.get("openAccessPdf") if isinstance(payload.get("openAccessPdf"), dict) else {}
     pdf_url = str(open_pdf.get("url", "") or "").strip()
@@ -509,7 +516,7 @@ def _parse_arxiv_atom_abstract(xml_text: str, *, expected_title: str = "") -> tu
     expected = re.sub(r"\s+", " ", expected_title or "").strip().lower()
     for entry in entries:
         title = clean_title_text(_strip_xml_tags(_first_xml_block(entry, "title")))
-        if expected and title and expected not in title.lower() and title.lower() not in expected:
+        if expected and not identity_matches(title, "", expected):
             continue
         summary = clean_abstract_text(_strip_xml_tags(_first_xml_block(entry, "summary")))
         if not summary:
@@ -551,35 +558,31 @@ def build_manual_search_urls(*, doi: str = "", title: str = "", url: str = "", e
     return _dedupe_text_items(urls)
 
 
-def _extract_local_pdf_text(
-    pdf_path: Path | None,
-    *,
-    project_root: Path | None = None,
-    page_limit: int = 6,
-) -> tuple[str, str]:
-    if pdf_path is None or not pdf_path.exists():
+def _extract_local_pdf_text(pdf_path, *, project_root=None, page_limit=6, doi="", title="", provenance=None):
+    if pdf_path is None or not pdf_path.is_file():
         return "", ""
-    pdftotext_bin = shutil.which("pdftotext")
-    if not pdftotext_bin and project_root is not None:
-        candidate = project_root / ".venv" / "bin" / "pdftotext"
-        if candidate.exists():
-            pdftotext_bin = str(candidate)
-    if not pdftotext_bin:
-        return "", ""
+    executable = shutil.which("pdftotext")
+    if not executable and project_root and (project_root / ".venv/bin/pdftotext").is_file():
+        executable = str(project_root / ".venv/bin/pdftotext")
 
-    candidates: list[tuple[str, str]] = []
-    layout_raw = _run_pdftotext(pdftotext_bin, pdf_path, page_limit=page_limit, layout=True)
-    if layout_raw:
-        candidates.append(("layout_filtered", prepare_scientific_source_text(layout_raw, assume_pdf_layout=True)))
-        candidates.append(("layout_wide", prepare_scientific_source_text(layout_raw, assume_pdf_layout=False)))
-    plain_raw = _run_pdftotext(pdftotext_bin, pdf_path, page_limit=page_limit, layout=False)
-    if plain_raw:
-        candidates.append(("plain_wide", prepare_scientific_source_text(plain_raw, assume_pdf_layout=False)))
-    scientific_text = _select_best_pdf_scientific_text(candidates)
-    if not scientific_text:
-        return "", ""
-    summary_packet = build_summary_packet_from_scientific_text(scientific_text)
-    return scientific_text, summary_packet
+    def fallback():
+        if executable:
+            for layout in (False, True):
+                raw = _run_pdftotext(executable, pdf_path, page_limit=page_limit, layout=layout)
+                yield "pdftotext-layout" if layout else "pdftotext", raw.rstrip("\f\n")
+
+    try:
+        text, details = pdf_material(pdf_path.read_bytes(), doi, title, page_limit, fallback)
+    except UnusableDocument:
+        # The legacy text-only helper may use the system extractor for a file
+        # PyMuPDF cannot open. This path never supplies validated source data.
+        if provenance is not None:
+            raise
+        text = max((prepare_scientific_source_text(t) for _, t in fallback()), key=len, default="")
+    else:
+        if provenance is not None:
+            provenance.update(details)
+    return text, build_summary_packet_from_scientific_text(text)
 
 
 def _run_pdftotext(pdftotext_bin: str, pdf_path: Path, *, page_limit: int, layout: bool) -> str:
@@ -587,14 +590,14 @@ def _run_pdftotext(pdftotext_bin: str, pdf_path: Path, *, page_limit: int, layou
         command = [pdftotext_bin]
         if layout:
             command.append("-layout")
-        command.extend(["-nopgbrk", "-f", "1"])
+        command.extend(["-f", "1"])
         if page_limit > 0:
             command.extend(["-l", str(page_limit)])
         command.extend([str(pdf_path), "-"])
         result = subprocess.run(
             command,
             check=True,
-            capture_output=True,
+            capture_output=True, timeout=60,
             text=True,
         )
     except Exception:
@@ -602,41 +605,8 @@ def _run_pdftotext(pdftotext_bin: str, pdf_path: Path, *, page_limit: int, layou
     return str(result.stdout or "")
 
 
-def _select_best_pdf_scientific_text(candidates: list[tuple[str, str]]) -> str:
-    scored = [
-        (_score_pdf_scientific_text(text, source=name), name, text)
-        for name, text in candidates
-        if str(text or "").strip()
-    ]
-    if not scored:
-        return ""
-    scored.sort(key=lambda item: (item[0], len(item[2])), reverse=True)
-    return scored[0][2].strip()
-
-
-def _score_pdf_scientific_text(text: str, *, source: str) -> int:
-    clean = str(text or "").strip()
-    if not clean:
-        return 0
-    lower = clean.lower()
-    score = min(len(clean) // 1000, 140)
-    score += len(re.findall(r"(?m)^\d+\.\s+[A-Z][A-Za-z0-9,()\-–/& ]{2,90}$", clean)) * 8
-    score += min(lower.count("abstract"), 2) * 4
-    score += min(lower.count("introduction"), 3) * 4
-    score += min(sum(lower.count(item) for item in ("method", "results", "discussion", "conclusion")), 8) * 3
-    score += min(sum(lower.count(item) for item in ("pinn", "xai", "case study", "validation", "reproduc")), 12) * 2
-    if source == "layout_filtered":
-        score += 6
-    if len(clean) < 12000:
-        score -= 20
-    if len(clean) < 6000:
-        score -= 30
-    return score
-
-
-def extract_pdf_scientific_text(pdf_path: Path, *, project_root: Path | None = None, page_limit: int = 6) -> str:
-    scientific_text, _ = _extract_local_pdf_text(pdf_path, project_root=project_root, page_limit=page_limit)
-    return scientific_text
+def extract_pdf_scientific_text(pdf_path: Path, *, project_root: Path | None = None, page_limit: int = 6, **context) -> str:
+    return _extract_local_pdf_text(pdf_path, project_root=project_root, page_limit=page_limit, **context)[0]
 
 
 def _compact_pdf_text_for_summary(raw_text: str, *, max_chars: int = 6000) -> str:
@@ -700,7 +670,7 @@ def _summary_cooldown_material(root, local_pdf_path, retry, doi, title, journal,
         return None
     return SummarySourceMaterial(doi=doi,title=title,journal=journal,url=url,authors=list(authors or []),published_date=published_date,
         abstract=abstract,summary_text=abstract,source_kind="stored_abstract" if abstract else "missing",abstract_only=bool(abstract),
-        diagnostics=["skipped_cooldown: paper-level failed acquisition; successful cache checked first"])
+        diagnostics=["skipped_cooldown: previous source attempts have not reached their retry time"])
 
 
 def _metadata_diagnostics(snapshot, metadata, abstract):

@@ -2,7 +2,7 @@
 import hashlib
 import re
 
-RULE_VERSION = 'sections-v2-structural-provenance'
+RULE_VERSION = 'sections-v3-heading-only-references'
 HEADING = re.compile(r'^\s*(?:\d+(?:\.\d+)*[.\s]+)?(references|bibliography|参考文献|results|discussion|conclusions?|结果|讨论|结论|appendix|acknowledg(?:e)?ments?)\s*:?\s*$', re.I | re.M)
 REFERENCE_HEADING = re.compile(r'^\s*(?:\d+(?:\.\d+)*[.\s]+)?(?:references|bibliography|参考文献)\s*:?\s*$', re.I)
 # A bibliographic year has a separator; author-year subjects of verbs do not.
@@ -11,6 +11,10 @@ DOI_END = re.compile(r'(?:https?://(?:dx\.)?doi\.org/|doi:\s*)10\.[^\s]+\s*\.?$'
 
 
 def reference_material(text):
+    # PDF extraction may retain the heading after removing the bibliography.
+    # Exempt only the complete standalone heading, never an unknown body below it.
+    if REFERENCE_HEADING.fullmatch(text.strip()):
+        return True
     lines = text.strip().splitlines()
     if lines and REFERENCE_HEADING.fullmatch(lines[0]):
         lines = lines[1:]
@@ -46,10 +50,11 @@ def source_sections(text):
         heading = next((m.group(1) for m in headings if m.start() == start), 'unsectioned')
         scientific_heading = heading.lower() in {'results','discussion','conclusion','conclusions','结果','讨论','结论'}
         reference = not scientific_heading and reference_material(block)
+        heading_only = reference and bool(REFERENCE_HEADING.fullmatch(block.strip()))
         result.append(dict(start=start, end=end, text=block, section=heading,
                            material_type='references' if reference else 'scientific_or_unknown',
                            section_hash=hashlib.sha256(block.encode()).hexdigest(),
-                           section_rule=RULE_VERSION, section_reason='complete_bibliographic_structure' if reference else 'scientific_heading' if scientific_heading else 'unproven_reference_structure'))
+                           section_rule=RULE_VERSION, section_reason='reference_heading_only' if heading_only else 'complete_bibliographic_structure' if reference else 'scientific_heading' if scientific_heading else 'unproven_reference_structure'))
     return result
 
 

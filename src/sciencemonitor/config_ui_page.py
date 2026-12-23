@@ -5,7 +5,9 @@ from pathlib import Path
 
 from .chatgpt_web_manual import ManualRequestStatus
 from .config import config_ui_state_path, project_config_markdown_path
+from .prompt_assets import render_inline_asset
 from .config_ui_page_sections import (
+    _post_action,
     render_deep_read_view,
     render_manual_view,
     render_overview_view,
@@ -36,6 +38,7 @@ def render_page(
         ("weekly-report", "周报"),
         ("deep-read", "深度解读"),
         ("manual-llm", "人工中转"),
+        ("diagnostics", "论文诊断"),
         ("settings", "设置"),
     ]
     return f"""<!doctype html>
@@ -61,7 +64,10 @@ def render_page(
 	      {render_weekly_report_view(project, runtime, status, ui_state, ui_token=ui_token)}
 	      {render_deep_read_view(project, runtime, paths, status, ui_state, ui_token=ui_token)}
 	      {render_manual_view(project, status, manual_requests, ui_state, ui_token=ui_token)}
-	      {render_settings_view(project, runtime, analysis, paths, ui_token=ui_token)}
+	      {render_inline_asset("render_paper_diagnostics.html", {
+              "slot_0": html.escape(_post_action("/run-fulltext", ui_token)),
+              "slot_1": html.escape(_post_action("/cancel-fulltext", ui_token))})}
+              {render_settings_view(project, runtime, analysis, paths, ui_token=ui_token)}
         </div>
       </div>
     </main>

@@ -9,9 +9,10 @@ import time
 from dataclasses import dataclass, field
 from urllib import request
 from urllib.parse import urlparse
-from urllib.error import URLError
 
 from .http import DEFAULT_HEADERS
+from .local_ollama import DEFAULT_ENDPOINT, installed_digest, chat as local_chat
+from .task_model import DEFAULT_ANALYSIS_CONFIG
 from .run_events import active_run
 
 
@@ -89,123 +90,61 @@ def resolve_base_url(settings: dict, *, default_url: str, provider_name: str, st
     return base_url
 
 
-def run_openai_structured(settings: dict, prompt: str, schema: dict) -> StructuredApiResponse:
-    api_key = resolve_api_key(
-        settings,
-        env_name="SCIENCEMONITOR_OPENAI_API_KEY",
-        fallback_env_name="OPENAI_API_KEY",
-    )
-    if not api_key:
-        raise RuntimeError(
-            "openai_api provider requires an API key via config/analysis.json "
-            "or environment variable SCIENCEMONITOR_OPENAI_API_KEY."
-        )
-    base_url = resolve_base_url(
-        settings,
-        default_url="https://api.openai.com/v1/responses",
-        provider_name="openai_api",
-    )
-    payload = {
-        "model": str(settings.get("model", "gpt-5-mini") or "gpt-5-mini"),
-        "instructions": settings.get("system_prompt", "你是 Space Physics 文献分析助手。只根据给定标题、摘要和元数据输出中文分析，不要编造全文细节。"),
-        "input": prompt,
-        "text": {
-            "format": {
-                "type": "json_schema",
-                "name": schema["name"],
-                "schema": schema["schema"],
-                "strict": True,
-            }
-        },
-    }
-    req = request.Request(
-        base_url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            **DEFAULT_HEADERS,
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-        method="POST",
-    )
-    _record_model_request()
-    with request.urlopen(req, timeout=int(settings.get("timeout_seconds", 120) or 120)) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+class _NoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
-    output_text = data.get("output_text", "")
-    if not output_text:
-        for item in data.get("output", []):
-            if item.get("type") != "message":
-                continue
-            for content in item.get("content", []):
-                if content.get("type") == "output_text":
-                    output_text = content.get("text", "")
-                    break
-            if output_text:
-                break
-    return _finalize_response("openai_api", output_text, _extract_openai_usage(data.get("usage", {})),
-                              {"usage_available":bool(data.get("usage")), "model":data.get("model"), "done_reason":data.get("status"), "incomplete_details":data.get("incomplete_details")})
+
+_open_api_request = request.build_opener(_NoRedirect).open
+
+
+def run_openai_structured(settings: dict, prompt: str, schema: dict) -> StructuredApiResponse:
+    return _remote_api("openai_api", settings, prompt, schema)
 
 
 def run_openrouter_structured(settings: dict, prompt: str, schema: dict) -> StructuredApiResponse:
-    api_key = resolve_api_key(
-        settings,
-        env_name="SCIENCEMONITOR_OPENROUTER_API_KEY",
-        fallback_env_name="OPENROUTER_API_KEY",
-    )
-    if not api_key:
-        raise RuntimeError(
-            "openrouter_api provider requires an API key via config/analysis.json "
-            "or environment variable SCIENCEMONITOR_OPENROUTER_API_KEY."
-        )
-    base_url = resolve_base_url(
-        settings,
-        default_url="https://openrouter.ai/api/v1/chat/completions",
-        provider_name="openrouter_api",
-    )
-    payload = {
-        "model": str(settings.get("model", "openai/gpt-5-mini") or "openai/gpt-5-mini"),
-        "messages": [
-            {
-                "role": "system",
-                "content": settings.get("system_prompt", "你是 Space Physics 文献分析助手。只根据给定标题、摘要和元数据输出中文分析，不要编造全文细节。"),
-            },
-            {"role": "user", "content": prompt},
-        ],
-        "response_format": {
-            "type": "json_schema",
-            "json_schema": {
-                "name": schema["name"],
-                "strict": True,
-                "schema": schema["schema"],
-            },
-        },
-    }
-    headers = {
-        **DEFAULT_HEADERS,
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    site_url = str(settings.get("site_url", "") or "").strip()
-    app_name = str(settings.get("app_name", "ScienceMonitor") or "ScienceMonitor").strip()
-    if site_url:
-        headers["HTTP-Referer"] = site_url
-    if app_name:
-        headers["X-Title"] = app_name
-    req = request.Request(
-        base_url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
+    return _remote_api("openrouter_api", settings, prompt, schema)
+
+
+def _remote_api(provider, settings, prompt, schema):
+    defaults = DEFAULT_ANALYSIS_CONFIG[provider]
+    key = resolve_api_key(settings, env_name=defaults["api_key_env"], fallback_env_name=provider.upper() + "_KEY")
+    if not key:
+        raise RuntimeError(f"{provider} provider requires an API key via config/analysis.json or {defaults['api_key_env']}.")
+    endpoint = resolve_base_url(settings, default_url=defaults["base_url"], provider_name=provider)
+    model = str(settings.get("model", defaults["model"]) or "").strip()
+    if not model:
+        raise ValueError("请选择明确的模型。")
+    instructions = settings.get("system_prompt", "你是 Space Physics 文献分析助手。只根据给定标题、摘要和元数据输出中文分析，不要编造全文细节。")
+    contract = dict(name=schema["name"], schema=schema["schema"], strict=True)
+    headers = {**DEFAULT_HEADERS, "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json"}
+    if provider == "openai_api":
+        payload = dict(model=model, instructions=instructions, input=prompt, text={"format":{"type":"json_schema", **contract}})
+    else:
+        messages = [dict(role="system", content=instructions), dict(role="user", content=prompt)]
+        payload = dict(model=model, messages=messages, response_format=dict(type="json_schema", json_schema=contract))
+        for name, header in (("site_url", "HTTP-Referer"), ("app_name", "X-Title")):
+            if value := str(settings.get(name, defaults[name]) or "").strip():
+                headers[header] = value
+    req = request.Request(endpoint, data=json.dumps(payload).encode(), headers=headers, method="POST")
     _record_model_request()
-    with request.urlopen(req, timeout=int(settings.get("timeout_seconds", 120) or 120)) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    output_text = extract_chat_completion_text(data)
-    return _finalize_response("openrouter_api", output_text, _extract_openrouter_usage(data.get("usage", {})),
-                              {"usage_available":bool(data.get("usage")), "model":data.get("model"), "done_reason":(data.get("choices") or [{}])[0].get("finish_reason")})
+    with _open_api_request(req, timeout=int(settings.get("timeout_seconds") or 120)) as response:
+        data = json.loads(response.read())
+    metadata = dict(usage_available=bool(data.get("usage")), model=data.get("model"))
+    if data.get("model") and data["model"] != model:
+        error = RuntimeError("返回模型与所选型号不一致，拒绝采用响应。")
+        error.metadata = metadata
+        raise error
+    if provider == "openai_api":
+        content = data.get("output_text") or next((part.get("text", "") for msg in data.get("output", [])
+            if msg.get("type") == "message" for part in msg.get("content", []) if part.get("type") == "output_text"), "")
+        metadata.update(done_reason=data.get("status"), incomplete_details=data.get("incomplete_details"))
+        usage = _extract_usage(data.get("usage"), "input_tokens", "output_tokens")
+    else:
+        content = extract_chat_completion_text(data)
+        metadata.update(done_reason=(data.get("choices") or [{}])[0].get("finish_reason"))
+        usage = _extract_usage(data.get("usage"), "prompt_tokens", "completion_tokens")
+    return _finalize_response(provider, content, usage, metadata)
 
 
 def run_ollama_structured(
@@ -218,49 +157,37 @@ def run_ollama_structured(
     model = str(settings.get("model", "gemma4:26b") or "gemma4:26b").strip()
     if not model:
         raise RuntimeError("ollama_api provider requires ollama_api.model, for example gemma4:26b.")
-    base_url = resolve_base_url(
-        settings,
-        default_url="http://127.0.0.1:11434/api/chat",
-        provider_name="ollama_api",
-        strict=False,
-    )
+    base_url = resolve_base_url(settings, default_url=DEFAULT_ENDPOINT, provider_name="ollama_api", strict=False)
     payload = {
         "model": model,
         "stream": False,
         "messages": [
-            {
-                "role": "system",
-                "content": _ollama_system_prompt(request_name),
-            },
+            {"role": "system", "content": _ollama_system_prompt(request_name)},
             {"role": "user", "content": _ollama_prompt_with_schema_contract(prompt, schema)},
         ],
         "options": _ollama_options(settings),
     }
+    if schema.get("name") in {"result_draft", "result_audit", "result_rewrite", "result_confirm"}:
+        # Preserve the evaluated prompt verbatim. The JSON grammar travels separately.
+        payload["messages"] = [{"role": "user", "content": prompt}]
+        payload["format"] = schema["schema"]
+        payload["options"].update(seed=31, temperature=0)
+    elif schema.get("name")=="claim_audit":
+        payload["format"] = schema["schema"]
+        payload["options"].update(seed=31, temperature=0)
+    if schema.get("name") == "report_section_claims" and request_name.startswith("report_part_"):
+        # A textual hint alone can cause a model to paraphrase a result or drop its qualifiers.
+        payload["format"] = schema["schema"]
     keep_alive = _ollama_keep_alive_value(settings)
     if keep_alive is not None:
         payload["keep_alive"] = keep_alive
     if "think" in settings:
         payload["think"] = bool(settings.get("think"))
-    req = request.Request(
-        base_url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            **DEFAULT_HEADERS,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-        method="POST",
-    )
     timeout_seconds = int(settings.get("timeout_seconds", 900) or 900)
     started_ns = time.monotonic_ns()
     try:
         _record_model_request()
-        with request.urlopen(req, timeout=timeout_seconds) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except URLError as exc:
-        if _is_timeout_error(exc):
-            raise TimeoutError(f"ollama_api request timed out after {timeout_seconds}s") from exc
-        raise
+        data = local_chat(base_url, payload, timeout_seconds, expected_digest=settings.get("model_digest", ""))
     except TimeoutError as exc:
         raise TimeoutError(f"ollama_api request timed out after {timeout_seconds}s") from exc
     output_text = str((data.get("message") or {}).get("content", "") or "").strip()
@@ -268,7 +195,7 @@ def run_ollama_structured(
         output_text = str(data.get("response", "") or "").strip()
     return _finalize_response("ollama_api", output_text,
         {**_extract_ollama_usage(data), "request_duration_ns":time.monotonic_ns()-started_ns},
-        {"usage_available": "prompt_eval_count" in data or "eval_count" in data, "model":data.get("model"), "model_version":data.get("model_version"), "done_reason":data.get("done_reason"),
+        {"usage_available": "prompt_eval_count" in data or "eval_count" in data, "model":data.get("model"), "model_version":data.get("model_version"), "model_digest":data.get("model_digest"), "done_reason":data.get("done_reason"),
          "done":data.get("done"), "num_ctx":settings.get("num_ctx"), "num_predict":settings.get("num_predict")}, schema)
 
 
@@ -566,29 +493,11 @@ def _schema_value_hint(spec: object) -> str:
 
 
 def check_ollama_available(settings: dict) -> bool:
-    base_url = resolve_base_url(
-        settings,
-        default_url="http://127.0.0.1:11434/api/chat",
-        provider_name="ollama_api",
-        strict=False,
-    )
-    parsed = urlparse(base_url)
-    tags_url = f"{parsed.scheme}://{parsed.netloc}/api/tags"
+    base_url = resolve_base_url(settings, default_url=DEFAULT_ENDPOINT, provider_name="ollama_api", strict=False)
     try:
-        req = request.Request(tags_url, headers={**DEFAULT_HEADERS, "Accept": "application/json"}, method="GET")
-        with request.urlopen(req, timeout=2) as resp:
-            return 200 <= int(getattr(resp, "status", 200) or 200) < 300
-    except (OSError, URLError, TimeoutError):
+        return bool(installed_digest(base_url, settings.get("model"), 2))
+    except (OSError, RuntimeError, ValueError):
         return False
-
-
-def _is_timeout_error(exc: BaseException) -> bool:
-    if isinstance(exc, TimeoutError):
-        return True
-    reason = getattr(exc, "reason", None)
-    if isinstance(reason, TimeoutError):
-        return True
-    return "timed out" in str(exc).lower()
 
 
 def _ollama_keep_alive_value(settings: dict) -> int | str | None:
@@ -625,7 +534,7 @@ def _ollama_options(settings: dict) -> dict:
 def _ollama_system_prompt(request_name: str) -> str:
     name = str(request_name or "").lower()
     if name.startswith(("source_chunk", "source_reduce")):
-        return "Extract verbatim scientific evidence in its original language. Never translate quotations or invent facts. Return only JSON."
+        return "Select only the supplied fragment IDs and their categories. Return JSON without quotations."
     if name.startswith("deep_read_evidence"):
         return (
             "你是 Space Physics 文献深度解读证据整理助手。必须根据给定全文或全文级长文本提取研究问题、"
@@ -641,6 +550,8 @@ def _ollama_system_prompt(request_name: str) -> str:
             "你是 Space Physics 文献卡片助手。只根据给定标题、来源文本、期刊和元数据输出中文分析；"
             "来源文本可能只是摘要，不能假设还有全文；必须只输出合法 JSON 对象。"
         )
+    if name.startswith("report_part_"):
+        return "仅选择已提供的论文和片段编号。每条只选同一论文下的一个片段，text 必须为空字符串。只输出 JSON。"
     if name.startswith("report"):
         return (
             "你是 Space Physics 周报分析助手。只根据给定单篇总结清单、标签和期刊信息输出中文周报分析；"
@@ -649,28 +560,10 @@ def _ollama_system_prompt(request_name: str) -> str:
     return "你是 Space Physics 文献分析助手。只根据给定材料输出中文分析；必须只输出合法 JSON 对象。"
 
 
-def _extract_openai_usage(raw_usage: dict) -> dict[str, int]:
+def _extract_usage(raw_usage, input_key, output_key):
     usage = raw_usage if isinstance(raw_usage, dict) else {}
-    input_tokens = _int_value(usage.get("input_tokens"))
-    output_tokens = _int_value(usage.get("output_tokens"))
-    total_tokens = _int_value(usage.get("total_tokens")) or (input_tokens + output_tokens)
-    return {
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "total_tokens": total_tokens,
-    }
-
-
-def _extract_openrouter_usage(raw_usage: dict) -> dict[str, int]:
-    usage = raw_usage if isinstance(raw_usage, dict) else {}
-    input_tokens = _int_value(usage.get("prompt_tokens"))
-    output_tokens = _int_value(usage.get("completion_tokens"))
-    total_tokens = _int_value(usage.get("total_tokens")) or (input_tokens + output_tokens)
-    return {
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "total_tokens": total_tokens,
-    }
+    inputs, outputs = _int_value(usage.get(input_key)), _int_value(usage.get(output_key))
+    return dict(input_tokens=inputs, output_tokens=outputs, total_tokens=_int_value(usage.get("total_tokens")) or inputs + outputs)
 
 
 def _extract_ollama_usage(raw_usage: dict) -> dict[str, int]:

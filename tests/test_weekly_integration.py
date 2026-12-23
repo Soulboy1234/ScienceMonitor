@@ -5,15 +5,18 @@ import shutil
 from unittest.mock import patch
 
 from sciencemonitor.article_fetch import SummarySourceMaterial
+from sciencemonitor.article_summaries import load_article_summary_template, load_existing_summary_result, summary_key
+from sciencemonitor.llm import AnalysisEngine
 from sciencemonitor.models import Paper
 from sciencemonitor.pipeline import ScienceMonitor
-from sciencemonitor.summary_coverage import read_coverage_marker, read_summary_fields
+from sciencemonitor.summary_coverage import MARKER, pending_review, read_coverage_marker, read_summary_fields
 from sciencemonitor.article_summary_markdown import extract_summary_body
 
 ROOT=Path(__file__).resolve().parents[1]
 
 
 def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_path, monkeypatch):
+    monkeypatch.setattr("sciencemonitor.task_model.installed_digest", lambda *args: "offline")
     monkeypatch.setenv('SCIENCEMONITOR_STATE_ROOT',str(tmp_path/'state'))
     monkeypatch.setenv('SCIENCEMONITOR_OUTPUT_ROOT',str(tmp_path/'out'))
     shutil.copytree(ROOT/'config',tmp_path/'config',ignore=shutil.ignore_patterns('local.paths.json'))
@@ -21,7 +24,7 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
     day=date(2026,11,16)
     monitor.storage.upsert_papers([Paper('warm','jgr_space_physics','JGR: Space Physics','JGR: Space Physics',
         'Thermospheric density during a geomagnetic storm','Observations show thermospheric density increased by 30%.',day,'10.1234/warm','https://example.test/warm',authors=['A Author'],topics=['thermosphere'],topic_labels=['热层'],tier='core',mode='full')])
-    payload=dict(chinese_title='磁暴期间热层密度增加的观测',tags=['对象/热层/密度','事件/磁暴','信息来源/仅摘要'],
+    payload=dict(evidence_quotes=['Observations show thermospheric density increased by 30%.'],chinese_title='磁暴期间热层密度增加的观测',tags=['对象/热层/密度','事件/磁暴','信息来源/仅摘要'],
                  body='利用卫星观测比较磁暴前后热层密度，发现密度增加30%。',supplement='当前总结仅基于摘要和元数据生成。',
                  recommendation='卫星观测提供了磁暴期间热层密度变化的具体约束。',one_sentence='磁暴期间卫星观测的热层密度增加30%。')
     def model(prompt,schema,name,**kwargs):
@@ -42,4 +45,18 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
             assert calls.call_count==2 and resolver.call_count==1
             assert hot['run_stats']['results']==dict(reused=1,created=0,updated=0,failed=0,pending=0)
             assert hot['run_stats']['coverage']=={'complete':1}
+            monitor.analysis_engine = AnalysisEngine(tmp_path)
+            with patch.object(monitor.analysis_engine, "_run_structured", side_effect=AssertionError("unexpected request")) as ask:
+                _, restored = monitor.generate_windowed_report(day, upgrade_abstract_summaries=False)
+                assert restored["run_stats"]["results"]["reused"] == 1
+                assert resolver.call_count == 1
+                ask.assert_not_called()
+
+            note.write_text(MARKER.sub("", note.read_text()))
+            row = monitor.storage.get_recent_papers(day, day)[0]
+            template = load_article_summary_template(tmp_path / "config/templates/article_summary_template.md")
+            legacy = load_existing_summary_result({summary_key(row):note}, row, template, tmp_path, persist_repairs=False)
+            assert legacy.science_status == "needs_review"
+            assert not monitor.analysis_engine.matches_route(legacy)
+            assert pending_review(legacy, monitor.analysis_engine)
     finally:monitor.close()

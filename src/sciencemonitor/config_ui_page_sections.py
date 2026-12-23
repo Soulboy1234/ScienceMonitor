@@ -296,7 +296,7 @@ def _render_llm_settings_card(analysis: dict, provider: str, *, span: str = "spa
     ollama_class = "provider-only active" if provider == "ollama_api" else "provider-only"
     return render_inline_asset('render_llm_settings_card.html', {
         'slot_0': span,
-        'slot_1': _select("provider", provider, automatic_provider_choices(), "分析后端", "这是项目默认使用的自动分析后端。它决定单篇总结、周报和深度解读优先调用哪类模型服务；切换后会改变程序走本地 Codex、OpenAI API、OpenRouter API 或 Ollama 本地服务。", extra_attrs='data-provider-select'),
+        'slot_1': _select("provider", provider, automatic_provider_choices(), "分析后端", "当前项目已启用 local_ollama_only，只允许保存本机 Ollama 配置。单篇总结、深读和周报均使用本机已安装的模型。" if analysis.get("local_ollama_only") else "指定单篇总结、周报和深度解读使用的自动分析后端。", extra_attrs='data-provider-select'),
         'slot_2': codex_class,
         'slot_3': _text("codex_model", analysis.get("codex_local", {}).get("model", ""), "Codex 模型名（留空则使用本机默认）", "这个字段指定本地 Codex 调用的模型名。留空时程序使用本机默认模型；填具体模型名时，会把后续自动分析固定到该模型。"),
         'slot_4': _text("codex_executable", analysis.get("codex_local", {}).get("executable", ""), "codex 可执行文件路径（可留空）", "这个字段指定 `codex` 可执行文件位置。正常情况下程序会自动发现；只有自动发现失败时，才需要手动填路径。"),

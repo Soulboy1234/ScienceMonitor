@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
 from sqlite3 import Row
@@ -19,52 +19,36 @@ from .reporting_support import validate_report_topic_memberships
 from .run_events import active_run, observed_operation
 from .report_evidence import validate_evidence_payload
 from .analysis_providers import SUPPORTED_ANALYSIS_PROVIDERS
+from .task_model import DEFAULT_ANALYSIS_CONFIG, identity, pin, route_key
 from .chatgpt_web_manual import (
-    ManualResponsePending,
-    load_manual_response,
-    manual_status_counts,
-    prepare_manual_request_bundle,
+    ManualResponsePending, load_manual_response, manual_status_counts, prepare_manual_request_bundle,
 )
-from .config import (
-    chatgpt_web_manual_root,
-    llm_cache_root,
-    llm_tmp_root,
-    load_master_plan_preferences,
-)
+from .config import chatgpt_web_manual_root, llm_cache_root, llm_tmp_root, load_master_plan_preferences
 from .llm_api_support import (
-    StructuredOutputParseError,
-    check_ollama_available,
-    _extract_json_object_candidate,
-    _ollama_json_repair_candidates,
-    _parse_structured_output,
-    _repair_structured_payload_aliases,
-    resolve_api_key,
-    resolve_api_key_source,
-    resolve_base_url,
-    run_ollama_structured,
-    run_openai_structured,
-    run_openrouter_structured,
+    StructuredOutputParseError, _ollama_system_prompt, _ollama_prompt_with_schema_contract, check_ollama_available,
+    _extract_json_object_candidate, _ollama_json_repair_candidates, _parse_structured_output,
+    _repair_structured_payload_aliases, resolve_api_key_source, resolve_base_url,
+    run_ollama_structured, run_openai_structured, run_openrouter_structured,
 )
 from .llm_contracts import (
-    _prepare_article_source_text_for_prompt,
-    build_article_prompt,
-    build_article_schema,
-    build_deep_read_prompt,
-    build_deep_read_schema,
-    build_manual_article_prompt,
-    build_manual_deep_read_prompt,
-    build_manual_report_prompt,
-    build_ollama_deep_read_evidence_prompt_v2,
-    build_ollama_deep_read_evidence_schema_v2,
-    build_ollama_deep_read_final_prompt_v2,
-    build_ollama_deep_read_revision_prompt_v2,
-    build_report_prompt,
-    build_report_schema,
+    EVIDENCE_LABELS, structured_schema, _prepare_article_source_text_for_prompt,
+    build_article_prompt, build_article_schema, build_deep_read_prompt, build_deep_read_schema,
+    build_manual_article_prompt, build_manual_deep_read_prompt, build_manual_report_prompt,
+    build_ollama_deep_read_evidence_prompt_v2, build_ollama_deep_read_evidence_schema_v2,
+    build_ollama_deep_read_final_prompt_v2, build_ollama_deep_read_revision_prompt_v2,
+    build_report_prompt, build_report_schema,
 )
 from .models import ArticleSummaryResult
 from .tag_review import review_generated_tags
 from .model_diagnostics import api_call
-from .analysis_capacity import prepare_source, complete_manifest, envelope_size, IncompleteAnalysis, CACHE_NAMESPACE as CAPACITY_VERSION, reusable_analysis
+from .analysis_capacity import (
+    _atomic_json, complete_manifest, envelope_size, generation_guard, IncompleteAnalysis, ScientificConflict,
+    prepare_source, reusable_analysis, selection_signature,
+)
+from .claim_review import RULES as SCOPE_RULES, GUIDE, audit_claims
+from . import article_results, fact_inventory
+from .science_review import (ALIGNMENT_RULES, REVIEW_VERSION, clarify_duration, clarify_relation, clarify_method,
+                             review_evidence, revision_prompt, scientific_conflicts, synthesis_context, synthesis_issues)
 from .utils import clean_abstract_text, clean_title_text
 
 
@@ -74,7 +58,6 @@ DEFAULT_CODEX_EXECUTABLE_CANDIDATES = (
 )
 
 
-DEFAULT_ANALYSIS_CONFIG = json.loads((Path(__file__).resolve().parents[2] / 'config/defaults/analysis.json').read_text())
 
 
 
@@ -281,10 +264,12 @@ class DeepReadAnalysis:
     follow_up_questions: str
     needs_manual_review: str
     knowledge_position: str
+    coverage: dict = field(default_factory=dict)
 
 
 class AnalysisEngine:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, force_reanalysis: bool = False) -> None:
+        self.force_reanalysis = force_reanalysis
         self.root = root
         self.config = self._load_config(root / "config" / "analysis.json")
         self.user_preferences = load_master_plan_preferences(root)
@@ -297,11 +282,7 @@ class AnalysisEngine:
     def article_enabled(self) -> bool:
         return self.provider in SUPPORTED_ANALYSIS_PROVIDERS
 
-    def report_enabled(self) -> bool:
-        return self.provider in SUPPORTED_ANALYSIS_PROVIDERS
-
-    def deep_read_enabled(self) -> bool:
-        return self.provider in SUPPORTED_ANALYSIS_PROVIDERS
+    report_enabled = deep_read_enabled = article_enabled
 
     def analyze_article(self, row: Row, index: int) -> ArticleAnalysis | None:
         if not self.article_enabled():
@@ -310,40 +291,138 @@ class AnalysisEngine:
 
         source = str(dict(row).get("summary_full_text") or row["abstract"] or "")
         cache_key = self._article_cache_key(row)
+        def check_article(data):
+            conflicts = scientific_conflicts(row["title"], source, data)
+            return conflicts + (synthesis_issues(source, data) if dict(row).get("summary_full_text") else [])
+        verified = article_results.enabled(self, dict(row).get("summary_full_text"))
+        facts, guide = article_results.prepare(row["title"], source) if verified else ({}, "")
         cached = self._read_json_cache("articles", cache_key)
-        if cached and reusable_analysis(cached, source=source):
+        if cached and facts and not article_results.valid_cache(cached, source):
+            cached = None
+        reusable = cached and reusable_analysis(cached, source=source, root=self.root)
+        if reusable and not check_article(cached):
             if active_run(): active_run().set_work('model_analysis', 0)
             return self._article_from_payload(cached)
 
-        original_row = row
-        def article_prompt(text):
-            return self._build_article_prompt({**dict(original_row), "summary_full_text":text, "abstract":text})
-        prepared, coverage = prepare_source(self, source, str(row["doi"] or row["fingerprint"]), "article", article_prompt, self._article_schema())
-        if coverage["strategy"] == "chunked":
-            row = {**dict(row), "summary_full_text":prepared, "abstract":prepared}
-        prompt = self._build_manual_article_prompt(row) if self.provider == "chatgpt_web_manual" else self._build_article_prompt(row)
-        schema = self._article_schema()
-        request_name = f"article_{cache_key}"
-        try:
-            payload = self._run_structured(
-                prompt,
-                schema,
-                request_name,
-                reasoning_effort=self._analysis_reasoning_effort("article_summaries"),
-                manual_context=self._manual_context_for_article(row),
-            )
-        except AnalysisProviderInvalidOutput as exc:
-            if self.provider != "ollama_api":
-                raise
-            payload = self._recover_ollama_article_payload(row, prompt, schema, request_name, exc)
-        coverage = complete_manifest(self, coverage)
-        result = self._article_from_payload({**payload, "coverage":coverage})
-        self._write_json_cache("articles", cache_key, asdict(result))
+        def article_row(text):
+            if text.startswith("MULTI_BLOCK_EVIDENCE"):
+                text = self._anchored_source(text, source)
+            return {**dict(row), "summary_full_text": text, "abstract": text}
+
+        schema = self._generation_schema(self._article_schema())
+        if not verified and self.provider=="ollama_api" and dict(row).get("summary_full_text") and len(source)>1000:
+            facts, guide = fact_inventory.prepare(source, schema)
+        prepared, coverage = prepare_source(self, source, str(row["doi"] or row["fingerprint"]), "article",
+            lambda text: self._build_article_prompt(article_row(text))+guide, schema)
+        effective = article_row(prepared) if coverage["strategy"] == "chunked" else row
+        manual = self.provider == "chatgpt_web_manual"
+        prompt = self._build_manual_article_prompt(effective) if manual else self._build_article_prompt(effective)+guide
+        with generation_guard(self, coverage):
+            issues = []
+            for attempt in range(1 if manual else 2):
+                request_name = f"article_{cache_key}" + ("_science_retry" if attempt else "")
+                if not attempt and reusable and not verified and self.provider == "ollama_api":
+                    payload = self._clarify_article(cached, source, request_name)
+                    if payload is not cached and not check_article(payload):
+                        break
+                if attempt:
+                    prompt = revision_prompt(prompt, payload, issues, self.config.get(self.provider, {}), schema)
+                try:
+                    payload = self._run_structured(prompt, schema, request_name,
+                        reasoning_effort=self._analysis_reasoning_effort("article_summaries"),
+                        manual_context=self._manual_context_for_article(effective) if manual else None)
+                except AnalysisProviderInvalidOutput as exc:
+                    if self.provider != "ollama_api":
+                        raise
+                    payload = self._recover_ollama_article_payload(effective, prompt, schema, request_name, exc)
+                payload = fact_inventory.writing.compose(payload, facts)
+                payload = self._clarify_article(payload, source, request_name)
+                issues = check_article(payload)
+                if not issues:
+                    break
+            payload = self._review_payload(payload, source, coverage, issues, deep=False, title=row["title"], facts=facts)
+            result = self._article_from_payload({**payload, "coverage": coverage})
+        result.coverage.update(complete_manifest(self, coverage))
+        # Keep original tags so changes to the runtime taxonomy are applied on reuse.
+        self._write_json_cache("articles", cache_key, {**payload, "coverage": result.coverage})
         return result
+
+    def _clarify_article(self, payload, source, request_name):
+        if self.provider != "ollama_api":
+            return payload
+        schema = structured_schema("method_clarification", {k: {"type":"string"} for k in ("revision", "method_id")})
+        return clarify_method(payload, source, lambda p: self._run_structured(p, schema, request_name + "_method"))
+
+    def _anchored_source(self, prepared, source):
+        lead = re.search(r"(?im)^\s*(?:abstract|摘要)\b", source[:4000])
+        start = lead.start() if lead else 0
+        anchors = synthesis_context(source) if len(source)>5000 else ""
+        if anchors:
+            prepared=f"原文条件与数值核对段落，须区分推测、观测及对比条件。\n{GUIDE}\n{anchors}\n{prepared}"
+        return f"原文开头或摘要节选（核对事件和对象）\n{source[start:start+900]}\n{prepared}"
+
+    def _generation_schema(self, schema):
+        if self.provider != "chatgpt_web_manual":
+            schema["schema"]["properties"]["evidence_quotes"] = {"type":"array","items":{"type":"string"},"maxItems":6}
+            schema["schema"]["required"].append("evidence_quotes")
+        return schema
+
+    def _review_payload(self, payload, source, coverage, issues, *, deep, title="", facts=None):
+        verified = bool(facts and not deep and article_results.enabled(self, source))
+        alignment = None
+        if self.provider=="ollama_api" and not issues and payload.get("evidence_quotes") and len(source)>1000:
+            def request(prompt,schema):
+                name = schema["name"] + "_" + coverage["source_hash"][:16]
+                try:
+                    if not envelope_size(self._ollama_settings_for_request(name),prompt,schema)["fits"]:
+                        return {}
+                    return self._run_structured(prompt,schema,name)
+                except (AnalysisProviderInvalidOutput,IncompleteAnalysis):
+                    return {}
+                except AnalysisProviderTimeout:
+                    if not name.startswith(("relation_", "fact_patch_")):
+                        raise
+                    return {}
+            alignment = title, self.user_preferences.research_focus, request
+            if facts and not deep and not verified:
+                payload=fact_inventory.repair(payload,source,facts,request,
+                    lambda p: scientific_conflicts(title,source,p)+synthesis_issues(source,p))
+            audited=audit_claims(payload,source,request,True)
+            if audited is not payload:
+                conflicts=scientific_conflicts(title,source,audited) + ([] if deep else synthesis_issues(source,audited))
+                if conflicts:
+                    scope=audited["scope_review"]
+                    scope["changes"]=[]
+                    scope["issues"].append("修订后出现冲突，保留原句")
+                    audited={**payload,"scope_review":scope}
+                payload=audited
+        if verified and facts and not issues and not deep:
+            payload = article_results.finish(payload, coverage, title, source, facts,
+                                             article_results.requester(self, coverage["source_hash"]))
+            issues = scientific_conflicts(title, source, payload) + synthesis_issues(source, payload)
+        if issues:
+            coverage["science_review"] = dict(version=REVIEW_VERSION, status="conflict", issues=issues)
+            raise ScientificConflict("科学事实冲突，需人工复核：" + "；".join(issues))
+        payload = dict(payload)
+        if self.provider == "chatgpt_web_manual":
+            coverage["science_review"] = dict(version=REVIEW_VERSION, status="needs_review",
+                                              issues=["人工中转的来源和结论需人工核对。"])
+        else:
+            if facts and not deep:
+                coverage["fact_inventory"]=fact_inventory.report(facts,payload)
+            review_evidence(payload, source, coverage, deep=deep, alignment=alignment)
+        return payload
 
     def _article_from_payload(self, payload):
         fields = {key:str(payload[key]).strip() for key in ArticleAnalysis.__dataclass_fields__ if key not in {"tags", "coverage"}}
         return ArticleAnalysis(tags=self._normalize_tags([str(item).strip() for item in payload.get("tags", []) if str(item).strip()]), coverage=payload.get("coverage", {}), **fields)
+
+    def matches_route(self, summary):
+        if not summary.model_route:
+            return (summary.science_status == "unknown" and summary.analysis_coverage == "unknown"
+                    and not summary.note_contract and "<!-- sciencemonitor-analysis:" not in summary.rendered_markdown)
+        self._ensure_supported_provider()
+        return summary.model_route == route_key(self)
 
     @observed_operation("report_synthesis")
     def analyze_report(self, report_date: date, summaries: list[ArticleSummaryResult]) -> ReportAnalysis | None:
@@ -351,25 +430,22 @@ class AnalysisEngine:
             return None
         self._ensure_supported_provider()
 
+        if any(not self.matches_route(summary) for summary in summaries):
+            raise ValueError("总结与周报所选模型不一致或缺少来源证明。")
         selected_summaries = list(summaries)
         summary_signature = json.dumps([
             (str(s.row["doi"] or s.row["fingerprint"] or s.note_title), s.tags,
              s.note_title, s.body, s.supplement, s.recommendation, s.one_sentence)
             for s in selected_summaries], ensure_ascii=False)
         signature_hash = hashlib.sha1(summary_signature.encode()).hexdigest()
-        cache_basis = "|".join(("report_v13_bounded_brief", report_date.isoformat(),
-                                signature_hash, self._analysis_signature("report")))
-        cache_key = hashlib.sha1(cache_basis.encode()).hexdigest()[:20]
+        prompt = (self._build_manual_report_prompt if self.provider == "chatgpt_web_manual"
+                  else self._build_report_prompt)(report_date, selected_summaries)
+        schema = self._report_schema(selected_summaries)
+        cache_key = self._task_key("report", "selection-v2", signature_hash, prompt, schema)
         cached = self._read_json_cache("reports", cache_key)
-        if cached:
+        if cached and not any(i.get("fallback") for i in cached.get("batch_diagnostics", [])):
             return self._report_from_payload(validate_evidence_payload(validate_report_topic_memberships(cached, selected_summaries), selected_summaries), selected_summaries)
 
-        prompt = (
-            self._build_manual_report_prompt(report_date, selected_summaries)
-            if self.provider == "chatgpt_web_manual"
-            else self._build_report_prompt(report_date, selected_summaries)
-        )
-        schema = self._report_schema(selected_summaries)
         if self.provider not in {"codex_local", "chatgpt_web_manual"} and not envelope_size(self.config.get(self.provider, {}), prompt, schema)["fits"]:
             from .report_batches import bounded_report_payload
             payload = bounded_report_payload(self, report_date, selected_summaries, cache_key)
@@ -383,7 +459,8 @@ class AnalysisEngine:
             )
         payload = validate_report_topic_memberships(payload, selected_summaries)
         payload = validate_evidence_payload(payload, selected_summaries)
-        self._write_json_cache("reports", cache_key, payload)
+        if not any(i.get("fallback") for i in payload.get("batch_diagnostics", [])):
+            self._write_json_cache("reports", cache_key, payload)
         return self._report_from_payload(payload, selected_summaries)
 
     def analyze_deep_read(
@@ -403,54 +480,53 @@ class AnalysisEngine:
         if self.provider != "chatgpt_web_manual" and not normalized_full_text:
             return None
 
-        cache_basis_parts = [
-            "deep_read_template_v9_section_coverage",
-            str(metadata.get("doi", "")),
-            str(metadata.get("title", "")),
-            str(metadata.get("journal", "")),
-            hashlib.sha1(normalized_full_text.encode("utf-8")).hexdigest()[:16] if normalized_full_text else "manual_web_search",
-            self._analysis_signature("deep_reads"),
-        ]
-        if self.provider == "ollama_api" and self._ollama_deep_read_quality_mode_enabled():
-            cache_basis_parts.append("ollama_deep_read_quality_v3")
-        cache_basis = "|".join(cache_basis_parts)
-        cache_key = hashlib.sha1(cache_basis.encode("utf-8")).hexdigest()
+        quality = self.provider == "ollama_api" and self._ollama_deep_read_quality_mode_enabled()
+        manual = self.provider == "chatgpt_web_manual"
+        schema = self._generation_schema(self._deep_read_schema())
+        def prompt_for(text):
+            if text.startswith("MULTI_BLOCK_EVIDENCE"):
+                text = self._anchored_source(text, raw_full_text)
+            if manual:
+                return self._build_manual_deep_read_prompt(metadata, related_summary)
+            if quality:
+                return self._build_ollama_deep_read_final_retry_prompt_v2(metadata, text, related_summary, evidence_context="")
+            return self._build_deep_read_prompt(metadata, text, related_summary)
+        contracts = [prompt_for(""), schema, related_summary]
+        if quality:
+            contracts.extend([self._build_ollama_deep_read_evidence_prompt_v2(metadata, "", related_summary),
+                              self._ollama_deep_read_evidence_schema_v2(),
+                              self._build_ollama_deep_read_revision_prompt_v2(metadata, {}, [], "")])
+        cache_key = self._task_key("deep_reads", metadata, raw_full_text, contracts)
         cached = self._read_json_cache("deep_reads", cache_key)
-        if cached and reusable_analysis(cached, "analysis_coverage", raw_full_text):
-            if self.provider == "ollama_api" and self._ollama_deep_read_quality_mode_enabled():
-                cached = self._normalize_ollama_deep_read_payload(cached)
-            return self._deep_read_from_payload(cached)
+        title = metadata.get("title", "")
+        fixed=None
+        if cached and reusable_analysis(cached, "analysis_coverage", raw_full_text, root=self.root):
+            if not scientific_conflicts(title, raw_full_text, cached):
+                return self._deep_read_from_payload(cached)
+            if quality:
+                fixed=self._clarify_fields(cached,raw_full_text,cache_key)
 
-        prepared, coverage = prepare_source(self, raw_full_text, str(metadata.get("doi") or metadata.get("title")), "deep_read",
-            lambda text: self._build_deep_read_prompt(metadata, text, related_summary), self._deep_read_schema())
-        raw_full_text = prepared
-        normalized_full_text = prepared
-        if self.provider == "chatgpt_web_manual":
-            prompt = self._build_manual_deep_read_prompt(metadata, related_summary)
-        elif self.provider == "ollama_api" and self._ollama_deep_read_quality_mode_enabled():
-            payload = self._run_ollama_deep_read_quality_v2(
-                metadata,
-                self._ollama_deep_read_source_text(raw_full_text, normalized_full_text),
-                related_summary,
-                cache_key=cache_key,
-                progress_callback=progress_callback,
-            )
-            payload["analysis_coverage"] = complete_manifest(self, coverage)
-            self._write_json_cache("deep_reads", cache_key, payload)
-            return self._deep_read_from_payload(payload)
-        else:
-            prompt = self._build_deep_read_prompt(metadata, normalized_full_text, related_summary)
-        schema = self._deep_read_schema()
-        payload = self._run_structured(
-            prompt,
-            schema,
-            f"deep_read_{cache_key}",
-            reasoning_effort=self._analysis_reasoning_effort("deep_reads"),
-            manual_context=manual_context or self._manual_context_for_deep_read(metadata, normalized_full_text),
-        )
+        prepared, coverage = prepare_source(self, raw_full_text, str(metadata.get("doi") or title),
+                                            "deep_read", prompt_for, schema)
+        with generation_guard(self, coverage):
+            if fixed and fixed is not cached and not scientific_conflicts(title,raw_full_text,fixed):
+                payload=fixed
+            elif quality:
+                if coverage["strategy"] == "chunked":
+                    prepared = self._anchored_source(prepared, raw_full_text)
+                payload = self._run_ollama_deep_read_quality_v2(metadata, prepared, related_summary,
+                    cache_key=cache_key, progress_callback=progress_callback, original_source=raw_full_text)
+            else:
+                payload = self._run_structured(prompt_for(prepared), schema, f"deep_read_{cache_key}",
+                    reasoning_effort=self._analysis_reasoning_effort("deep_reads"),
+                    manual_context=manual_context or self._manual_context_for_deep_read(metadata, prepared))
+            payload = self._review_payload(payload, raw_full_text, coverage,
+                scientific_conflicts(title, raw_full_text, payload), deep=True, title=title)
+            result = self._deep_read_from_payload({**payload, "analysis_coverage": coverage})
         payload["analysis_coverage"] = complete_manifest(self, coverage)
+        result.coverage.update(payload["analysis_coverage"])
         self._write_json_cache("deep_reads", cache_key, payload)
-        return self._deep_read_from_payload(payload)
+        return result
 
     def _report_from_payload(self, payload: dict, summaries=()) -> ReportAnalysis:
         return ReportAnalysis(
@@ -494,8 +570,8 @@ class AnalysisEngine:
         return normalized[:4]
 
     def _deep_read_from_payload(self, payload: dict) -> DeepReadAnalysis:
-        fields = {key:str(payload.get(key, "")).strip() for key in DeepReadAnalysis.__dataclass_fields__ if key != "tags"}
-        return DeepReadAnalysis(tags=self._normalize_tags([str(item).strip() for item in payload.get("tags", []) if str(item).strip()]), **fields)
+        fields = {key:str(payload.get(key, "")).strip() for key in DeepReadAnalysis.__dataclass_fields__ if key not in {"tags", "coverage"}}
+        return DeepReadAnalysis(coverage=payload.get("analysis_coverage", {}), tags=self._normalize_tags([str(item).strip() for item in payload.get("tags", []) if str(item).strip()]), **fields)
 
 
     def _run_ollama_deep_read_quality_v2(
@@ -505,6 +581,7 @@ class AnalysisEngine:
         related_summary: dict[str, str] | None,
         *,
         cache_key: str,
+        original_source: str = "",
         progress_callback: Callable[[dict], None] | None = None,
     ) -> dict:
         evidence_payload = self._ollama_deep_read_evidence_payload_v2(
@@ -517,21 +594,17 @@ class AnalysisEngine:
         evidence_context = self._format_ollama_deep_read_evidence_context_v2(evidence_payload)
         final_context = self._ollama_deep_read_final_context_v2(full_text)
         _emit_analysis_progress(progress_callback, stage="ollama_final", message="正在基于证据提纲生成最终深度解读。")
-        prompt = self._build_ollama_deep_read_final_prompt_v2(
-            metadata,
-            final_context,
-            related_summary,
-            evidence_context=evidence_context,
-        )
-        retry_prompt = self._build_ollama_deep_read_final_retry_prompt_v2(
-            metadata,
-            final_context,
-            related_summary,
-            evidence_context=evidence_context,
-        )
+        schema = self._generation_schema(self._deep_read_schema())
+        def final_prompt(outline):
+            return self._build_ollama_deep_read_final_prompt_v2(metadata, final_context, related_summary, evidence_context=outline)
+        prompt = final_prompt(evidence_context)
+        omitted = not envelope_size(self._ollama_settings_for_request("deep_read"), prompt, schema)["fits"]
+        if omitted:
+            prompt = final_prompt("")
+        retry_prompt = self._append_ollama_strict_json_retry_rules(prompt, stage="final")
         payload = self._run_ollama_deep_read_structured_with_repair(
             prompt,
-            self._deep_read_schema(),
+            schema,
             f"deep_read_{cache_key}",
             stage="final",
             retry_prompt=retry_prompt,
@@ -539,24 +612,28 @@ class AnalysisEngine:
         )
         payload = self._normalize_ollama_deep_read_payload(payload)
         issues = self._ollama_deep_read_quality_issues(payload, evidence_payload)
+        from .verdict import duration_context
+        issues.extend(scientific_conflicts(metadata.get("title", ""), original_source or full_text, payload))
         if issues:
             _emit_analysis_progress(progress_callback, stage="ollama_revision", message="正在修订深度解读初稿。")
             revision_prompt = self._build_ollama_deep_read_revision_prompt_v2(
                 metadata,
                 payload,
                 issues,
-                evidence_context,
+                evidence_context + duration_context(original_source or full_text,issues),
             )
             try:
                 revised = self._run_ollama_deep_read_structured_with_repair(
                     revision_prompt,
-                    self._deep_read_schema(),
+                    schema,
                     f"deep_read_revision_{cache_key[:20]}",
                     stage="revision",
                     retry_prompt=self._append_ollama_strict_json_retry_rules(revision_prompt, stage="revision"),
                     progress_callback=progress_callback,
                 )
                 payload = self._normalize_ollama_deep_read_payload(revised)
+            except IncompleteAnalysis:
+                payload["needs_manual_review"] += "\n修订超出容量或输出未完成，保留初稿，请人工复核。"
             except AnalysisProviderInvalidOutput:
                 _emit_analysis_progress(
                     progress_callback,
@@ -564,13 +641,20 @@ class AnalysisEngine:
                     message="Ollama 修订阶段 JSON 仍无效，已保留最终初稿并标记人工复核。",
                 )
                 payload = self._mark_ollama_revision_skipped(payload)
-        return self._downgrade_ollama_relation_overreach(payload)
+        if omitted:
+            payload["needs_manual_review"] += "\n容量受限，终稿保留全部输入材料，未附加模型提纲。"
+        return self._clarify_fields(payload,original_source or full_text,cache_key)
 
-    def _ollama_deep_read_source_text(self, raw_full_text: str, normalized_full_text: str) -> str:
-        raw = str(raw_full_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-        if raw and ("\n" in raw or len(raw) > len(normalized_full_text or "") * 1.15):
-            return raw
-        return str(normalized_full_text or "").strip()
+    def _clarify_fields(self,payload,source,cache_key):
+        from .verdict import LEVELS
+        def relation_request(prompt,refs):
+            schema=structured_schema("relation_review",dict(reference={"type":"string","enum":[*refs,""]},
+                                     reason={"type":"string"},level={"type":"string","enum":list(LEVELS)}))
+            return self._run_structured(prompt,schema,"deep_read_relation_"+cache_key[:20])
+        payload=clarify_relation(payload,source,self.user_preferences.research_focus,relation_request)
+        duration_schema=structured_schema("duration_review",{k:{"type":"string"} for k in ("quote","revision")})
+        return clarify_duration(payload,source,lambda p:self._run_structured(
+            p,duration_schema,"deep_read_duration_"+cache_key[:20]))
 
     def _ollama_deep_read_evidence_payload_v2(
         self,
@@ -586,10 +670,7 @@ class AnalysisEngine:
         if cached is not None:
             return cached
         _emit_analysis_progress(progress_callback, stage="ollama_evidence", message="正在用全文整理证据边界。")
-        evidence_source_text = self._ollama_deep_read_final_context_v2(
-            full_text,
-            max_chars=self._ollama_deep_read_evidence_context_max_chars(),
-        )
+        evidence_source_text = self._ollama_deep_read_final_context_v2(full_text)
         prompt = self._build_ollama_deep_read_evidence_prompt_v2(metadata, evidence_source_text, related_summary)
         retry_prompt = self._build_ollama_deep_read_evidence_retry_prompt_v2(metadata, evidence_source_text, related_summary)
         payload = self._run_ollama_deep_read_structured_with_repair(
@@ -613,40 +694,24 @@ class AnalysisEngine:
         retry_prompt: str | None = None,
         progress_callback: Callable[[dict], None] | None = None,
     ) -> dict:
-        try:
-            return self._run_ollama_structured(prompt, schema, name)
-        except AnalysisProviderInvalidOutput as exc:
-            repaired = self._repair_ollama_deep_read_payload_from_error(schema, exc)
-            if repaired is not None:
-                _emit_analysis_progress(
-                    progress_callback,
-                    stage=f"ollama_{stage}_json_repaired",
-                    message=f"Ollama 深度解读{self._ollama_deep_read_stage_label(stage)} JSON 已本地修复。",
-                )
-                return repaired
-            if not retry_prompt:
-                raise
-            retry_name = f"{name}_json_retry"
+        label=self._ollama_deep_read_stage_label(stage)
+        for retry,body in enumerate((prompt,retry_prompt)):
             try:
-                payload = self._run_ollama_structured(retry_prompt, schema, retry_name)
-            except AnalysisProviderInvalidOutput as retry_exc:
-                repaired_retry = self._repair_ollama_deep_read_payload_from_error(schema, retry_exc)
-                if repaired_retry is not None:
-                    _emit_analysis_progress(
-                        progress_callback,
-                        stage=f"ollama_{stage}_json_repaired_after_retry",
-                        message=(
-                            f"Ollama 深度解读{self._ollama_deep_read_stage_label(stage)}严格重试 JSON "
-                            "已本地修复。"
-                        ),
-                    )
-                    return repaired_retry
-                raise retry_exc from exc
-            _emit_analysis_progress(
-                progress_callback,
-                stage=f"ollama_{stage}_json_retried",
-                message=f"Ollama 深度解读{self._ollama_deep_read_stage_label(stage)} JSON 已通过严格重试恢复。",
-            )
+                payload=self._run_structured(body,schema,name+("_json_retry" if retry else ""))
+            except AnalysisProviderInvalidOutput as exc:
+                payload=self._repair_ollama_deep_read_payload_from_error(schema,exc)
+                if payload is None:
+                    if retry or not retry_prompt:
+                        raise
+                    continue
+                event="json_repaired_after_retry" if retry else "json_repaired"
+                message=("严格重试" if retry else "")+" JSON 已本地修复。"
+            else:
+                if not retry:
+                    return payload
+                event,message="json_retried","严格重试 JSON 已通过。"
+            _emit_analysis_progress(progress_callback,stage=f"ollama_{stage}_{event}",
+                                    message=f"Ollama 深度解读{label}{message}")
             return payload
 
     def _repair_ollama_deep_read_payload_from_error(
@@ -748,20 +813,9 @@ class AnalysisEngine:
             r"\1,\n\2",
             text,
         )
-        evidence_keys = (
-            "introduction_gap",
-            "method_chain",
-            "hard_findings",
-            "secondary_findings",
-            "reasonable_inferences",
-            "open_questions",
-            "contribution_points",
-            "limitations",
-            "reproducibility_notes",
-            "relation_to_my_work_evidence",
-            "manual_review_points",
-        )
-        for key in evidence_keys:
+        for key in EVIDENCE_LABELS:
+            if key == "research_problem":
+                continue
             text = re.sub(
                 rf'(?m)(^\s{{4}}"(?:\\.|[^"\\])*"\s*,?\s*\n)(\s{{2}}"{key}"\s*:)',
                 r"\1  ],\n\2",
@@ -785,24 +839,13 @@ class AnalysisEngine:
         return _repair_structured_payload_aliases(payload, schema)
 
     def _looks_like_ollama_deep_read_payload(self, payload: dict, schema: dict) -> bool:
-        required = [str(item) for item in (((schema or {}).get("schema") or {}).get("required", []) or [])]
-        if not required:
+        required = set(schema.get("schema",{}).get("required",[]))
+        if not required or len(required-payload.keys())>2:
             return False
-        present = [key for key in required if key in payload]
-        schema_name = str((schema or {}).get("name", "") or "")
-        if schema_name == "ollama_deep_read_evidence_v2":
-            return (
-                len(present) >= len(required) - 2
-                and "research_problem" in payload
-                and ("method_chain" in payload or "hard_findings" in payload)
-            )
-        if schema_name == "deep_read_analysis":
-            return (
-                len(present) >= len(required) - 2
-                and "one_sentence_overview" in payload
-                and ("key_results" in payload or "how" in payload)
-            )
-        return False
+        if schema.get("name")=="ollama_deep_read_evidence_v2":
+            return "research_problem" in payload and bool({"method_chain","hard_findings"} & payload.keys())
+        return (schema.get("name")=="deep_read_analysis" and "one_sentence_overview" in payload
+                and bool({"key_results","how"} & payload.keys()))
 
     def _complete_ollama_deep_read_payload(self, payload: dict, schema: dict) -> dict:
         schema_name = str((schema or {}).get("name", "") or "")
@@ -814,15 +857,8 @@ class AnalysisEngine:
                 value = completed.get(key)
                 if key not in completed:
                     completed[key] = []
-                elif isinstance(value, dict):
+                elif isinstance(value, (dict,list)):
                     completed[key] = self._flatten_ollama_deep_read_json_value(value)
-                elif isinstance(value, list):
-                    completed[key] = [
-                        text
-                        for item in value
-                        for text in self._flatten_ollama_deep_read_json_value(item)
-                        if text
-                    ]
                 else:
                     completed[key] = str(value or "").strip()
             return completed
@@ -858,10 +894,7 @@ class AnalysisEngine:
                 parts.append(f"{label}：{body}" if label else body)
             return parts
         if isinstance(value, list):
-            parts = []
-            for item in value:
-                parts.extend(self._flatten_ollama_deep_read_json_value(item))
-            return parts
+            return [part for item in value for part in self._flatten_ollama_deep_read_json_value(item)]
         text = str(value or "").strip()
         return [text] if text else []
 
@@ -878,56 +911,27 @@ class AnalysisEngine:
         full_text: str,
         related_summary: dict[str, str] | None,
     ) -> str:
-        source_text = self._ollama_deep_read_retry_context(full_text, max_chars=9000)
-        prompt = self._build_ollama_deep_read_evidence_prompt_v2(metadata, source_text, related_summary)
+        prompt = self._build_ollama_deep_read_evidence_prompt_v2(metadata, full_text.strip(), related_summary)
         return self._append_ollama_strict_json_retry_rules(prompt, stage="evidence")
 
-    def _build_ollama_deep_read_final_retry_prompt_v2(
-        self,
-        metadata: dict[str, str],
-        final_context: str,
-        related_summary: dict[str, str] | None,
-        *,
-        evidence_context: str,
-    ) -> str:
-        retry_context = self._ollama_deep_read_retry_context(final_context, max_chars=9000)
+    def _build_ollama_deep_read_final_retry_prompt_v2(self, metadata, final_context, related_summary, *, evidence_context):
         prompt = self._build_ollama_deep_read_final_prompt_v2(
-            metadata,
-            retry_context,
-            related_summary,
-            evidence_context=evidence_context,
-        )
+            metadata, final_context.strip(), related_summary, evidence_context=evidence_context)
         return self._append_ollama_strict_json_retry_rules(prompt, stage="final")
 
     def _ollama_deep_read_retry_context(self, text: str, *, max_chars: int) -> str:
-        clean = str(text or "").strip()
-        return clean
+        return str(text or "").strip()
 
     def _append_ollama_strict_json_retry_rules(self, prompt: str, *, stage: str) -> str:
-        field_rule = ""
+        from .prompt_assets import prompt_requirement_lines
+        rules = prompt_requirement_lines("ollama_json_retry.md")
         if stage in {"final", "revision"}:
-            field_rule = (
-                "schema 中的字符串字段必须输出字符串，不要输出对象或数组；需要分点时在同一个字符串内写 1. 2. 3.。"
-            )
-        return "\n".join(
-            [
-                str(prompt or "").strip(),
-                "",
-                "上一次 Ollama 深度解读结构化输出不是合法 JSON。本次是恢复重试，必须严格遵守：",
-                "1. 只输出一个 JSON 对象，不要代码块、markdown bullet、解释文字或前后缀。",
-                "2. 对象 key 必须是双引号字符串；数组元素必须是双引号字符串；不要留下孤立英文残片或尾逗号。",
-                "3. LaTeX 或公式里的反斜杠必须写成双反斜杠，或者改成中文变量名描述。",
-                "4. required 字段必须全部出现；证据不足时填空字符串或空数组。",
-                field_rule,
-            ]
-        ).strip()
+            rules.append("schema 中的字符串字段必须输出字符串，不要输出对象或数组；需要分点时在同一个字符串内写 1. 2. 3.。")
+        return "\n".join([str(prompt or "").strip(),"",*rules]).strip()
 
     def _ollama_deep_read_stage_label(self, stage: str) -> str:
-        return {
-            "evidence": "证据阶段",
-            "final": "最终阶段",
-            "revision": "修订阶段",
-        }.get(str(stage or "").strip(), "阶段")
+        names = {"evidence": "证据阶段", "final": "最终阶段", "revision": "修订阶段"}
+        return names.get(str(stage or "").strip(), "阶段")
 
     def _mark_ollama_revision_skipped(self, payload: dict) -> dict:
         adjusted = dict(payload or {})
@@ -937,34 +941,12 @@ class AnalysisEngine:
         return adjusted
 
     def _format_ollama_deep_read_evidence_context_v2(self, payload: dict) -> str:
-        labels = [
-            ("research_problem", "研究问题"),
-            ("introduction_gap", "引言空白"),
-            ("method_chain", "方法与证据链"),
-            ("hard_findings", "硬结论证据"),
-            ("secondary_findings", "次级结论证据"),
-            ("reasonable_inferences", "合理推论证据"),
-            ("open_questions", "待验证问题"),
-            ("contribution_points", "新意与贡献证据"),
-            ("limitations", "局限与证据边界"),
-            ("reproducibility_notes", "可复现性线索"),
-            ("relation_to_my_work_evidence", "与用户工作的关系证据"),
-            ("manual_review_points", "人工复核点"),
-        ]
         lines: list[str] = []
-        for key, label in labels:
+        for key, label in EVIDENCE_LABELS.items():
             value = self._format_evidence_value(payload.get(key, ""), numbered=True)
             if value:
                 lines.append(f"{label}：\n{value}")
         return "\n\n".join(lines)
-
-    def _ollama_deep_read_evidence_context_max_chars(self) -> int:
-        settings = self.config.get("ollama_api", {})
-        try:
-            final_max_chars = int(settings.get("deep_read_final_max_chars", 16000) or 16000)
-        except Exception:
-            final_max_chars = 16000
-        return max(16000, min(28000, final_max_chars * 2))
 
     def _ollama_deep_read_final_context_v2(self, full_text: str, *, max_chars: int | None = None) -> str:
         # This helper is only used by the Ollama quality pipeline. Capacity is handled
@@ -1010,13 +992,7 @@ class AnalysisEngine:
         text = str(value or "").strip()
         if not ((text.startswith("[") and text.endswith("]")) or (text.startswith("{") and text.endswith("}"))):
             return None
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            try:
-                return ast.literal_eval(text)
-            except (SyntaxError, ValueError):
-                return None
+        return self._load_ollama_json_candidate(text)
 
     def _format_ollama_deep_read_dict(self, value: dict, *, field: str) -> str:
         key_result_labels = ("硬结论", "次级结论", "合理推论", "需进一步研究讨论的结论")
@@ -1061,48 +1037,20 @@ class AnalysisEngine:
 
     def _repair_ollama_deep_read_terms(self, value: str) -> str:
         text = str(value or "").strip()
-        replacements = [
-            (r"太阳[-－—]月球（S-M）", "太阳风-磁层（S-M）"),
-            (r"太阳[-－—]月球/S-M", "太阳风-磁层/S-M"),
-            (r"太阳[-－—]月球/电离层", "太阳风-磁层/电离层"),
-            (r"太阳[-－—]月球发电机", "太阳风-磁层发电机"),
-            (r"太阳[-－—]月球动力机", "太阳风-磁层动力机"),
-            (r"太阳[-－—]月球", "太阳风-磁层"),
-            (r"(?<!耳)焦热", "焦耳热"),
-        ]
-        for pattern, replacement in replacements:
-            text = re.sub(pattern, replacement, text)
         text = text.replace("这篇文章的目标是本文通过", "这篇文章通过")
         text = re.sub(r"^本文通过", "这篇文章通过", text)
         return text
 
     def _ollama_deep_read_quality_issues(self, payload: dict, evidence_payload: dict) -> list[str]:
         issues: list[str] = []
-        core_length = sum(
-            len(str(payload.get(key, "") or ""))
-            for key in (
-                "one_sentence_overview",
-                "why",
-                "how",
-                "key_results",
-                "contribution",
-                "limitations",
-                "reproducibility",
-                "relation",
-                "final_conclusion",
-                "relation_to_my_work",
-                "follow_up_questions",
-                "needs_manual_review",
-            )
-        )
+        core_length = sum(len(str(payload.get(k,""))) for k in DeepReadAnalysis.__dataclass_fields__
+                          if k not in {"chinese_title","tags","paper_type","knowledge_position"})
         if core_length < 2600:
             issues.append("深度解读正文偏短，整体判断密度不足。")
         key_result_counts = self._ollama_key_result_counts(str(payload.get("key_results", "") or ""))
-        sparse_labels = [label for label, count in key_result_counts.items() if count < 2]
+        sparse_labels = [label for label, count in key_result_counts.items() if count < 1]
         if sparse_labels:
-            issues.append(f"关键结果分层不足，以下类别少于 2 条：{'、'.join(sparse_labels)}。")
-        if self._ollama_relation_overstates_directness(payload):
-            issues.append("“和我已有工作的关系”写成直接相关，但标签和证据没有直接支撑。")
+            issues.append(f"以下类别缺少结果，请仅补充有原文支持的内容或说明证据不足：{'、'.join(sparse_labels)}。")
         if self._ollama_payload_contains_list_repr(payload):
             issues.append("存在 Python/JSON 列表字符串，需要改成逐条编号文本。")
         if len(str(payload.get("needs_manual_review", "") or "")) < 35:
@@ -1110,37 +1058,6 @@ class AnalysisEngine:
         evidence_text = json.dumps(evidence_payload, ensure_ascii=False)
         if "缺损" in evidence_text and "缺损" not in str(payload.get("needs_manual_review", "")):
             issues.append("证据预分析提到全文抽取缺损，最终报告需要在人工复核点中保留。")
-        issues.extend(self._ollama_ai_engineering_deep_read_issues(payload, evidence_payload))
-        return issues
-
-    def _ollama_ai_engineering_deep_read_issues(self, payload: dict, evidence_payload: dict) -> list[str]:
-        evidence_text = json.dumps(evidence_payload, ensure_ascii=False)
-        evidence_lower = evidence_text.lower()
-        if not (
-            re.search(r"\bpinns?\b|physics[-\s]+informed|物理(?:信息|约束)神经网络", evidence_lower, flags=re.IGNORECASE)
-            and re.search(r"\bxai\b|explainab|可解释性?人工智能", evidence_lower, flags=re.IGNORECASE)
-        ):
-            return []
-        report_text = json.dumps(payload, ensure_ascii=False)
-        report_lower = report_text.lower()
-        issues: list[str] = []
-        if not re.search(r"乘法式|误差传播|multiplicative|false confidence|虚假(?:可信|信心|验证)", report_lower, flags=re.IGNORECASE):
-            issues.append("PINN/XAI 方法论文缺少对乘法式误差传播或虚假可信度机制的总结。")
-        case_requirements = (
-            ("Kirsch/圆孔应力集中案例", r"kirsch|圆孔|应力集中"),
-            ("悬臂梁 XAI 案例", r"cantilever|悬臂梁"),
-            ("分段刚度/材料不连续案例", r"piecewise|分段|材料不连续|刚度"),
-        )
-        missing_cases = [
-            label
-            for label, pattern in case_requirements
-            if re.search(pattern, evidence_lower, flags=re.IGNORECASE)
-            and not re.search(pattern, report_lower, flags=re.IGNORECASE)
-        ]
-        if missing_cases:
-            issues.append(f"PINN/XAI 方法论文遗漏关键案例：{'、'.join(missing_cases)}。")
-        if not re.search(r"敏感性分析|独立(?:工程)?审查|fail[-\s]?safe|验证协议|triangulat|不确定性", report_lower, flags=re.IGNORECASE):
-            issues.append("PINN/XAI 方法论文缺少作者关于验证、敏感性分析、独立审查或 fail-safe 边界的实践建议。")
         return issues
 
     def _ollama_key_result_counts(self, value: str) -> dict[str, int]:
@@ -1163,31 +1080,6 @@ class AnalysisEngine:
                 sentences = [item for item in re.split(r"[。！？；]\s*", body) if item.strip()]
                 counts[label] = len(sentences)
         return counts
-
-    def _ollama_relation_overstates_directness(self, payload: dict) -> bool:
-        relation = str(payload.get("relation_to_my_work", "") or "")
-        if not re.search(r"直接相关|高度相关|密切相关", relation):
-            return False
-        tags = [str(item) for item in payload.get("tags", []) if str(item).strip()]
-        direct_tag = any(
-            tag in {"热层/密度", "热层/风场", "卫星影响", "业务化预报"}
-            or tag.startswith("应用/")
-            or "卫星阻力" in tag
-            or "空间环境风险" in tag
-            for tag in tags
-        )
-        return not direct_tag
-
-    def _downgrade_ollama_relation_overreach(self, payload: dict) -> dict:
-        if not self._ollama_relation_overstates_directness(payload):
-            return payload
-        adjusted = dict(payload)
-        adjusted["relation_to_my_work"] = (
-            "间接相关。该文可作为空间天气扰动和磁层-电离层耦合的机制背景，"
-            "但论文没有直接研究热层密度、热层风、卫星阻力或业务化预报，"
-            "因此不宜直接外推到当前应用主线。"
-        )
-        return adjusted
 
     def _ollama_payload_contains_list_repr(self, payload: dict) -> bool:
         for value in payload.values():
@@ -1214,7 +1106,7 @@ class AnalysisEngine:
 
         retry_prompt = "\n".join(
             [
-                self._build_article_prompt(self._short_article_retry_row(row)),
+                prompt,
                 "",
                 "上一次输出不是合法的完整 JSON。本次必须只输出一个 JSON 对象，不能输出思考过程、Markdown、代码块或解释文字。",
                 "required 字段即使证据不足也要保留；信息不足处用空字符串或空数组，不要省略字段。",
@@ -1235,22 +1127,9 @@ class AnalysisEngine:
         raw = self._invalid_output_text(exc)
         if not raw:
             return None
-        candidates: list[str] = []
         extracted = _extract_json_object_candidate(raw)
-        candidates.append(extracted)
-        candidates.extend(_ollama_json_repair_candidates(extracted))
-        for candidate in candidates:
-            clean = str(candidate or "").strip()
-            if not clean:
-                continue
-            payload: object
-            try:
-                payload = json.loads(clean)
-            except json.JSONDecodeError:
-                try:
-                    payload = ast.literal_eval(clean)
-                except Exception:
-                    continue
+        for candidate in [extracted, *_ollama_json_repair_candidates(extracted)]:
+            payload = self._load_ollama_json_candidate(candidate)
             if not isinstance(payload, dict):
                 continue
             if not self._looks_like_article_payload(payload, schema):
@@ -1275,34 +1154,17 @@ class AnalysisEngine:
 
     def _looks_like_article_payload(self, payload: dict, schema: dict) -> bool:
         required = {str(item) for item in (((schema or {}).get("schema") or {}).get("required", []) or [])}
-        if required.intersection(payload):
-            return True
         article_aliases = {"中文题目", "标题", "摘要", "标签", "一句话总结", "one_sentence_summary"}
-        if article_aliases.intersection(str(key) for key in payload):
-            return True
-        provider_wrapper_keys = {"model", "created_at", "message", "done", "done_reason", "total_duration"}
-        if provider_wrapper_keys.intersection(payload):
-            return False
-        return False
+        return bool(required.intersection(payload) or article_aliases.intersection(map(str,payload)))
 
     def _coerce_article_payload(self, row: Row, payload: dict) -> dict:
-        coerced = dict(payload)
         row_title = str(row["title"] if "title" in row.keys() else "")
-        coerced["chinese_title"] = self._coerce_article_string_field(
-            coerced.get("chinese_title"),
-            fallback=clean_title_text(row_title),
-        )
-        coerced["tags"] = self._coerce_article_tags(coerced.get("tags"))
+        coerced = dict(evidence_quotes=payload.get("evidence_quotes", []), tags=self._coerce_article_tags(payload.get("tags")))
+        coerced["chinese_title"] = self._coerce_article_string_field(payload.get("chinese_title"),
+                                                                    fallback=clean_title_text(row_title))
         for key in ("body", "supplement", "recommendation", "one_sentence"):
-            coerced[key] = self._coerce_article_string_field(coerced.get(key))
-        return {
-            "chinese_title": coerced["chinese_title"],
-            "tags": coerced["tags"],
-            "body": coerced["body"],
-            "supplement": coerced["supplement"],
-            "recommendation": coerced["recommendation"],
-            "one_sentence": coerced["one_sentence"],
-        }
+            coerced[key] = self._coerce_article_string_field(payload.get(key))
+        return coerced
 
     def _coerce_article_string_field(self, value: object, *, fallback: str = "") -> str:
         if value is None:
@@ -1321,15 +1183,7 @@ class AnalysisEngine:
             raw_items = value
         elif isinstance(value, str):
             text = value.strip()
-            parsed: object | None = None
-            if text.startswith("[") and text.endswith("]"):
-                try:
-                    parsed = json.loads(text)
-                except json.JSONDecodeError:
-                    try:
-                        parsed = ast.literal_eval(text)
-                    except Exception:
-                        parsed = None
+            parsed = self._parse_ollama_structured_text(text)
             if isinstance(parsed, list):
                 raw_items = parsed
             else:
@@ -1371,6 +1225,7 @@ class AnalysisEngine:
         reasoning_effort: str = "",
         manual_context: dict | None = None,
     ) -> dict:
+        pin(self)
         if self.provider in {"openai_api", "openrouter_api", "ollama_api"}:
             settings = self._ollama_settings_for_request(name) if self.provider == "ollama_api" else self.config.get(self.provider, {})
             if not envelope_size(settings, prompt, schema)["fits"]:
@@ -1394,15 +1249,14 @@ class AnalysisEngine:
         raise RuntimeError(f"Unsupported analysis provider: {self.provider}")
 
     def _run_codex_structured(self, prompt: str, schema: dict, name: str, *, reasoning_effort: str = "") -> dict:
+        pin(self, "codex_local")
         schema_path = self.tmp_root / f"{name}_schema.json"
         output_path = self.tmp_root / f"{name}_output.json"
         stderr_path = self.tmp_root / f"{name}_codex.stderr.log"
         exec_root = Path(tempfile.mkdtemp(prefix="sciencemonitor_codex_exec_"))
         schema_path.write_text(json.dumps(schema["schema"], ensure_ascii=False), encoding="utf-8")
-        if output_path.exists():
-            output_path.unlink()
-        if stderr_path.exists():
-            stderr_path.unlink()
+        output_path.unlink(missing_ok=True)
+        stderr_path.unlink(missing_ok=True)
 
         settings = self.config.get("codex_local", {})
         codex_executable = self._resolve_codex_executable(settings)
@@ -1464,26 +1318,28 @@ class AnalysisEngine:
     def _api_request_settings(self, provider, name):
         settings = dict(self.config.get(provider, {}))
         if name.startswith(("source_chunk", "source_reduce")):
-            settings["system_prompt"] = "Extract exact source quotations in their original language; no translation or invented facts. Return JSON."
+            settings["system_prompt"] = "Select only the supplied fragment IDs and their categories. Return JSON without quotations."
         return settings
 
     def _run_openai_structured(self, prompt: str, schema: dict, name: str) -> dict:
         settings = self._api_request_settings("openai_api", name)
-        result = api_call(self, settings, prompt, schema, name, lambda: run_openai_structured(settings, prompt, schema))
+        result = api_call(self, "openai_api", settings, prompt, schema, name, lambda: run_openai_structured(settings, prompt, schema))
         return result.payload
 
     def _run_openrouter_structured(self, prompt: str, schema: dict, name: str) -> dict:
         settings = self._api_request_settings("openrouter_api", name)
-        result = api_call(self, settings, prompt, schema, name, lambda: run_openrouter_structured(settings, prompt, schema))
+        result = api_call(self, "openrouter_api", settings, prompt, schema, name, lambda: run_openrouter_structured(settings, prompt, schema))
         return result.payload
 
     def _run_ollama_structured(self, prompt: str, schema: dict, name: str) -> dict:
         settings = self._ollama_settings_for_request(name)
+        if not envelope_size(settings, prompt, schema)["fits"]:
+            raise IncompleteAnalysis("Ollama request exceeds configured context")
         timeout_seconds = int(settings.get("timeout_seconds", 900) or 900)
         if getattr(self, "_ollama_batch_depth", 0):
             self._ollama_batch_used = True
         try:
-            result = api_call(self, settings, prompt, schema, name, lambda: run_ollama_structured(settings, prompt, schema, request_name=name))
+            result = api_call(self, "ollama_api", settings, prompt, schema, name, lambda: run_ollama_structured(settings, prompt, schema, request_name=name))
         except TimeoutError as exc:
             raise AnalysisProviderTimeout(
                 "ollama_api",
@@ -1552,6 +1408,7 @@ class AnalysisEngine:
         reasoning_effort: str = "",
         manual_context: dict | None = None,
     ) -> dict:
+        pin(self, "chatgpt_web_manual")
         title = str((manual_context or {}).get("title", "") or name)
         request_kind = str((manual_context or {}).get("request_kind", "") or "analysis")
         bundle = prepare_manual_request_bundle(
@@ -1576,21 +1433,22 @@ class AnalysisEngine:
 
     def provider_status(self) -> dict:
         codex_settings = self.config.get("codex_local", {})
-        openai_settings = self.config.get("openai_api", {})
-        openrouter_settings = self.config.get("openrouter_api", {})
         ollama_settings = self.config.get("ollama_api", {})
         codex_executable = self._resolve_codex_executable(codex_settings, strict=False)
-        api_key = resolve_api_key(openai_settings, env_name="SCIENCEMONITOR_OPENAI_API_KEY", fallback_env_name="OPENAI_API_KEY")
-        openrouter_api_key = resolve_api_key(openrouter_settings, env_name="SCIENCEMONITOR_OPENROUTER_API_KEY", fallback_env_name="OPENROUTER_API_KEY")
-        ollama_base_url = resolve_base_url(
-            ollama_settings,
-            default_url="http://127.0.0.1:11434/api/chat",
-            provider_name="ollama_api",
-            strict=False,
-        )
+        status = {}
+        for provider in ("openai_api", "openrouter_api", "ollama_api"):
+            prefix = provider.removesuffix("_api")
+            settings = self.config.get(provider, {})
+            defaults = DEFAULT_ANALYSIS_CONFIG[provider]
+            status[prefix+"_base_url"] = resolve_base_url(settings, default_url=defaults["base_url"], provider_name=provider, strict=False)
+            status[prefix+"_model"] = str(settings.get("model") or defaults["model"])
+            if "api_key_env" in defaults:
+                source = resolve_api_key_source(settings, env_name=defaults["api_key_env"], fallback_env_name=provider.upper()+"_KEY")
+                status[prefix+"_api_key_source"] = source
+                status[prefix+"_api_key_present"] = bool(source)
         manual_counts = manual_status_counts(self.root)
         return {
-            "provider": self.provider,
+            **identity(self),
             "provider_supported": self.provider in SUPPORTED_ANALYSIS_PROVIDERS,
             "supported_providers": list(SUPPORTED_ANALYSIS_PROVIDERS),
             "codex_executable": codex_executable,
@@ -1599,34 +1457,7 @@ class AnalysisEngine:
             "article_reasoning_effort": self._analysis_reasoning_effort("article_summaries"),
             "report_reasoning_effort": self._analysis_reasoning_effort("report"),
             "deep_read_reasoning_effort": self._analysis_reasoning_effort("deep_reads"),
-            "openai_base_url": resolve_base_url(
-                openai_settings,
-                default_url="https://api.openai.com/v1/responses",
-                provider_name="openai_api",
-                strict=False,
-            ),
-            "openai_api_key_present": bool(api_key),
-            "openai_api_key_source": resolve_api_key_source(
-                openai_settings,
-                env_name="SCIENCEMONITOR_OPENAI_API_KEY",
-                fallback_env_name="OPENAI_API_KEY",
-            ),
-            "openai_model": str(openai_settings.get("model", "gpt-5-mini") or "gpt-5-mini"),
-            "openrouter_base_url": resolve_base_url(
-                openrouter_settings,
-                default_url="https://openrouter.ai/api/v1/chat/completions",
-                provider_name="openrouter_api",
-                strict=False,
-            ),
-            "openrouter_api_key_present": bool(openrouter_api_key),
-            "openrouter_api_key_source": resolve_api_key_source(
-                openrouter_settings,
-                env_name="SCIENCEMONITOR_OPENROUTER_API_KEY",
-                fallback_env_name="OPENROUTER_API_KEY",
-            ),
-            "openrouter_model": str(openrouter_settings.get("model", "openai/gpt-5-mini") or "openai/gpt-5-mini"),
-            "ollama_base_url": ollama_base_url,
-            "ollama_model": str(ollama_settings.get("model", "gemma4:26b") or "gemma4:26b"),
+            **status,
             "ollama_available": check_ollama_available(ollama_settings) if self.provider == "ollama_api" else False,
             "chatgpt_web_manual_root": str(chatgpt_web_manual_root(self.root)),
             "chatgpt_web_manual_pending": int(manual_counts.get("pending", 0)),
@@ -1637,14 +1468,12 @@ class AnalysisEngine:
     def _build_article_prompt(self, row: Row) -> str:
         return build_article_prompt(row, self.user_preferences, conserve_tokens=self.provider == "codex_local")
 
-    def _build_manual_article_prompt(self, row: Row) -> str:
-        return build_manual_article_prompt(row)
+    _build_manual_article_prompt = staticmethod(build_manual_article_prompt)
 
     def _build_report_prompt(self, report_date: date, summaries: list[ArticleSummaryResult]) -> str:
         return build_report_prompt(report_date, summaries, self.user_preferences)
 
-    def _build_manual_report_prompt(self, report_date: date, summaries: list[ArticleSummaryResult]) -> str:
-        return build_manual_report_prompt(report_date, summaries)
+    _build_manual_report_prompt = staticmethod(build_manual_report_prompt)
 
     def _build_deep_read_prompt(
         self,
@@ -1672,13 +1501,8 @@ class AnalysisEngine:
         *,
         evidence_context: str,
     ) -> str:
-        return build_ollama_deep_read_final_prompt_v2(
-            metadata,
-            final_context,
-            related_summary,
-            self.user_preferences,
-            evidence_context=evidence_context,
-        )
+        return build_ollama_deep_read_final_prompt_v2(metadata, final_context, related_summary,
+                                                       self.user_preferences, evidence_context=evidence_context)
 
     def _build_ollama_deep_read_revision_prompt_v2(
         self,
@@ -1687,53 +1511,32 @@ class AnalysisEngine:
         issues: list[str],
         evidence_context: str,
     ) -> str:
-        return build_ollama_deep_read_revision_prompt_v2(
-            metadata,
-            current_payload,
-            issues,
-            evidence_context,
-            self.user_preferences,
-        )
+        return build_ollama_deep_read_revision_prompt_v2(metadata, current_payload, issues,
+                                                          evidence_context, self.user_preferences)
 
-    def _build_manual_deep_read_prompt(
-        self,
-        metadata: dict[str, str],
-        related_summary: dict[str, str] | None = None,
-    ) -> str:
-        return build_manual_deep_read_prompt(metadata, related_summary)
+    _build_manual_deep_read_prompt = staticmethod(build_manual_deep_read_prompt)
+    _deep_read_schema = staticmethod(build_deep_read_schema)
+    _ollama_deep_read_evidence_schema_v2 = staticmethod(build_ollama_deep_read_evidence_schema_v2)
+    _article_schema = staticmethod(build_article_schema)
+    _report_schema = staticmethod(build_report_schema)
 
-    def _deep_read_schema(self) -> dict:
-        return build_deep_read_schema()
-
-
-    def _ollama_deep_read_evidence_schema_v2(self) -> dict:
-        return build_ollama_deep_read_evidence_schema_v2()
-
-    def _article_schema(self) -> dict:
-        return build_article_schema()
-
-    def _report_schema(self, summaries: list[ArticleSummaryResult]) -> dict:
-        return build_report_schema(summaries)
+    def _task_key(self, task, *inputs):
+        selection = selection_signature() if task in ("deep_reads", "article_summaries") else ""
+        rules = (SCOPE_RULES, GUIDE, ALIGNMENT_RULES) if selection else ""
+        signature = (selection, REVIEW_VERSION, rules, self._analysis_signature(task), asdict(self.user_preferences), inputs)
+        return hashlib.sha256(json.dumps(signature, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
 
     def _article_cache_key(self, row: Row) -> str:
-        source_kind = str(row["summary_source_kind"]).strip().lower() if "summary_source_kind" in row.keys() else ""
-        prompt_source = row["abstract"]
-        if self.provider != "codex_local" and "summary_full_text" in row.keys():
-            prompt_source = row["summary_full_text"] or prompt_source
-        source_text = _prepare_article_source_text_for_prompt(str(prompt_source or ""), preserve_blocks=True)
-        source_title = clean_title_text(str(row["title"] if "title" in row.keys() else ""))
-        identity = str(row["doi"]).strip().lower() or str(row["fingerprint"])
-        basis = "|".join(
-            [
-                "article_v9_section_coverage_"+CAPACITY_VERSION if self.provider not in {"codex_local", "chatgpt_web_manual"} and ("full_text" in source_kind or source_kind in {"provided_pdf", "downloaded_pdf"} or len(source_text.encode()) > 16000) else "article_v6_fulltext",
-                identity,
-                source_kind,
-                hashlib.sha1(source_title.encode("utf-8")).hexdigest()[:12],
-                hashlib.sha1(source_text.encode("utf-8")).hexdigest()[:16],
-                self._analysis_signature("article_summaries"),
-            ]
-        )
-        return hashlib.sha1(basis.encode("utf-8")).hexdigest()[:20]
+        fields = dict.fromkeys(("title", "source_name", "published_date", "authors", "topic_labels", "abstract", "url"), "")
+        fields.update(dict(row))
+        identity = fields.get("doi") or fields.get("fingerprint")
+        prompt = self._build_manual_article_prompt(fields) if self.provider == "chatgpt_web_manual" else self._build_article_prompt(fields)
+        if article_results.enabled(self, fields.get("summary_full_text")):
+            prompt += article_results.SIGNATURE
+        elif self.provider=="ollama_api" and len(str(fields.get("summary_full_text") or ""))>1000:
+            prompt += fact_inventory.GUIDE + fact_inventory.REVIEW
+        return self._task_key("article_summaries", identity, fields.get("summary_source_kind"),
+            fields.get("summary_full_text"), prompt, self._generation_schema(self._article_schema()))[:24]
 
     def _analysis_reasoning_effort(self, section: str) -> str:
         settings = self.config.get(section, {})
@@ -1743,52 +1546,62 @@ class AnalysisEngine:
 
     def _normalize_reasoning_effort(self, value: str) -> str:
         clean = str(value or "").strip().lower()
-        if clean in SUPPORTED_REASONING_EFFORTS:
-            return clean
-        return ""
+        return clean if clean in SUPPORTED_REASONING_EFFORTS else ""
 
     def _analysis_signature(self, section: str) -> str:
-        if self.provider == "openai_api":
-            openai_settings = self.config.get("openai_api", {})
-            model = str(openai_settings.get("model", "gpt-5-mini") or "gpt-5-mini").strip() or "gpt-5-mini"
-        elif self.provider == "openrouter_api":
-            openrouter_settings = self.config.get("openrouter_api", {})
-            model = str(openrouter_settings.get("model", "openai/gpt-5-mini") or "openai/gpt-5-mini").strip() or "openai/gpt-5-mini"
-        elif self.provider == "ollama_api":
-            ollama_settings = self.config.get("ollama_api", {})
-            model = str(ollama_settings.get("model", "gemma4:26b") or "gemma4:26b").strip() or "gemma4:26b"
-            num_ctx = str(ollama_settings.get("num_ctx", "") or "").strip()
-            num_predict = str(ollama_settings.get("num_predict", "") or "").strip()
+        settings = self.config.get(self.provider, {})
+        defaults = {"openai_api":"gpt-5-mini", "openrouter_api":"openai/gpt-5-mini", "ollama_api":"gemma4:26b"}
+        model = str(settings.get("model") or "").strip() or defaults.get(self.provider,"default")
+        if self.provider == "ollama_api":
+            num_ctx = str(settings.get("num_ctx") or "").strip()
+            num_predict = str(settings.get("num_predict") or "").strip()
             if section == "deep_reads":
-                deep_num_predict = str(ollama_settings.get("deep_read_num_predict", "") or "").strip()
-                final_chars = str(ollama_settings.get("deep_read_final_max_chars", "") or "").strip()
-                quality = "quality_v2" if ollama_settings.get("deep_read_quality_mode", True) else "standard"
+                deep_num_predict = str(settings.get("deep_read_num_predict") or "").strip()
+                final_chars = str(settings.get("deep_read_final_max_chars") or "").strip()
+                quality = "quality_v2" if settings.get("deep_read_quality_mode", True) else "standard"
                 model = (
                     f"{model}|ctx={num_ctx or 'default'}|predict={num_predict or 'default'}"
                     f"|deep_predict={deep_num_predict or 'default'}|final_chars={final_chars or 'default'}|deep_read={quality}"
                 )
             else:
-                quality = "quality" if ollama_settings.get("deep_read_quality_mode", True) else "standard"
+                quality = "quality" if settings.get("deep_read_quality_mode", True) else "standard"
                 model = f"{model}|ctx={num_ctx or 'default'}|predict={num_predict or 'default'}|deep_read={quality}"
         elif self.provider == "chatgpt_web_manual":
             model = "chatgpt_web_manual"
-        else:
-            codex_settings = self.config.get("codex_local", {})
-            model = str(codex_settings.get("model", "") or "").strip() or "default"
         effort = self._analysis_reasoning_effort(section) or "default"
-        return f"{self.provider}|{model}|{effort}"
+        options = {key: settings.get(key) for key in (
+            "context_window", "max_output_tokens", "base_url", "system_prompt", "options")}
+        if self.provider == "ollama_api":
+            prefix = {"article_summaries":"article", "deep_reads":"deep_read"}.get(section, section)
+            stages = [prefix] + (["deep_read_evidence"] if prefix == "deep_read" else [])
+            if prefix != "report":
+                stages.append("source_chunk")
+            if prefix in ("article", "deep_read"):
+                stages.extend(("claim_audit", "relation_alignment", "relation_reading"))
+            if prefix=="deep_read":
+                options["retry"]=self._append_ollama_strict_json_retry_rules("",stage="final")
+            options.update(systems=[_ollama_system_prompt(stage) for stage in stages],
+                           instructions=_ollama_prompt_with_schema_contract("", {}))
+        if self.provider in ("ollama_api", "codex_local"):
+            options["route"] = route_key(self)
+        digest = hashlib.sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()
+        return f"{self.provider}|{model}|{effort}|{digest}"
 
     @observed_operation("cache_lookup")
     def _read_json_cache(self, namespace: str, key: str) -> dict | None:
-        path = self.cache_root / namespace / f"{key}.json"
-        if not path.exists():
+        if getattr(self, "force_reanalysis", False):
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            payload = json.loads((self.cache_root / namespace / f"{key}.json").read_text(encoding="utf-8"))
+            if isinstance(payload, dict) and payload.pop("_model_route", None) == route_key(self):
+                return payload
+            return None
+        except (OSError, ValueError):
+            return None
 
     def _write_json_cache(self, namespace: str, key: str, payload: dict) -> None:
-        path = self.cache_root / namespace
-        path.mkdir(parents=True, exist_ok=True)
-        (path / f"{key}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        pin(self)
+        _atomic_json(self.cache_root / namespace / f"{key}.json", {**payload, "_model_route":route_key(self)})
 
     def _normalize_text_list(self, items: list) -> list[str]:
         normalized: list[str] = []
@@ -1826,6 +1639,7 @@ class AnalysisEngine:
         return merged
 
     def _ensure_supported_provider(self) -> None:
+        pin(self, verify=True)
         if self.provider in SUPPORTED_ANALYSIS_PROVIDERS:
             return
         raise RuntimeError(

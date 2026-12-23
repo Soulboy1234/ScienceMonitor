@@ -16,6 +16,95 @@ from sciencemonitor.article_index_paths import resolve_note_target_path
 
 
 class ArticleIndexTest(unittest.TestCase):
+    def test_infer_sub_index_pages_uses_curated_pages_for_terrestrial_storm_response(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            note = root / "out" / "auto" / "deep_reads" / "Pedersen 2026 - JGR.SP - ICME与HSS驱动磁暴期间全球热层质量密度响应统计特征 深度解读.md"
+            note.parent.mkdir(parents=True)
+            note.write_text(
+                "\n".join(
+                    [
+                        "# 论文深度阅读报告",
+                        "- [DOI](https://doi.org/10.1029/2026JA035331) #对象/行星际环境 #事件/ICME #事件/HSS #事件/磁暴",
+                        "本文比较 ICME 与 HSS 驱动地磁暴期间的全球热层质量密度响应。",
+                        "后续可讨论 EUV 和 solar wind 条件，也可用于 satellite drag 风险分析。",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            pages = infer_sub_index_pages(note, root)
+
+        self.assertEqual(pages, ["2.5 - 太阳辐射影响", "2.6 - 磁暴"])
+
+    def test_infer_sub_index_pages_ignores_body_only_solar_driver_mentions_for_deep_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            note = root / "out" / "auto" / "deep_reads" / "Example 2026 - JGR.SP - 地磁暴期间热层响应 深度解读.md"
+            note.parent.mkdir(parents=True)
+            note.write_text(
+                "\n".join(
+                    [
+                        "# 论文深度阅读报告",
+                        "- **题目**：Thermospheric Response During a Geomagnetic Storm",
+                        "### 一句话总述",
+                        "本文研究地磁暴期间的全球热层响应。",
+                        "## 论文详解",
+                        "### 局限性",
+                        "后续可比较 ICME、CME、solar wind 与 heliosphere 条件。",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            pages = infer_sub_index_pages(note, root)
+
+        self.assertIn("2.6 - 磁暴", pages)
+        self.assertNotIn("7 - 太阳与日球层", pages)
+
+    def test_infer_sub_index_pages_honors_curated_empty_mapping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            note = root / "out" / "auto" / "deep_reads" / "Naser 2026 - PINN XAI 深度解读.md"
+            note.parent.mkdir(parents=True)
+            note.write_text(
+                "# 论文深度阅读报告\n- [DOI](https://doi.org/10.1016/j.cie.2025.111704)\nsolar wind storm application\n",
+                encoding="utf-8",
+            )
+
+            pages = infer_sub_index_pages(note, root)
+
+        self.assertEqual(pages, [])
+
+    def test_sync_out_library_refreshes_deep_read_index_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            deep_dir = root / "out" / "auto" / "deep_reads"
+            deep_dir.mkdir(parents=True)
+            note = deep_dir / "Pedersen 2026 深度解读.md"
+            note.write_text(
+                "\n".join(
+                    [
+                        "# 论文深度阅读报告",
+                        "- [DOI](https://doi.org/10.1029/2026JA035331)",
+                        "- Obsidian 索引挂接：",
+                        "1. [[article_index/sub_index/7 - 太阳与日球层|7 - 太阳与日球层]]",
+                        "",
+                        "----",
+                        "记录时间戳: 2026-12-07 10:29",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            sync_out_library(root)
+
+            updated = note.read_text(encoding="utf-8")
+        self.assertIn("[[article_index/sub_index/2.5 - 太阳辐射影响|2.5 - 太阳辐射影响]]", updated)
+        self.assertIn("[[article_index/sub_index/2.6 - 磁暴|2.6 - 磁暴]]", updated)
+        self.assertNotIn("[[article_index/sub_index/7 - 太阳与日球层|7 - 太阳与日球层]]", updated)
+
     def test_infer_sub_index_pages_does_not_match_short_index_tokens_inside_words(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = pathlib.Path(tmpdir)
@@ -109,7 +198,7 @@ class ArticleIndexTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            result = sync_out_library(root)
+            result = sync_out_library(root, include_personal=True)
 
             self.assertGreaterEqual(result.repaired_links, 1)
 
@@ -183,7 +272,7 @@ class ArticleIndexTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            sync_out_library(root)
+            sync_out_library(root, include_personal=True)
 
             earth_text = earth_note.read_text(encoding="utf-8")
             self.assertNotIn("#对象/其他行星/月球", earth_text)
@@ -317,7 +406,7 @@ class ArticleIndexTest(unittest.TestCase):
             asset_path = root / "out" / "manual" / "attachment_file" / "[R-Qucik] Example_withMarginNotes.pdf"
             asset_path.write_text("fake\n", encoding="utf-8")
 
-            sync_out_library(root)
+            sync_out_library(root, include_personal=True)
 
             repaired = note_path.read_text(encoding="utf-8")
             self.assertIn(
@@ -348,7 +437,7 @@ class ArticleIndexTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            sync_out_library(root)
+            sync_out_library(root, include_personal=True)
 
             repaired = note_path.read_text(encoding="utf-8")
             self.assertIn("[[my_work/research_overview|研究总览]]", repaired)

@@ -1,5 +1,6 @@
 {
   "provider": "ollama_api",
+  "local_ollama_only": true,
   "article_summaries": {
     "reasoning_effort": "medium"
   },

@@ -211,3 +211,7 @@ analysis_capacity 在容量允许时直接使用全部可用正文，超预算�
 领域与覆盖二次修订：`monitor_scope.py` 是领域对象/关系证据的唯一代码入口；`topics.py` 使用同一准入决策作为锚点，主题映射仍以 `config/topics.json` 为准。`source_sections.py` 在完整区段证明参考属性，身份连同偏移、哈希、规则版本与原因传给分块/缓存/完成校验，科学章节不可降级。`analysis_capacity.py` 的 capacity-v5 拒绝旧 chunked 上层成功并重验可复用块；`summary_coverage.py` 复核笔记关联 manifest，失败回退保留旧文件且不夸大覆盖。验收见 `docs/user_guides/scope_coverage_round2_validation.md`。
 
 周报网页正文由 `html_extract.py` 按文章主体和正文质量抽取，`article_source_cache.py` 按版本复验 HTML 缓存。超出单次容量的周报按组选择一次证据，再按成员分配；`report_evidence.py` 检查完整片段和预算，`reporting.py` 逐篇渲染并保留完整期刊索引。
+
+## 本机全文总结
+
+`local_ollama.py` 和 `task_model.py` 检查模型来源和身份。`article_results.py` 为符合条件的全文选择 V10 写作与复核流程。`result_numbers.py` 和 `result_evidence.py` 处理量值与证据定位。写入时由 `output_guard.py` 检查快照。覆盖、证据支持及人工批准分别记录。

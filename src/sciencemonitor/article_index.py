@@ -5,6 +5,8 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from .output_guard import publish, snapshot
+from .article_summary_markdown import extract_summary_doi, normalize_doi
 from .article_index_paths import (
     format_wikilink,
     iter_auto_note_paths,
@@ -19,7 +21,13 @@ from .article_index_paths import (
     sub_index_target,
 )
 from .article_index_rules import (
+    INDEX_TREE,
+    KEYWORD_PAGE_RULES,
+    LEGACY_PAGE_RENAMES,
     OTHER_PLANET_TAG_RE,
+    PLANETARY_PAGE_NAMES,
+    PLANET_TAG_MAP,
+    TOPIC_FALLBACK_PAGES,
     build_display_alias,
     dedupe,
     detect_other_planet,
@@ -28,7 +36,6 @@ from .article_index_rules import (
     is_earth_specific_page,
     link_stem,
     normalize_asset_lookup_key,
-    normalize_doi,
     normalize_haystack,
     prettify_display_label,
     prune_parent_pages,
@@ -38,6 +45,7 @@ from .config import (
     article_sub_index_root,
     can_delete_output_path,
     data_root,
+    deep_reads_root,
     output_root,
     project_root,
 )
@@ -46,7 +54,6 @@ from .config import (
 WIKILINK_RE = re.compile(r"(!)?\[\[(.+?)(?:\|([^\]]+))?\]\]")
 NUMBERED_LINK_RE = re.compile(r"^(\d+)\.\s+(\[\[[^\]]+\]\])\s*$")
 ORPHAN_NUMBER_RE = re.compile(r"^\d+\.\s*$")
-DOI_URL_RE = re.compile(r"https://doi\.org/([^\s_)]+)", re.IGNORECASE)
 ASSET_EXTENSIONS = {
     ".pdf",
     ".png",
@@ -67,133 +74,55 @@ ASSET_EXTENSIONS = {
     ".json",
     ".txt",
 }
-PLANETARY_ROOT_PAGE = "6 - 其他行星"
-
-INDEX_TREE: list[tuple[str, list]] = [
-    ("1 - 空间环境", ["1.1 - 行星际磁场影响", "1.2 - 空间环境指数", "1.3 - 应用"]),
-    (
-        "2 - 热层电离层耦合系统",
-        [
-            "2.1 - 综述",
-            "2.2 - 热层数据",
-            "2.3 - 热层建模",
-            "2.4 - 空间天气事件的影响",
-            "2.5 - 太阳辐射影响",
-            "2.6 - 磁暴",
-            "2.7 - TAD与TID",
-            "2.8 - 耀斑",
-            "2.9 - EMA & ETA",
-            ("2.10 - 经度结构", ["2.10.1 - 四波结构", "2.10.2 - 经度差异", "2.10.3 - X-Pattern"]),
-            "2.11 - 赤道电场",
-            "2.12 - 电动力学",
-            "2.13 - 极尖区密度小尺度特征",
-            "2.14 - 长期趋势",
-            "2.15 - 赤道超旋",
-            "2.16 - 极光",
-            "2.17 - 南北半球差异",
-            "2.18 - Day-to-Day",
-            "2.19 - 全球同步响应",
-            "2.20 - 极区粒子沉降",
-            "2.21 - 伺服理论",
-            "2.22 - 潮汐",
-            "2.23 - 热层风",
-            "2.24 - 极区对流",
-            "2.25 - CIR",
-            "2.26 - 热层中小尺度结构",
-        ],
-    ),
-    ("3 - 临近空间", ["3.1 - 行星波"]),
-    ("4 - 磁层", ["4.1 - 磁尾", "4.2 - 磁重联", "4.3 - 磁层-电离层-热层耦合", "4.4 - 磁层顶"]),
-    ("5 - 图书", []),
-    (
-        PLANETARY_ROOT_PAGE,
-        [
-            "6.1 - 月球",
-            "6.2 - 水星",
-            "6.3 - 金星",
-            ("6.4 - 火星", ["6.4.1 - 行星际环境的影响"]),
-            "6.5 - 木星",
-            "6.6 - 土星",
-            "6.7 - 天王星",
-            "6.8 - 海王星",
-            "6.9 - 行星综合",
-        ],
-    ),
-    ("7 - 太阳与日球层", []),
-    ("8 - 波粒相互作用", []),
-    ("9 - 高能粒子与辐射带", []),
-    ("10 - 科学趣闻", []),
-]
-
-LEGACY_PAGE_RENAMES = {
-    "6 - 火星": "6.4 - 火星",
-    "6.1 - 行星际环境的影响": "6.4.1 - 行星际环境的影响",
-    "7 - 科学趣闻": "10 - 科学趣闻",
-    "太阳与日球层": "7 - 太阳与日球层",
-    "波粒相互作用": "8 - 波粒相互作用",
-    "高能粒子与辐射带": "9 - 高能粒子与辐射带",
-    "行星空间环境": "6.9 - 行星综合",
+CURATED_DIRECTORY_PAGES_BY_DOI = {
+    "10.1002/2014ea000035": ["2.2 - 热层数据"],
+    "10.1002/2015ja022294": ["4.3 - 磁层-电离层-热层耦合", "2.19 - 全球同步响应"],
+    "10.1002/2016ja023119": ["2.6 - 磁暴", "2.17 - 南北半球差异", "2.10.2 - 经度差异"],
+    "10.1002/2017ja024006": ["2.6 - 磁暴", "2.19 - 全球同步响应"],
+    "10.1002/2017sw001785": ["2.3 - 热层建模"],
+    "10.1016/j.cie.2025.111704": [],
+    "10.1029/2002gl016321": ["1.1 - 行星际磁场影响", "2.12 - 电动力学"],
+    "10.1029/2005ja011222": ["2.12 - 电动力学", "2.3 - 热层建模"],
+    "10.1029/2017sw001705": ["1.3 - 应用"],
+    "10.1029/2019ja026967": ["2.23 - 热层风", "2.17 - 南北半球差异"],
+    "10.1029/2021ja030199": ["2.12 - 电动力学", "4.3 - 磁层-电离层-热层耦合"],
+    "10.1029/2021sw002918": ["2.3 - 热层建模", "1.3 - 应用"],
+    "10.1029/2022sw003381": ["2.6 - 磁暴", "1.3 - 应用"],
+    "10.1029/2022sw003410": ["2.19 - 全球同步响应", "4.3 - 磁层-电离层-热层耦合"],
+    "10.1029/2023ja032188": ["1.1 - 行星际磁场影响", "2.12 - 电动力学", "2.10.2 - 经度差异"],
+    "10.1029/2023ja032238": ["4.3 - 磁层-电离层-热层耦合"],
+    "10.1029/2023sw003514": ["1.2 - 空间环境指数", "1.3 - 应用"],
+    "10.1029/2023sw003694": ["2.7 - TAD与TID", "2.10.2 - 经度差异", "3.1 - 行星波"],
+    "10.1029/2023sw003785": ["2.5 - 太阳辐射影响", "1.3 - 应用"],
+    "10.1029/2024ea003684": ["2.3 - 热层建模", "1.3 - 应用"],
+    "10.1029/2024gl108556": ["2.17 - 南北半球差异", "4.3 - 磁层-电离层-热层耦合"],
+    "10.1029/2024gl108590": ["2.6 - 磁暴"],
+    "10.1029/2024gl109470": ["2.14 - 长期趋势", "2 - 热层电离层耦合系统"],
+    "10.1029/2024gl110559": ["2 - 热层电离层耦合系统", "1.3 - 应用"],
+    "10.1029/2024ja032417": ["1.1 - 行星际磁场影响", "2.16 - 极光", "2.17 - 南北半球差异"],
+    "10.1029/2024ja032497": ["4.3 - 磁层-电离层-热层耦合"],
+    "10.1029/2024ja032622": ["2.1 - 综述", "2.6 - 磁暴", "9 - 高能粒子与辐射带"],
+    "10.1029/2024ja033555": ["2.16 - 极光", "1.1 - 行星际磁场影响"],
+    "10.1029/2024sw003964": ["7 - 太阳与日球层", "1.1 - 行星际磁场影响", "1.3 - 应用"],
+    "10.1029/2026ja035331": ["2.5 - 太阳辐射影响", "2.6 - 磁暴"],
+    "10.1029/2026ja035523": ["2.6 - 磁暴"],
+    "10.1029/2026ja035817": ["2.16 - 极光", "2.12 - 电动力学", "2.6 - 磁暴"],
+    "10.1029/2026ja035999": ["2.23 - 热层风", "3 - 临近空间"],
+    "10.1029/2026sw005084": ["9 - 高能粒子与辐射带", "1.3 - 应用"],
+    "10.1029/ja075i028p05618": ["2 - 热层电离层耦合系统"],
+    "10.17226/27938": ["7 - 太阳与日球层"],
+    "10.3389/fspas.2022.1023163": ["1.3 - 应用"],
+    "10.3389/fspas.2024.1373249": ["1.1 - 行星际磁场影响", "4.1 - 磁尾"],
+    "10.3389/fspas.2024.1390427": ["4.4 - 磁层顶", "1.1 - 行星际磁场影响", "1.3 - 应用"],
 }
 
-PLANET_PAGE_MAP = {
-    "月球": "6.1 - 月球",
-    "水星": "6.2 - 水星",
-    "金星": "6.3 - 金星",
-    "火星": "6.4 - 火星",
-    "木星": "6.5 - 木星",
-    "土星": "6.6 - 土星",
-    "天王星": "6.7 - 天王星",
-    "海王星": "6.8 - 海王星",
-    "行星综合": "6.9 - 行星综合",
-}
-
-PLANET_TAG_MAP = {planet: f"对象/其他行星/{planet}" for planet in PLANET_PAGE_MAP}
-PLANETARY_PAGE_NAMES = set(PLANET_PAGE_MAP.values()) | {"6.4.1 - 行星际环境的影响"}
-
-KEYWORD_PAGE_RULES: list[tuple[str, list[str]]] = [
-    ("9 - 高能粒子与辐射带", ["radiation belt", "辐射带", "solar energetic particle", "太阳高能粒子", "gcr", "energetic particle", "高能粒子", "俘获电子", "俘获质子"]),
-    ("8 - 波粒相互作用", ["wave-particle", "波粒相互作用", "chorus", "whistler", "ulf wave", "electron conic"]),
-    ("7 - 太阳与日球层", ["solar wind", "太阳风", "interplanetary", "行星际", "heliosphere", "日球层", "icme", "cme"]),
-    ("2.20 - 极区粒子沉降", ["电子沉降", "粒子沉降", "electron precipitation", "particle precipitation", "nitric oxide", "no cooling"]),
-    ("2.16 - 极光", ["极光", "aurora", "auroral oval", "pulsating aurora"]),
-    ("2.24 - 极区对流", ["极区对流", "polar convection", "cross polar cap potential", "cpcp", "polar cap convection", "hmb"]),
-    ("2.23 - 热层风", ["热层风", "thermospheric wind", "neutral wind", "zonal wind", "meridional wind", "vertical wind"]),
-    ("2.22 - 潮汐", ["潮汐", "tide", "tidal"]),
-    ("2.7 - TAD与TID", ["tad", "tid", "traveling atmospheric disturbance", "traveling ionospheric disturbance", "mstid"]),
-    ("2.9 - EMA & ETA", ["equatorial ionization anomaly", "赤道电离异常", "equatorial mass density anomaly", "equatorial thermosphere anomaly", "赤道质量密度异常", "赤道热层异常", "喷泉", "fountain"]),
-    ("2.10.3 - X-Pattern", ["x-pattern"]),
-    ("2.10.2 - 经度差异", ["经度", "longitude", "longitudinal", "sector"]),
-    ("2.11 - 赤道电场", ["赤道电场", "equatorial electric field", "vertical drift", "prompt penetration", "e×b drift"]),
-    ("2.12 - 电动力学", ["电动力学", "electrodynamic", "electric field", "plasma drift", "fac", "field aligned current"]),
-    ("2.17 - 南北半球差异", ["南北半球", "hemispheric", "north-south", "asymmetry"]),
-    ("2.18 - Day-to-Day", ["day-to-day", "day to day", "quiet-time variability"]),
-    ("2.25 - CIR", ["corotating", "cir", "high-speed stream", "coronal hole"]),
-    ("2.6 - 磁暴", ["磁暴", "geomagnetic storm", "storm-time", "gannon storm", "superstorm"]),
-    ("2.8 - 耀斑", ["solar flare", "耀斑", "soft x-ray flare"]),
-    ("2.5 - 太阳辐射影响", ["solar irradiance", "euv", "solar radiation", "eclipse", "x-ray"]),
-    ("4.2 - 磁重联", ["磁重联", "reconnection", "parallel electric field", "bbf"]),
-    ("4.4 - 磁层顶", ["magnetopause", "磁层顶", "magnetosheath", "bow shock", "kelvin-helmholtz", "kh vortex"]),
-    ("4.1 - 磁尾", ["magnetotail", "磁尾", "plasma sheet", "tail current sheet"]),
-    ("4.3 - 磁层-电离层-热层耦合", ["磁层-电离层-热层耦合", "substorm current wedge", "field aligned current", "ionosphere-thermosphere coupling"]),
-    ("3.1 - 行星波", ["planetary wave", "gravity wave", "secondary gravity wave", "ssw"]),
-    ("1.2 - 空间环境指数", ["dst", "sym-h", "kp", "ae", "au", "al"]),
-    ("1.3 - 应用", ["satellite drag", "轨道", "operational", "forecast", "prediction", "业务化"]),
-    ("1.1 - 行星际磁场影响", ["imf", "solar wind", "interplanetary", "icme", "cme", "heliosphere"]),
-]
-
-TOPIC_FALLBACK_PAGES = {
-    "行星际环境驱动": "1.1 - 行星际磁场影响",
-    "空间天气": "2.4 - 空间天气事件的影响",
-    "电离层": "2 - 热层电离层耦合系统",
-    "热层": "2 - 热层电离层耦合系统",
-    "低层大气波动上传": "3 - 临近空间",
-    "磁层": "4 - 磁层",
-    "磁层-电离层-热层耦合": "4.3 - 磁层-电离层-热层耦合",
-    "太阳与日球层": "7 - 太阳与日球层",
-    "波粒相互作用": "8 - 波粒相互作用",
-    "高能粒子与辐射带": "9 - 高能粒子与辐射带",
-    "行星空间环境": "6.9 - 行星综合",
-}
+DEEP_READ_FALLBACK_PAGE_RULES: tuple[tuple[str, list[str]], ...] = (
+    ("2.1 - 综述", ["综述", "review", "decadal survey", "社论", "editorial"]), ("2.2 - 热层数据", ["thermospheric density data", "中性密度观测", "accelerometer data", "加速度计数据"]), ("2.3 - 热层建模", ["中性密度模型", "热层模型", "thermosphere model", "thermospheric model", "neutral density model", "data assimilation", "数据同化", "模型集合", "model ensemble", "empirical model", "经验模型"]),
+    ("2.4 - 空间天气事件的影响", ["空间天气", "space weather"]), ("2.11 - 赤道电场", ["电喷流", "electrojet"]), ("2.12 - 电动力学", ["电离层发电机", "ionospheric dynamo", "电磁能量", "electromagnetic energy"]),
+    ("2.14 - 长期趋势", ["长期趋势", "long-term trend", "climatology", "气候学"]), ("2.19 - 全球同步响应", ["全球热层响应", "global thermospheric response", "全球响应", "global response"]), ("2.23 - 热层风", ["环流", "circulation"]),
+    ("2.26 - 热层中小尺度结构", ["密度结构", "density structure"]), ("1.2 - 空间环境指数", ["地磁活动", "geomagnetic activity", "地磁扰动", "geomagnetic disturbance"]), ("1.3 - 应用", ["碰撞", "collision", "风险", "risk", "软件包", "software package", "tool", "工具"]),
+    ("3 - 临近空间", ["中层大气", "middle atmosphere", "中间层", "mesosphere", "低热层", "lower thermosphere"]), ("4 - 磁层", ["magnetosphere", "磁层"]), ("2 - 热层电离层耦合系统", ["thermosphere", "thermospheric", "热层", "ionosphere", "ionospheric", "电离层", "中性大气", "neutral atmosphere"]),
+)
 
 
 @dataclass(frozen=True)
@@ -204,7 +133,7 @@ class LibrarySyncResult:
     created_sub_indexes: int = 0
 
 
-def sync_out_library(root: Path | None = None) -> LibrarySyncResult:
+def sync_out_library(root: Path | None = None, *, include_personal: bool = False) -> LibrarySyncResult:
     project = root or project_root()
     created_sub_indexes = migrate_legacy_sub_index_files(project)
     created_sub_indexes += ensure_index_tree_files(project)
@@ -216,8 +145,14 @@ def sync_out_library(root: Path | None = None) -> LibrarySyncResult:
 
     repaired_files = 0
     repaired_links = 0
+    library = output_root(project)
     for path in iter_output_markdown_files(project):
-        original = path.read_text(encoding="utf-8", errors="ignore")
+        if not include_personal and path.relative_to(library).parts[0] not in ("auto", "research_reports", "article_index"):
+            continue
+        if path.is_symlink() or not path.resolve().is_relative_to(library.resolve()):
+            continue
+        prior = snapshot(path)
+        original = prior.decode()
         updated, replacements = repair_markdown_links(
             markdown=original,
             note_map=note_map,
@@ -226,38 +161,27 @@ def sync_out_library(root: Path | None = None) -> LibrarySyncResult:
             skip_asset_links=False,
         )
         if updated != original:
-            path.write_text(updated, encoding="utf-8")
+            publish(project, {path:(prior, updated.encode())})
             repaired_files += 1
         repaired_links += replacements
 
-    for note_path in iter_library_note_paths(project):
+    for note_path in (iter_library_note_paths(project) if include_personal else iter_auto_note_paths(project)):
         if normalize_other_planet_tag(note_path):
             repaired_files += 1
 
-    for page_path in sorted(article_sub_index_root(project).glob("*.md")):
-        remove_auto_links(page_path, project)
+    if include_personal:
+        remove_planet_links_from_earth_sections(project)
+        remove_misplaced_note_links_from_planet_pages(project)
+    indexed_notes, created = rebuild_auto_links(project)
+    created_sub_indexes += created
+    if include_personal:
+        for note_path in sorted(iter_manual_planet_note_paths(project)):
+            for page_name in infer_sub_index_pages(note_path, project):
+                page_path, created = ensure_sub_index_page(page_name, project)
+                created_sub_indexes += int(created)
+                upsert_note_link(page_path, note_path, project)
 
-    remove_planet_links_from_earth_sections(project)
-    remove_misplaced_note_links_from_planet_pages(project)
-
-    indexed_notes = 0
-    for note_path in sorted(iter_auto_note_paths(project)):
-        page_names = infer_sub_index_pages(note_path, project)
-        if not page_names:
-            continue
-        indexed_notes += 1
-        for page_name in page_names:
-            page_path, created = ensure_sub_index_page(page_name, project)
-            if created:
-                created_sub_indexes += 1
-            upsert_note_link(page_path, note_path, project)
-
-    for note_path in sorted(iter_manual_planet_note_paths(project)):
-        for page_name in infer_sub_index_pages(note_path, project):
-            page_path, created = ensure_sub_index_page(page_name, project)
-            if created:
-                created_sub_indexes += 1
-            upsert_note_link(page_path, note_path, project)
+    repaired_files += refresh_deep_read_index_sections(project)
 
     return LibrarySyncResult(
         repaired_files=repaired_files,
@@ -274,18 +198,14 @@ def migrate_legacy_sub_index_files(root: Path) -> int:
     for source_name, target_name in LEGACY_PAGE_RENAMES.items():
         source = sub_index_dir / f"{source_name}.md"
         target = sub_index_dir / f"{target_name}.md"
-        if not source.exists():
+        prior = snapshot(source)
+        if prior is None:
             continue
-        if not target.exists():
-            if can_delete_output_path(source, root):
-                source.rename(target)
-            else:
-                target.write_text(source.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
-            created += 1
-            continue
-        if source.read_text(encoding="utf-8", errors="ignore").strip() and not target.read_text(encoding="utf-8", errors="ignore").strip():
-            target.write_text(source.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
-        if can_delete_output_path(source, root):
+        existing = snapshot(target)
+        if existing is None or not existing.strip():
+            publish(root, {target:(existing, prior)})
+            created += int(existing is None)
+        if can_delete_output_path(source, root) and snapshot(target) == prior and snapshot(source) == prior:
             source.unlink()
     return created
 
@@ -296,7 +216,7 @@ def ensure_index_tree_files(root: Path) -> int:
         page_path = article_sub_index_root(root) / f"{page_name}.md"
         if page_path.exists():
             continue
-        page_path.write_text("", encoding="utf-8")
+        publish(root, {page_path:(None,b"")})
         created += 1
     return created
 
@@ -305,15 +225,14 @@ def ensure_parent_page_links(root: Path) -> None:
     child_map = build_child_page_map()
     for page_name, child_pages in child_map.items():
         page_path = article_sub_index_root(root) / f"{page_name}.md"
-        original = page_path.read_text(encoding="utf-8", errors="ignore").replace("\x00", "")
+        previous = snapshot(page_path)
+        original = previous.decode().replace("\x00", "")
         child_lines = [f"- [[{sub_index_target(child)}|{child}]]" for child in child_pages]
 
         body_lines = []
         for line in original.splitlines():
             stripped = line.strip()
             if stripped in child_lines:
-                continue
-            if stripped.startswith("- [[article_index/sub_index/"):
                 continue
             body_lines.append(line)
         while body_lines and not body_lines[0].strip():
@@ -324,14 +243,16 @@ def ensure_parent_page_links(root: Path) -> None:
             updated_lines.extend(body_lines)
         updated = "\n".join(updated_lines).rstrip() + "\n"
         if updated != original:
-            page_path.write_text(updated, encoding="utf-8")
+            publish(root, {page_path:(previous,updated.encode())})
 
 
 def render_index_file(root: Path) -> None:
     index_path = article_index_root(root) / "index.md"
     lines = render_index_tree(INDEX_TREE)
     index_path.parent.mkdir(parents=True, exist_ok=True)
-    index_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    old = snapshot(index_path)
+    extra = [line for line in (old or b"").decode().splitlines() if line.strip() and not re.fullmatch(r"\s*- \[\[article_index/sub_index/[^]]+\]\]", line)]
+    publish(root, {index_path:(old, ("\n".join(lines + extra).rstrip()+"\n").encode())})
 
 
 def render_index_tree(tree: list[tuple[str, list]], depth: int = 0) -> list[str]:
@@ -461,6 +382,10 @@ def repair_markdown_links(
         replacements += 1
         return format_wikilink(canonical, alias, bang=bang)
 
+    manual = re.search(r"(?ms)^- 「(?:文中引用|好句子)」.*?(?=^- 「关联报告」|^----|\Z)", cleaned)
+    if manual:
+        return (WIKILINK_RE.sub(replace, cleaned[:manual.start()]) + manual.group()
+                + WIKILINK_RE.sub(replace, cleaned[manual.end():])), replacements
     return WIKILINK_RE.sub(replace, cleaned), replacements
 
 
@@ -494,23 +419,39 @@ def normalize_other_planet_tag(note_path: Path) -> bool:
 
 def infer_sub_index_pages(note_path: Path, root: Path) -> list[str]:
     text = note_path.read_text(encoding="utf-8", errors="ignore")
-    planet = detect_other_planet(note_path.stem, text)
-    if planet:
-        return infer_planetary_pages(note_path.stem, text, planet)
-
     explicit = extract_directory_hints(text)
     if explicit:
         return explicit[:3]
 
-    doi_topics = load_doi_topics(root)
     doi = extract_doi(text)
+    if doi in CURATED_DIRECTORY_PAGES_BY_DOI:
+        curated_pages = CURATED_DIRECTORY_PAGES_BY_DOI[doi]
+        return curated_pages[:3]
+
+    planet = detect_other_planet(note_path.stem, text)
+    if planet:
+        return infer_planetary_pages(note_path.stem, text, planet)
+
+    doi_topics = load_doi_topics(root)
     topic_labels = doi_topics.get(doi, [])
 
-    haystack = normalize_haystack(f"{note_path.stem}\n{text}")
+    primary_haystack = ""
+    if _is_deep_read_note(note_path, text):
+        primary_text, supporting_text = extract_deep_read_index_evidence(note_path, text)
+        primary_haystack = normalize_haystack(primary_text)
+        haystack = normalize_haystack(f"{primary_text}\n{supporting_text}")
+    else:
+        haystack = normalize_haystack(f"{note_path.stem}\n{text}")
+
     pages: list[str] = []
     for page_name, keywords in KEYWORD_PAGE_RULES:
-        if any(_keyword_matches_haystack(haystack, keyword) for keyword in keywords):
+        evidence_haystack = primary_haystack if page_name in {"7 - 太阳与日球层", "2.18 - Day-to-Day"} and primary_haystack else haystack
+        if any(_keyword_matches_haystack(evidence_haystack, keyword) for keyword in keywords):
             pages.append(page_name)
+    if primary_haystack:
+        for page_name, keywords in DEEP_READ_FALLBACK_PAGE_RULES:
+            if any(_keyword_matches_haystack(haystack, keyword) for keyword in keywords):
+                pages.append(page_name)
     if not pages:
         for label in topic_labels:
             mapped = TOPIC_FALLBACK_PAGES.get(label)
@@ -519,6 +460,49 @@ def infer_sub_index_pages(note_path: Path, root: Path) -> list[str]:
 
     pages = prune_parent_pages(dedupe(pages))
     return pages[:3]
+
+
+def _is_deep_read_note(note_path: Path, text: str) -> bool:
+    return note_path.parent.name == "deep_reads" or text.lstrip().startswith("# 论文深度阅读报告")
+
+
+def extract_deep_read_index_evidence(note_path: Path, text: str) -> tuple[str, str]:
+    stem = re.sub(r"\s+深度解读$", "", note_path.stem).strip()
+    title_match = re.search(r"^- \*\*题目\*\*：\s*(.+)$", text, re.MULTILINE)
+    title = title_match.group(1).strip() if title_match else ""
+    overview_match = re.search(r"^### 一句话总述\s*\n(.+?)(?=^##\s|^###\s|\Z)", text, re.MULTILINE | re.DOTALL)
+    overview = " ".join(overview_match.group(1).split()) if overview_match else ""
+    return f"{stem}\n{title}".strip(), overview
+
+
+def refresh_deep_read_index_sections(root: Path) -> int:
+    changed = 0
+    marker = "- Obsidian 索引挂接："
+    for note_path in sorted(deep_reads_root(root).glob("*.md")):
+        original = note_path.read_text(encoding="utf-8", errors="ignore")
+        lines = original.splitlines()
+        try:
+            marker_index = lines.index(marker)
+            divider_index = lines.index("----", marker_index + 1)
+        except ValueError:
+            continue
+        page_names = infer_sub_index_pages(note_path, root)
+        if page_names:
+            body = [
+                f"{index}. [[{sub_index_target(page_name)}|{page_name}]]"
+                for index, page_name in enumerate(page_names, start=1)
+            ]
+        else:
+            body = ["已写入 output_root，但当前尚未发现 article_index 索引链接。"]
+        extra = [line for line in lines[marker_index+1:divider_index] if line.strip()
+                 and not re.fullmatch(r"\d+\. \[\[article_index/sub_index/[^]]+\]\]", line)
+                 and line not in ("已写入 output_root，但当前尚未发现 article_index 索引链接。", "当前笔记写入生产输出目录后，会在同步 article_index 后回填索引链接。")]
+        updated_lines = lines[: marker_index + 1] + body + extra + [""] + lines[divider_index:]
+        updated = "\n".join(updated_lines).rstrip() + "\n"
+        if updated != original:
+            publish(root, {note_path:(original.encode(),updated.encode())})
+            changed += 1
+    return changed
 
 
 def _keyword_matches_haystack(haystack: str, keyword: str) -> bool:
@@ -541,25 +525,24 @@ def _keyword_matches_haystack(haystack: str, keyword: str) -> bool:
 
 
 def load_doi_topics(root: Path) -> dict[str, list[str]]:
-    if hasattr(load_doi_topics, "_cache"):
-        cached_root, cached_value = getattr(load_doi_topics, "_cache")
-        if cached_root == root:
-            return cached_value
-
-    mapping: dict[str, list[str]] = {}
     db_path = data_root(root) / "science_monitor.db"
-    if db_path.exists():
-        connection = sqlite3.connect(db_path)
-        try:
-            rows = connection.execute("select doi, topic_labels from papers where doi is not null and doi != ''")
-            for doi, topic_labels in rows:
-                normalized = normalize_doi(doi)
-                if normalized:
-                    mapping[normalized] = [item for item in str(topic_labels or "").split("\n") if item]
-        finally:
-            connection.close()
-
-    setattr(load_doi_topics, "_cache", (root, mapping))
+    if not db_path.exists():
+        return {}
+    wal = db_path.with_name(db_path.name + "-wal")
+    key = (db_path, db_path.stat().st_mtime_ns, wal.stat().st_mtime_ns if wal.exists() else None)
+    cached_key, result = getattr(load_doi_topics, "_cache", (None, None))
+    if cached_key == key:
+        return result
+    from contextlib import closing
+    mapping = {}
+    with closing(sqlite3.connect(db_path.resolve().as_uri()+"?mode=ro",uri=True)) as connection:
+        fields = {col[1] for col in connection.execute("pragma table_info(papers)")}
+        if not {"doi", "topic_labels"} <= fields:
+            return {}
+        order = "fetched_at, published_date, rowid" if {"fetched_at", "published_date"} <= fields else "rowid"
+        for doi, labels in connection.execute(f"select doi, topic_labels from papers where doi != '' order by {order}"):
+            mapping[normalize_doi(doi)] = str(labels or "").splitlines()
+    load_doi_topics._cache = (key, mapping)
     return mapping
 
 
@@ -576,10 +559,7 @@ def extract_directory_hints(text: str) -> list[str]:
 
 
 def extract_doi(text: str) -> str:
-    match = DOI_URL_RE.search(text)
-    if not match:
-        return ""
-    return normalize_doi(match.group(1))
+    return extract_summary_doi(text)
 
 
 def ensure_sub_index_page(page_name: str, root: Path) -> tuple[Path, bool]:
@@ -587,18 +567,39 @@ def ensure_sub_index_page(page_name: str, root: Path) -> tuple[Path, bool]:
     if page_path.exists():
         return page_path, False
     page_path.parent.mkdir(parents=True, exist_ok=True)
-    page_path.write_text("", encoding="utf-8")
+    publish(root, {page_path:(None,b"")})
     return page_path, True
 
 
-def remove_auto_links(page_path: Path, root: Path) -> None:
-    remove_matching_note_links(
-        page_path,
-        lambda target_path, _note_path, _note_text: "auto/article_summaries/" in target_path
-        or "auto/deep_reads/" in target_path,
-        library_root=output_root(root),
-        numbered_only=True,
-    )
+def rebuild_auto_links(project: Path):
+    """Plan the whole set of new backlinks before replacing any page."""
+    pages = {p: [] for p in article_sub_index_root(project).glob("*.md")}
+    indexed = created = 0
+    for note in iter_auto_note_paths(project):
+        names = infer_sub_index_pages(note, project)
+        indexed += int(bool(names))
+        for name in names:
+            path = article_sub_index_root(project) / f"{name}.md"
+            if path not in pages:
+                pages[path] = []
+                created += 1
+            pages[path].append(f"[[{obsidian_note_target(note, project)}|{prettify_display_label(note.stem)}]]")
+    changes = {}
+    for path, links in pages.items():
+        old = snapshot(path)
+        body = (old or b"").decode()
+        lines = body.splitlines()
+        keep = [line for line in lines if not (NUMBERED_LINK_RE.match(line.strip())
+                and re.search(r"\[\[auto/(?:article_summaries|deep_reads)/", line))]
+        if len(keep) != len(lines):
+            body = renumber_link_blocks(keep)
+        for link in dict.fromkeys(links):
+            if link not in body:
+                body = insert_numbered_link(body, link)
+        if old != body.encode():
+            changes[path] = (old, body.encode())
+    publish(project, changes)
+    return indexed, created
 
 
 def remove_planet_links_from_earth_sections(root: Path) -> None:

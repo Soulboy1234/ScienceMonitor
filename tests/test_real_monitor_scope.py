@@ -189,6 +189,8 @@ def test_real_full_history_missing_source_queue_uses_same_scope(isolated_project
             missing = monitor._missing_source_rows_for_report(day, 1000, [])
         assert {row['fingerprint'] for row in missing} == expected
         assert diagnose.call_count == len(expected)
-        assert len(monitor.storage.get_recent_papers(date(2024, 1, 1), day)) == 439
+        assert len(CASES['records']) == 439
+        assert len(monitor.storage.get_recent_papers(date(2024, 1, 1), day)) == 434
+        assert monitor.storage.conn.execute("select count(*) from paper_history").fetchone()[0] == 5
     finally:
         monitor.close()

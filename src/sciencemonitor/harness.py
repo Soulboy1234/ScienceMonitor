@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .config import project_root
@@ -19,13 +19,13 @@ from .config_ui_visual_review import (
 from .docs_review import DocsReviewReport, render_docs_review_summary, run_docs_review
 from .doctor import run_doctor
 from .exec_plan_review import ExecPlanCheckReport, render_exec_plan_check_summary, run_exec_plan_check
-from .golden_eval import GoldenEvalCaseResult, render_golden_eval_summary, run_golden_eval
+from .golden_eval import GoldenEvalCaseResult, golden_complete, render_golden_eval_summary, run_golden_eval
 from .harness_audit import HarnessAuditReport, render_harness_audit_summary, run_harness_audit
-from .real_case_outputs import render_real_case_fixture_summary
+from .real_case_outputs import real_complete, required_artifacts, render_real_case_fixture_summary
 from .real_case_eval import (
     RealCaseEvalResult,
     RealCaseFixtureCheckResult,
-    run_real_case_fixture_eval,
+    run_real_case_fixture_eval, select_real_cases,
 )
 from .resource_checks import ResourceCheckReport, render_resource_check_summary, run_resource_precheck
 from .tag_governance_review import (
@@ -81,6 +81,8 @@ class HarnessCheckReport:
     real_eval_results: list[RealCaseEvalResult]
     real_fixture_results: list[RealCaseFixtureCheckResult]
     include_real_eval: bool = False
+    expected_real: tuple[str, ...] = ()
+    real_artifacts: tuple[str, ...] = ("summary", "status")
     profile: str = "default"
     resource_report: ResourceCheckReport | None = None
     pytest_result: CommandCheckResult | None = None
@@ -93,6 +95,19 @@ class HarnessCheckReport:
     include_golden: bool = True
     include_pytest: bool = True
 
+    def static_checks(self):
+        """Use the same enabled reports for the decision and the detailed summary."""
+        return (
+            (self.include_harness_audit, self.harness_audit_report, render_harness_audit_summary),
+            (self.include_exec_plan, self.exec_plan_report, render_exec_plan_check_summary),
+            (self.include_docs_review, self.docs_review_report, render_docs_review_summary),
+            (self.include_tag_governance, self.tag_governance_report, render_tag_governance_review_summary),
+            (self.include_tag_output_review, self.tag_output_review_report, render_tag_output_review_summary),
+            (self.include_config_ui, self.config_ui_review_report, render_config_ui_review_summary),
+            (self.include_config_ui, self.config_ui_functional_review_report, render_config_ui_functional_review_summary),
+            (self.include_config_ui, self.config_ui_visual_review_report, render_config_ui_visual_review_summary),
+        )
+
     @property
     def passed(self) -> bool:
         if self.doctor_report.get("warnings"):
@@ -101,33 +116,16 @@ class HarnessCheckReport:
             return False
         if self.include_pytest and (self.pytest_result is None or not self.pytest_result.passed):
             return False
-        if self.include_harness_audit and not self.harness_audit_report.passed:
+        if any(not result.passed for enabled, result, _ in self.static_checks() if enabled):
             return False
-        if self.include_exec_plan and not self.exec_plan_report.passed:
-            return False
-        if self.include_docs_review and not self.docs_review_report.passed:
-            return False
-        if self.include_tag_governance and not self.tag_governance_report.passed:
-            return False
-        if self.include_tag_output_review and not self.tag_output_review_report.passed:
-            return False
-        if self.include_config_ui and not self.config_ui_review_report.passed:
-            return False
-        if self.include_config_ui and not self.config_ui_functional_review_report.passed:
-            return False
-        if self.include_config_ui and not self.config_ui_visual_review_report.passed:
-            return False
-        if self.include_golden and any(not item.passed for item in self.golden_results):
+        if self.include_golden and not golden_complete(self.golden_results):
             return False
         if not self.include_real_eval:
             return True
-        if not self.real_eval_results:
-            return False
-        if any(not item.passed for item in self.real_eval_results):
-            return False
-        if any(not item.passed for item in self.real_fixture_results):
-            return False
-        return True
+        names = sorted(r.case_id for r in self.real_eval_results)
+        return (names == sorted(self.expected_real)
+                and all(r.science_status == "quotes_located" for r in self.real_eval_results)
+                and real_complete(self.real_eval_results, self.real_fixture_results, self.real_artifacts))
 
 
 def run_harness_check(
@@ -145,24 +143,22 @@ def run_harness_check(
     update_real_fixtures: bool = False,
 ) -> HarnessCheckReport:
     resolved_root = root or project_root()
+    if update_golden or update_real_fixtures:
+        raise ValueError("验收期间不能刷新基线。请单独使用 golden-eval --update 或 real-eval --update-fixtures。")
     normalized_profile = _normalize_profile(profile)
     options = _resolve_profile_options(
         normalized_profile,
         include_output_review=include_output_review,
         include_pytest=include_pytest,
     )
+    expected = select_real_cases(resolved_root, real_case_ids, limit) if include_real_eval else []
     doctor_report = run_doctor(root, strict_runtime=False)
     resource_report, pytest_result = _run_pytest_for_profile(resolved_root, options)
-    static_reports = _run_static_reports(root, resolved_root, options, update_golden=update_golden)
-    real_eval_results, real_fixture_results = _run_real_fixture_checks(
-        root=root,
-        enabled=include_real_eval,
-        real_case_ids=real_case_ids,
-        limit=limit,
-        include_report=include_report,
-        include_deep_read=include_deep_read,
-        update_real_fixtures=update_real_fixtures,
-    )
+    static_reports = _run_static_reports(root, resolved_root, options)
+    real_eval_results, real_fixture_results = run_real_case_fixture_eval(
+        root=root, case_ids=real_case_ids, limit=limit, include_report=include_report,
+        include_deep_read=include_deep_read, update=False,
+    ) if include_real_eval else ([], [])
     return HarnessCheckReport(
         doctor_report=doctor_report,
         harness_audit_report=static_reports.harness_audit,
@@ -176,6 +172,8 @@ def run_harness_check(
         golden_results=static_reports.golden,
         real_eval_results=real_eval_results,
         real_fixture_results=real_fixture_results,
+        expected_real=tuple(c["id"] for c in expected),
+        real_artifacts=required_artifacts(include_report, include_deep_read),
         include_real_eval=include_real_eval,
         profile=normalized_profile,
         resource_report=resource_report,
@@ -209,48 +207,19 @@ def render_harness_check_summary(report: HarnessCheckReport) -> str:
         f"- golden_passed={_golden_status(report)}",
     ]
     if report.include_real_eval:
-        lines.append(
-            f"- real_eval_passed={sum(1 for item in report.real_eval_results if item.passed)}/{len(report.real_eval_results)}"
-        )
-        lines.append(
-            f"- real_fixture_passed={sum(1 for item in report.real_fixture_results if item.passed)}/{len(report.real_fixture_results)}"
-        )
-    lines.append(f"- overall={'ok' if report.passed else 'failed'}")
-    lines.append("")
-    lines.append("Doctor:")
-    if report.doctor_report.get("warnings"):
-        for warning in report.doctor_report["warnings"]:
-            lines.append(f"- {warning}")
-    else:
-        lines.append("- no warnings")
+        for key, rows in (("real_eval", report.real_eval_results), ("real_fixture", report.real_fixture_results)):
+            lines.append(f"- {key}_passed={sum(1 for r in rows if r.passed)}/{len(rows)}")
+    lines.extend((f"- overall={'ok' if report.passed else 'failed'}", "", "Doctor:"))
+    lines.extend(f"- {warning}" for warning in (report.doctor_report.get("warnings") or ["no warnings"]))
     if report.resource_report is not None:
         lines.append("")
         lines.append(render_resource_check_summary(report.resource_report))
     if report.pytest_result is not None:
         lines.append("")
         lines.append(_render_pytest_summary(report.pytest_result))
-    if report.include_harness_audit:
-        lines.append("")
-        lines.append(render_harness_audit_summary(report.harness_audit_report))
-    if report.include_exec_plan:
-        lines.append("")
-        lines.append(render_exec_plan_check_summary(report.exec_plan_report))
-    if report.include_docs_review:
-        lines.append("")
-        lines.append(render_docs_review_summary(report.docs_review_report))
-    if report.include_tag_governance:
-        lines.append("")
-        lines.append(render_tag_governance_review_summary(report.tag_governance_report))
-    if report.include_tag_output_review:
-        lines.append("")
-        lines.append(render_tag_output_review_summary(report.tag_output_review_report))
-    if report.include_config_ui:
-        lines.append("")
-        lines.append(render_config_ui_review_summary(report.config_ui_review_report))
-        lines.append("")
-        lines.append(render_config_ui_functional_review_summary(report.config_ui_functional_review_report))
-        lines.append("")
-        lines.append(render_config_ui_visual_review_summary(report.config_ui_visual_review_report))
+    for enabled, result, render in report.static_checks():
+        if enabled:
+            lines.extend(("", render(result)))
     if report.include_golden:
         lines.append("")
         lines.append(render_golden_eval_summary(report.golden_results))
@@ -301,30 +270,8 @@ def _resolve_profile_options(
 ) -> HarnessProfileOptions:
     options = _profile_options(profile)
     if include_output_review:
-        options = HarnessProfileOptions(
-            include_harness_audit=options.include_harness_audit,
-            include_exec_plan=options.include_exec_plan,
-            include_docs_review=options.include_docs_review,
-            include_tag_governance=True,
-            include_tag_output_review=True,
-            include_config_ui=options.include_config_ui,
-            include_golden=options.include_golden,
-            include_pytest=options.include_pytest,
-            pytest_args=options.pytest_args,
-        )
-    if include_pytest is None:
-        return options
-    return HarnessProfileOptions(
-        include_harness_audit=options.include_harness_audit,
-        include_exec_plan=options.include_exec_plan,
-        include_docs_review=options.include_docs_review,
-        include_tag_governance=options.include_tag_governance,
-        include_tag_output_review=options.include_tag_output_review,
-        include_config_ui=options.include_config_ui,
-        include_golden=options.include_golden,
-        include_pytest=bool(include_pytest),
-        pytest_args=options.pytest_args,
-    )
+        options = replace(options, include_tag_governance=True, include_tag_output_review=True)
+    return options if include_pytest is None else replace(options, include_pytest=bool(include_pytest))
 
 
 def _run_pytest_for_profile(
@@ -347,8 +294,6 @@ def _run_static_reports(
     root: Path | None,
     resolved_root: Path,
     options: HarnessProfileOptions,
-    *,
-    update_golden: bool,
 ) -> HarnessStaticReports:
     return HarnessStaticReports(
         harness_audit=run_harness_audit(root, write_report=False)
@@ -369,93 +314,23 @@ def _run_static_reports(
         config_ui_visual=run_config_ui_visual_review(root, changed_paths=_detect_changed_paths(resolved_root))
         if options.include_config_ui
         else ConfigUIVisualReviewReport(passed=True, issues=[], artifacts=[], reviewed_views=()),
-        golden=run_golden_eval(root, update=update_golden) if options.include_golden else [],
-    )
-
-
-def _run_real_fixture_checks(
-    *,
-    root: Path | None,
-    enabled: bool,
-    real_case_ids: set[str] | None,
-    limit: int,
-    include_report: bool,
-    include_deep_read: bool,
-    update_real_fixtures: bool,
-) -> tuple[list[RealCaseEvalResult], list[RealCaseFixtureCheckResult]]:
-    if not enabled:
-        return [], []
-    return run_real_case_fixture_eval(
-        root=root,
-        case_ids=real_case_ids,
-        limit=limit,
-        include_report=include_report,
-        include_deep_read=include_deep_read,
-        update=update_real_fixtures,
+        golden=run_golden_eval(root, update=False) if options.include_golden else [],
     )
 
 
 def _profile_options(profile: str) -> HarnessProfileOptions:
-    if profile == "smoke":
-        return HarnessProfileOptions(
-            include_harness_audit=False,
-            include_exec_plan=True,
-            include_docs_review=True,
-            include_tag_governance=False,
-            include_tag_output_review=False,
-            include_config_ui=False,
-            include_golden=False,
-            include_pytest=True,
-            pytest_args=("tests/test_config.py", "tests/test_doctor.py", "tests/test_harness.py"),
-        )
-    if profile == "output":
-        return HarnessProfileOptions(
-            include_harness_audit=False,
-            include_exec_plan=True,
-            include_docs_review=True,
-            include_tag_governance=True,
-            include_tag_output_review=True,
-            include_config_ui=False,
-            include_golden=False,
-            include_pytest=False,
-        )
-    if profile == "ui":
-        return HarnessProfileOptions(
-            include_harness_audit=False,
-            include_exec_plan=True,
-            include_docs_review=True,
-            include_tag_governance=False,
-            include_tag_output_review=False,
-            include_config_ui=True,
-            include_golden=False,
-            include_pytest=True,
-            pytest_args=(
-                "tests/test_config_ui.py",
-                "tests/test_config_ui_review.py",
-                "tests/test_config_ui_functional_review.py",
-                "tests/test_config_ui_visual_review.py",
-            ),
-        )
-    if profile == "release":
-        return HarnessProfileOptions(
-            include_harness_audit=True,
-            include_exec_plan=True,
-            include_docs_review=True,
-            include_tag_governance=True,
-            include_tag_output_review=True,
-            include_config_ui=True,
-            include_golden=True,
-            include_pytest=True,
-        )
+    tests = {
+        "smoke": ("tests/test_config.py", "tests/test_doctor.py", "tests/test_harness.py"),
+        "ui": ("tests/test_config_ui.py", "tests/test_config_ui_review.py",
+               "tests/test_config_ui_functional_review.py", "tests/test_config_ui_visual_review.py"),
+    }
+    full = profile in {"default", "release"}
+    output = profile in {"output", "release"}
     return HarnessProfileOptions(
-        include_harness_audit=True,
-        include_exec_plan=True,
-        include_docs_review=True,
-        include_tag_governance=False,
-        include_tag_output_review=False,
-        include_config_ui=False,
-        include_golden=True,
-        include_pytest=True,
+        include_harness_audit=full, include_exec_plan=True, include_docs_review=True,
+        include_tag_governance=output, include_tag_output_review=output,
+        include_config_ui=profile in {"ui", "release"}, include_golden=full,
+        include_pytest=profile != "output", pytest_args=tests.get(profile, ()),
     )
 
 
@@ -519,7 +394,7 @@ def _tag_output_status(report: HarnessCheckReport) -> str:
 def _golden_status(report: HarnessCheckReport) -> str:
     if not report.include_golden:
         return "skipped"
-    return f"{sum(1 for item in report.golden_results if item.passed)}/{len(report.golden_results)}"
+    return "3/3" if golden_complete(report.golden_results) else "failed (expected 3 distinct, unchanged fixtures)"
 
 
 def _render_pytest_summary(result: CommandCheckResult) -> str:

@@ -6,8 +6,8 @@ from typing import Callable
 
 from .full_text_acquisition import can_upgrade_summary
 from .run_events import active_run, observed_operation, finish_summary
-from .analysis_capacity import IncompleteAnalysis
-from .summary_coverage import read_summary_fields, restore_note_metadata, note_needs_reanalysis
+from .analysis_capacity import IncompleteAnalysis, ScientificConflict
+from .summary_coverage import read_coverage_marker, attach_analysis_metadata, read_summary_fields, restore_note_metadata, note_needs_reanalysis
 from .summary_work import plan_summary_work
 from .summary_sources import apply_summary_source_material, fallback_source_material
 from .article_fetch import SummarySourceMaterial, resolve_summary_source_material
@@ -25,15 +25,14 @@ from .article_summary_markdown import (
     dedupe,
     extract_numbered_line,
     extract_related_report_links,
-    extract_summary_body,
+    extract_summary_body, extract_summary_doi,
     extract_summary_tags,
     index_existing_summary_files,
     load_article_summary_template,
-    normalize_doi,
     render_article_summary_markdown,
     upsert_related_reports_section,
 )
-from .article_summary_meta import build_resource_line, resolve_local_pdf_path, row_value, unique_output_path
+from .article_summary_meta import build_resource_line, identify_summary, resolve_local_pdf_path, row_value, summary_key, unique_output_path
 from .article_summary_text import (
     ABSTRACT_ONLY_TAG,
     FULL_TEXT_SOURCE_KINDS,
@@ -68,7 +67,8 @@ from .http import HTTPClient
 from .llm import AnalysisEngine, AnalysisProviderInvalidOutput, AnalysisProviderTimeout, AnalysisQuotaExceeded, ArticleAnalysis
 from .chatgpt_web_manual import ManualResponsePending, render_manual_pending_message
 from .models import ArticleSummaryResult, SkippedArticleSummary
-from .tag_governance import refresh_pending_tag_files
+from .output_guard import snapshot, save_note
+from .science_review import check_summary_facts as _check_summary_facts, scientific_conflicts
 
 ARTICLE_SUMMARY_REVIEW_MAX_PASSES = 3
 
@@ -161,8 +161,8 @@ def generate_article_summary_results(
             current_journal=str(row_value(row, "source_name") or row_value(row, "journal_title") or ""),
         )
         if reuse_existing_summaries and not is_metadata_only_record(row) and (
-            existing := load_existing_summary_result(existing_files, row, template_text=template_text, root=project)
-        ) is not None and not _note_needs_reanalysis(existing.output_path, project, row) and not (upgrade_abstract_summaries and can_upgrade_summary(existing, row, project, http,
+            existing := load_existing_summary_result(existing_files, row, template_text=template_text, root=project, persist_repairs=False)
+        ) is not None and not _note_needs_reanalysis(existing.output_path, project, row, analysis_engine) and not (upgrade_abstract_summaries and can_upgrade_summary(existing, row, project, http,
             lambda: _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)[1])):
             results.append(existing)
             finish_summary(row, "reused", existing)
@@ -187,24 +187,26 @@ def generate_article_summary_results(
                 used_paths=used_paths,
                 project=project,
                 require_analysis=require_analysis,
-                existing_output_path=_existing_summary_output_path(existing_files, row),
+                existing_output_path=_existing_summary_output_path(existing_files, row) or _existing_summary_output_path(existing_files, effective_row),
             )
             if summary_result is not None:
                 results.append(summary_result)
                 if run and existing is not None and ABSTRACT_ONLY_TAG in existing.tags and summary_result.source_status == "full_text":
                     run.actions["full_text_upgrades"] += 1
                 finish_summary(row, "updated" if _existing_summary_output_path(existing_files, row) else "created", summary_result)
+                existing_files[summary_key(row)] = existing_files[summary_key(effective_row)] = summary_result.output_path
             else:
                 finish_summary(effective_row, "failed")
         except IncompleteAnalysis as exc:
-            old = load_existing_summary_result(existing_files, row, template_text=template_text, root=project, persist_repairs=False)
+            conflict = isinstance(exc, ScientificConflict)
+            old = None if conflict else _recover_current(existing_files, row, template_text, project, analysis_engine)
             if old is not None:
                 results.append(old)
                 finish_summary(row, "reused", old)
             elif skipped_summary_results is not None:
                 skipped_summary_results.append(SkippedArticleSummary(
                     row=dict(effective_row),
-                    reason="全文分块分析未完成，可重试尚未完成的分块。",
+                    reason="科学事实冲突，需人工复核。" if conflict else "全文分块分析未完成，可重试尚未完成的分块。",
                     error=str(exc),
                 ))
                 finish_summary(effective_row, "failed")
@@ -222,7 +224,7 @@ def generate_article_summary_results(
         except (AnalysisProviderTimeout, AnalysisProviderInvalidOutput) as exc:
             if skipped_summary_results is None or exc.provider != "ollama_api":
                 raise
-            old = load_existing_summary_result(existing_files, row, template_text=template_text, root=project, persist_repairs=False)
+            old = _recover_current(existing_files, row, template_text, project, analysis_engine)
             if old is not None:
                 results.append(old)
                 finish_summary(row, "reused", old)
@@ -242,21 +244,7 @@ def generate_article_summary_results(
         emit_summary_progress(progress_callback, summary_progress)
 
     if pending_manual_requests: raise RuntimeError(render_manual_pending_message(pending_manual_requests))
-    if project is not None:
-        refresh_pending_tag_files(project)
     return results
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _generate_summary_result_for_row(
@@ -275,12 +263,18 @@ def _generate_summary_result_for_row(
 ) -> ArticleSummaryResult | None:
     if is_metadata_only_record(effective_row):
         return None
-    analysis = resolve_article_analysis(
-        effective_row,
-        analysis_engine,
-        index,
-        raise_on_error=require_analysis,
-    )
+    previous = snapshot(existing_output_path) if existing_output_path else None
+    if previous and (prior_doi := extract_summary_doi(previous.decode())) and prior_doi != summary_key(effective_row):
+        raise IncompleteAnalysis("本轮来源未确认原笔记的 DOI，保留原文件。")
+    if previous and source_material and source_material.abstract_only:
+        if read_coverage_marker(previous.decode()).get("source_status") == "full_text":
+            raise IncompleteAnalysis("未取得可用全文，已保留原全文笔记。")
+    if analysis_engine is not None:
+        effective_row = {**dict(effective_row), "disable_special_overrides": True}
+    analysis = resolve_article_analysis(effective_row, analysis_engine, index, raise_on_error=require_analysis)
+    if analysis and getattr(analysis, "coverage", None) and isinstance(analysis_engine, AnalysisEngine):
+        from .task_model import route_key
+        analysis.coverage.update(note_contract=analysis_engine._article_cache_key(row), model_route=route_key(analysis_engine))
     if require_analysis and analysis is None and not get_override(effective_row):
         if analysis_engine is None:
             raise RuntimeError(
@@ -292,15 +286,11 @@ def _generate_summary_result_for_row(
         )
     effective_row = {**dict(effective_row), "summary_analysis_provider":getattr(analysis_engine, "provider", ""), "summary_analysis_strategy":(getattr(analysis, "coverage", {}) or {}).get("strategy", "")}
     return _render_summary_result(
-        row=row,
-        effective_row=effective_row,
-        source_material=source_material,
-        template_text=template_text,
-        output_dir=output_dir,
-        analysis=analysis,
-        used_paths=used_paths,
-        project=project,
-        existing_output_path=existing_output_path,
+        row=row, effective_row=effective_row, source_material=source_material,
+        template_text=template_text, output_dir=output_dir, analysis=analysis,
+        used_paths=used_paths, project=project,
+        existing_output_path=existing_output_path, previous=previous,
+        verify=getattr(analysis_engine, "verify_summary", None),
     )
 
 
@@ -345,7 +335,7 @@ def _render_summary_result(
     analysis: ArticleAnalysis | None,
     used_paths: set[Path],
     project: Path | None,
-    existing_output_path: Path | None,
+    existing_output_path: Path | None, previous: bytes | None = None, verify=None,
 ) -> ArticleSummaryResult:
     chinese_title = build_chinese_title(effective_row, analysis=analysis, root=project)
     tags = get_focus_tags(effective_row, analysis=analysis, root=project)
@@ -355,6 +345,7 @@ def _render_summary_result(
             root=project,
             context="article_summary",
             record_candidates=True,
+            doi=row_value(effective_row, "doi") or "",
             title_text=display_title(effective_row),
             body_text=clean_text(effective_row["abstract"]),
         )
@@ -364,6 +355,7 @@ def _render_summary_result(
             root=project,
             context="article_summary",
             record_candidates=True,
+            doi=row_value(effective_row, "doi") or "",
             title_text=display_title(effective_row),
             body_text="\n".join(filter(None, [clean_text(effective_row["abstract"]), clean_source_text(source_material.summary_text)])),
         )
@@ -413,22 +405,20 @@ def _render_summary_result(
     target = existing_output_path or unique_output_path(
         output_dir,
         build_filename_from_chinese(effective_row, chinese_title),
-        row["fingerprint"],
+        row_value(row, "fingerprint"),
         used_paths,
     )
-    from .summary_coverage import attach_analysis_metadata
+    _check_summary_facts(effective_row, chinese_title, tags, body, supplement, one_sentence, recommendation)
     rendered, metadata = attach_analysis_metadata(rendered, analysis, source_material, tags, body, one_sentence, recommendation)
-    target.write_text(rendered, encoding="utf-8")
+    rendered = identify_summary(rendered, row, (previous or b"").decode())
+    if verify:
+        verify(target, previous, rendered, effective_row, source_material, analysis, chinese_title, tags)
+    rendered = save_note(project, target, previous, rendered)
     used_paths.add(target)
     return ArticleSummaryResult(
-        row=effective_row,
-        analysis=analysis,
-        output_path=target,
-        note_title=note_title,
-        chinese_title=chinese_title,
-        tags=tags,
-        body=body,
-        supplement=supplement,
+        row=effective_row, analysis=analysis, output_path=target,
+        note_title=note_title, chinese_title=chinese_title, tags=tags,
+        body=body, supplement=supplement,
         recommendation=recommendation,
         one_sentence=one_sentence,
         rendered_markdown=rendered,
@@ -451,6 +441,13 @@ def annotate_metadata_only_supplement(supplement: str) -> str:
     return f"{METADATA_ONLY_NOTICE} {clean_supplement}"
 
 
+def save_repair(root, path, normalized, repaired):
+    old = snapshot(path)
+    if old is None or old.decode().replace("\r\n","\n") != normalized:
+        raise RuntimeError("修复期间笔记被编辑，保留原文件。")
+    return save_note(root, path, old, repaired)
+
+
 def load_existing_summary_result(
     existing_files: dict[str, Path],
     row: Row,
@@ -458,17 +455,19 @@ def load_existing_summary_result(
     root: Path | None = None,
     persist_repairs: bool = True,
 ) -> ArticleSummaryResult | None:
-    path = existing_files.get(normalize_doi(row["doi"]))
+    path = _existing_summary_output_path(existing_files, row)
     if path is None or not path.exists():
         return None
-    text = path.read_text(encoding="utf-8")
+    text = path.read_bytes().decode().replace("\r\n","\n")
+    if scientific_conflicts(row["title"], row["abstract"], dict(chinese_title=path.stem, body=extract_summary_body(text), tags=extract_summary_tags(text))):
+        return None
     body = extract_summary_body(text)
     supplement = extract_numbered_line(text, "- 「补充信息」")
     from .tag_review import review_generated_tags
     tags = review_generated_tags(
         extract_summary_tags(text),
         root=root,
-        title_text=display_title(row)+" "+path.stem,
+        title_text=display_title(row),
         body_text=body,
         extra_text=supplement,
         context="article_summary_repair",
@@ -476,6 +475,8 @@ def load_existing_summary_result(
     )
     chinese_title = path.stem.split(" - ", 3)[-1] if " - " in path.stem else build_chinese_title(row, root=root)
     fields = read_summary_fields(text, body)
+    if scientific_conflicts(row["title"], row["abstract"], {**fields, "supplement":supplement}):
+        return None
     recommendation = fields.get("recommendation") or build_recommendation(row, root=root)
     one_sentence = fields.get("one_sentence") or build_one_sentence_summary(row, root=root)
     inferred_tags = infer_tags_from_text("\n".join(filter(None, [path.stem, body])), root=root)
@@ -493,24 +494,15 @@ def load_existing_summary_result(
         candidate_context="article_summary_repair",
     )
     tags = review_generated_tags(
-        tags,
-        root=root,
-        title_text=display_title(row)+" "+path.stem,
+        tags, root=root, title_text=display_title(row),
         body_text=body,
         extra_text=supplement,
         context="article_summary_repair",
         record_candidates=False,
     )
     note_title = build_note_title_from_chinese(row, chinese_title)
-    repaired = render_article_summary(
-        row,
-        template_text=template_text,
-        note_title=note_title,
-        tags=tags,
-        body=body,
-        supplement=supplement,
-        root=root,
-    )
+    repaired = render_article_summary(row, template_text=template_text, note_title=note_title, tags=tags,
+                                      body=body, supplement=supplement, root=root)
     repaired = upsert_related_reports_section(repaired, extract_related_report_links(text))
     repaired, review_issues = _run_article_summary_review_loop(
         row,
@@ -524,13 +516,17 @@ def load_existing_summary_result(
     tags = extract_summary_tags(repaired) or tags
     body = extract_summary_body(repaired) or body
     supplement = extract_numbered_line(repaired, "- 「补充信息」") or supplement
-    repaired, metadata = restore_note_metadata(repaired, text, body)
+    if scientific_conflicts(row["title"], row["abstract"], dict(chinese_title=chinese_title, body=body,
+            tags=tags, supplement=supplement, one_sentence=one_sentence, recommendation=recommendation)):
+        return None
+    repaired, metadata = restore_note_metadata(identify_summary(repaired, row, text), text, body)
     stale = _note_needs_reanalysis(path, root, row)
     if stale:
-        metadata["analysis_coverage"] = "unknown"
-    if repaired != text and persist_repairs and not stale:
-        path.write_text(repaired, encoding="utf-8")
-        text = repaired
+        metadata.update(analysis_coverage="unknown", science_status="needs_review")
+    elif metadata.get("science_status", "unknown") == "unknown":
+        metadata["science_status"] = "needs_review"
+    if repaired != text and persist_repairs and not stale and extract_summary_doi(repaired) == extract_summary_doi(text):
+        text = save_repair(root, path, text, repaired)
 
     return ArticleSummaryResult(
         row=row,
@@ -548,12 +544,22 @@ def load_existing_summary_result(
     )
 
 
-def _note_needs_reanalysis(path, root, row):
-    return note_needs_reanalysis(path, root, doi=row_value(row, "doi"), title=display_title(row))
+def _note_needs_reanalysis(path, root, row, engine=None):
+    if isinstance(engine, AnalysisEngine):
+        engine._ensure_supported_provider()
+    return note_needs_reanalysis(path, root, doi=row_value(row, "doi"), title=display_title(row), row=row, engine=engine)
+
+
+def _recover_current(files, row, template, root, engine):
+    from dataclasses import replace
+    old = load_existing_summary_result(files, row, template, root, persist_repairs=False)
+    if old and _note_needs_reanalysis(old.output_path, root, row, engine):
+        return replace(old, analysis_coverage="unknown", science_status="needs_review")
+    return old
 
 
 def _existing_summary_output_path(existing_files: dict[str, Path], row: Row) -> Path | None:
-    return existing_files.get(normalize_doi(row["doi"])) or None
+    return existing_files.get(summary_key(row))
 
 
 def render_article_summary(
@@ -734,11 +740,11 @@ def resolve_article_analysis(
     *,
     raise_on_error: bool = False,
 ) -> ArticleAnalysis | None:
-    if analysis_engine is None or get_override(row):
+    if analysis_engine is None:
         return None
     try:
         return analysis_engine.analyze_article(row, index=index)
-    except AnalysisQuotaExceeded:
+    except (AnalysisQuotaExceeded, IncompleteAnalysis):
         raise
     except Exception:
         if raise_on_error:

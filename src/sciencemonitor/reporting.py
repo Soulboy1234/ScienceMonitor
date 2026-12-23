@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 import re
 
+from .output_guard import publish, snapshot
 from .article_summary_markdown import build_tag_line
 from .article_summary_meta import build_doi_url, display_title, get_override, row_value
 from .article_summary_text import article_summary_quality_score, build_apa_citation
@@ -17,6 +18,7 @@ from .report_evidence import (MAX_BRIEF_CHARS, paper_identity, render_claim_line
                               conclusion_key, report_summary_link, section_budget, section_text, select_claims)
 from .report_quality import usable_conclusion, unique_summaries, generic_conclusion
 from .report_references import explicit_references
+from .summary_coverage import partition_summaries, pending_review  # Compatibility re-export
 from .reporting_support import (
     ReportThemeBucket,
     REPORT_TOPIC_LIMIT,
@@ -36,6 +38,7 @@ from .reporting_template import (
 )
 
 REPORT_DIRECT_THEME_RULES: dict[str, dict[str, tuple[str, ...] | set[str]]] = {
+    "行星际驱动": {"tags": {"对象/行星际环境"}, "phrases": ("行星际驱动", "interplanetary driver", "太阳风驱动")},
     "热层密度": {
         "tags": {"对象/热层/密度"},
         "phrases": (
@@ -54,7 +57,7 @@ REPORT_DIRECT_THEME_RULES: dict[str, dict[str, tuple[str, ...] | set[str]]] = {
         "tags": {"对象/热层/风场", "对象/热层/风场/垂直风"},
         "phrases": (
             "热层风",
-            "风场",
+            "热层中性风",
             "thermospheric wind",
             "neutral wind",
         ),
@@ -161,14 +164,14 @@ def build_report(
     window_days: int = 7,
     analysis_engine: AnalysisEngine | None = None,
     root: Path | None = None,
-    require_analysis: bool = True,
+    require_analysis: bool = True, *, changes=None, update_result=None,
 ) -> tuple[str, dict]:
-    summaries = unique_summaries(summaries)
+    summaries, pending = partition_summaries(unique_summaries(summaries), analysis_engine)
+    skipped_summary_rows = list(skipped_summary_rows or []) + pending
     project = root or getattr(analysis_engine, "root", None) or project_root()
     template_text = load_report_template(templates_root(project) / "daily_report_template.md")
     preferences = analysis_engine.user_preferences if analysis_engine else load_master_plan_preferences()
     missing_source_rows = missing_source_rows or []
-    skipped_summary_rows = skipped_summary_rows or []
     rows = [item.row for item in summaries] + list(missing_source_rows) + [item.row for item in skipped_summary_rows]
     report_analysis = resolve_report_analysis(report_date, summaries, analysis_engine)
     if require_analysis and summaries:
@@ -185,13 +188,18 @@ def build_report(
     highlight_summaries = select_highlights(summaries, preferences=preferences, limit=3)
     seen_conclusions = set()
     all_source_names = [journal for journal, _ in journal_counts]
-    tag_wordcloud_block = build_tag_wordcloud_block(report_date, window_days, summaries, project)
+    staged = changes if changes is not None else {}
+    tag_wordcloud_block = build_tag_wordcloud_block(report_date, window_days, summaries, project, staged)
 
     stats = {
         "report_date": report_date.isoformat(),
         "window_days": window_days,
         "paper_count": len(rows),
         "summarized_count": len(summaries),
+        "review_pending_count": len(pending),
+        "science_status": dict(Counter(s.science_status for s in summaries)),
+        "analysis_coverage": dict(Counter(s.analysis_coverage for s in summaries)),
+        "source_status": dict(Counter("abstract" if "信息来源/仅摘要" in s.tags else s.source_status for s in summaries)),
         "missing_source_count": len(missing_source_rows),
         "skipped_summary_count": len(skipped_summary_rows),
         "journal_count": len(journal_counts),
@@ -246,6 +254,15 @@ def build_report(
     )
     missing_source_lines = format_missing_source_section(missing_source_rows, skipped_summary_rows)
     report_info_lines.insert(2, _material_counts_line(summaries))
+    if update_result:
+        stats.update(fetched_count=update_result.fetched_count, kept_count=update_result.kept_count,
+                     source_errors=update_result.error_count, capped_sources=list(update_result.capped_sources))
+        report_info_lines.insert(1, f"- 本轮抓取候选 {update_result.fetched_count} 篇，筛选去重保留 {update_result.kept_count} 篇，"
+                                 f"{len(update_result.capped_sources)} 个来源达到上限，{update_result.error_count} 个来源失败。")
+    if pending or any(s.science_status != "unknown" for s in summaries):
+        located = stats["science_status"].get("quotes_located", 0)
+        complete = stats["analysis_coverage"].get("complete", 0)
+        report_info_lines.insert(3, f"- 可用总结中，分析覆盖完整 {complete} 篇，已定位原文引文 {located} 篇。另有 {len(pending)} 篇待复核，未参与综合。")
 
     markdown = render_report_template(
         template_text,
@@ -271,6 +288,8 @@ def build_report(
     validation_issues = review_issues + validate_report_markdown(markdown)
     if validation_issues:
         raise ValueError("Report output failed template validation: " + "；".join(validation_issues))
+    if changes is None and staged:
+        publish(project, staged)
     return markdown, stats
 
 
@@ -278,7 +297,7 @@ def build_tag_wordcloud_block(
     report_date: date,
     window_days: int,
     summaries: list[ArticleSummaryResult],
-    project: Path,
+    project: Path, changes,
 ) -> str:
     asset_root = reports_root(project) / "assets"
     asset_root.mkdir(parents=True, exist_ok=True)
@@ -287,23 +306,20 @@ def build_tag_wordcloud_block(
     frequencies = collect_report_tag_frequencies(summaries)
     if not frequencies:
         return "- 本周暂无可视化标签。"
-    render_report_tag_wordcloud(
-        asset_path,
-        frequencies,
-        date_range_label=build_report_date_range_label(report_date, window_days),
-        seed=report_date.toordinal(),
-    )
+    from tempfile import TemporaryDirectory
+    prior = snapshot(asset_path)
+    with TemporaryDirectory() as directory:
+        target = Path(directory) / asset_name
+        render_report_tag_wordcloud(target, frequencies,
+            date_range_label=build_report_date_range_label(report_date, window_days),
+            seed=report_date.toordinal())
+        changes[asset_path] = prior, target.read_bytes()
     return f"![[research_reports/assets/{asset_name}|960]]"
 
 
 def collect_report_tag_frequencies(summaries: list[ArticleSummaryResult]) -> Counter[str]:
-    counter: Counter[str] = Counter()
-    for summary in summaries:
-        for tag in summary.tags:
-            clean = str(tag or "").strip()
-            if clean and should_include_report_wordcloud_tag(clean):
-                counter[clean] += 1
-    return counter
+    return Counter(clean for summary in summaries for tag in summary.tags
+                   if (clean := str(tag or "").strip()) and should_include_report_wordcloud_tag(clean))
 
 
 def build_report_wordcloud_display_labels(frequencies: Counter[str]) -> list[tuple[str, int, str]]:
@@ -866,10 +882,9 @@ def format_missing_source_section(rows: list, skipped_summary_rows: list[Skipped
             lines.append(f"{index}. {citation}")
             lines.append(f"   - 原因：{reason}")
             if diagnostics or item.error:
-                technical = "；".join(diagnostics)
-                error = item.error.replace("\n", " ")
+                technical = "；".join(diagnostics) or "详见本机运行记录。"
                 lines.append("   <details><summary>技术详情</summary>")
-                lines.append(f"   {escape(technical)} {escape(error)}")
+                lines.append(f"   {escape(technical)}")
                 lines.append("   </details>")
     if rows:
         if lines:
@@ -893,6 +908,8 @@ def _missing_source_diagnostics(row) -> list[str]:
         raw = str(row_value(row, key, "") or "")
         for item in raw.splitlines():
             clean = re.sub(r"\s+", " ", item).strip()
+            if re.search(r"Traceback|(?:^|\s)(?:/|[A-Za-z]:[\\/])|file://|/Users/|/home/|/tmp/|\.py[\"]:?", clean):
+                clean = "详见本机运行记录。"
             if clean and clean not in values:
                 values.append(clean)
     return values[:8]
@@ -985,11 +1002,9 @@ def matched_preference_themes(
         if theme not in allowed_themes:
             continue
         positive_tags = set(rule.get("tags", set()))
-        if positive_tags and tags.intersection(positive_tags):
-            matched.append(theme)
-            continue
+        tag_match = bool(positive_tags.intersection(tags))
         phrases = [item.lower() for item in rule.get("phrases", ())]
-        if not any(phrase in text for phrase in phrases):
+        if not tag_match and not any(phrase in text for phrase in phrases):
             continue
         required_any = [item.lower() for item in rule.get("required_any", ())]
         if required_any and not any(item in text for item in required_any):
@@ -1152,12 +1167,16 @@ def escape_table_cell(text: str) -> str:
     return str(text or "").replace("|", "\\|")
 
 
-def write_report(report_root: Path, report_date: date, markdown: str) -> Path:
+def write_report(report_root: Path, report_date: date, markdown: str, *, project=None, changes=None, originals=None) -> Path:
     report_root.mkdir(parents=True, exist_ok=True)
     dated_path = report_root / f"{report_date.isoformat()} 周报.md"
     latest_path = report_root / "latest.md"
-    dated_path.write_text(markdown, encoding="utf-8")
-    latest_path.write_text(markdown, encoding="utf-8")
+    originals = originals or {p:snapshot(p) for p in (dated_path,latest_path)}
+    stamp = re.compile(r"(?m)^- 生成时间：.*$")
+    old = originals[dated_path]
+    if old and stamp.sub("",old.decode()) == stamp.sub("",markdown):
+        markdown = old.decode()
+    publish(project or report_root.parent, {**(changes or {}), **{p:(value,markdown.encode()) for p,value in originals.items()}})
     return dated_path
 
 

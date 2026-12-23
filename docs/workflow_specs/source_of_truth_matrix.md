@@ -264,3 +264,12 @@
 2026-11-20 真实范围修订：`monitor_scope.py` 的 `scope-v5-real-space-objects` 增补地球前震区、等离子体片、月球等离子体，并要求 MMS/Cluster 与物理区域/波模在同分句提供证据；`lunar surface` 位置词不单独排除，月壤风化/矿物和撞击坑仍按非空间研究对象过滤。来源模式、主题映射与研究偏好不变。真实输入及旧判定冻结在 `tests/fixtures/real_monitor_scope_cases.json`，由 `tests/test_real_monitor_scope.py` 回放新抓取、历史与周报队列。
 
 2026-11-20 周报运行修订：`html_extract.py` 管理网页主体抽取、结构和正文质量；`article_source_cache.py` 按抽取版本复验 HTML 来源，PDF 缓存沿用原契约。`report_batches.py` 对容量分组各选择一次证据并按成员复用；`report_evidence.py` 执行栏目预算并保留完整证据；`reporting.py` 负责栏目职责、跨栏回指与完整期刊索引。运行反馈分别记录材料来源、分析覆盖、论文结果和周报证据回退。
+
+## v3.0.0 本机单篇全文
+
+| 对象 | 权威入口 | 边界 |
+|---|---|---|
+| 本机流程与缓存 | `src/sciencemonitor/article_results.py`、`llm.py` | V10 选择、导语与写作顺序、完整性、缓存签名、终稿及证据坐标 |
+| 数字与取证 | `result_numbers.py`、`result_evidence.py`、`fact_inventory.py` | 量值、单位、原句位置、条件和定向改写的保留条件 |
+| 单篇提示 | `config/templates/article_result_lead.md`、`numeric_draft.md`、`numeric_rewrite.md`、`evidence_check.md` | 静态说明与判定类别。`article_results.py` 组织动态字段，`llm_api_support.py` 负责结构化请求 |
+| 本机分析限制 | `PROJECT_CONFIG.md` 的 `config/analysis.json` 同步块、`local_ollama.py`、`ollama_runtime.py` | `local_ollama_only` 开启后，保存配置和运行分析均检查 provider 及回环地址，发出内容前核验已安装模型 |

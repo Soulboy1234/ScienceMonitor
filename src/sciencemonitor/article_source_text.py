@@ -11,7 +11,7 @@ def prepare_scientific_source_text(raw_text: str, *, assume_pdf_layout: bool = F
     text = html.unescape(raw_text or "")
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x0c", "\n")
     text = text.replace("\u00ad", "")
-    text = re.sub(r"(?<=\w)-\n(?=\w)", "", text)
+    text = re.sub(r"(?<=[a-z])-\n(?=[a-z])", "", text)
     if not text.strip():
         return ""
 
@@ -23,7 +23,7 @@ def prepare_scientific_source_text(raw_text: str, *, assume_pdf_layout: bool = F
         return ""
 
     start_match = re.search(
-        r"(?im)^(Abstract|Plain Language Summary|Key Points|1\.\s*Introduction|Introduction)\b",
+        r"(?im)^(Abstract|Plain Language Summary|Key Points|1\.?\s*Introduction|Introduction)\b",
         cleaned,
     )
     if start_match:
@@ -130,7 +130,7 @@ def _extract_labeled_block(text: str, label: str, *, stop_labels: list[str]) -> 
 
 
 def _extract_numbered_sections(text: str) -> list[tuple[str, str]]:
-    matches = list(re.finditer(r"(?im)^(?P<title>\d+\.\s+[A-Z][A-Za-z0-9,()\-–/& ]{2,90})$", text))
+    matches = list(re.finditer(r"(?im)^(?P<title>\d+(?:\.\d+)*\.?\s+[A-Z][A-Za-z0-9,()\-–/& ]{2,90})$", text))
     sections: list[tuple[str, str]] = []
     for index, match in enumerate(matches):
         start = match.end()
@@ -196,33 +196,16 @@ def _match_section_group(
     *,
     section_type: str,
 ) -> list[tuple[str, str]]:
-    matched: list[tuple[str, str]] = []
-    if section_type == "methods":
-        keywords = ("data", "method", "methods", "methodology", "model", "description", "setup")
-        for title, body in sections:
-            title_lower = title.lower()
-            if any(keyword in title_lower for keyword in keywords):
-                matched.append((title, body))
-    elif section_type == "results":
-        keywords = ("result", "results", "analysis", "evaluation", "performance", "discussion", "comparison")
-        for title, body in sections:
-            title_lower = title.lower()
-            if "conclusion" in title_lower:
-                continue
-            if any(keyword in title_lower for keyword in keywords):
-                matched.append((title, body))
-    elif section_type == "conclusions":
-        primary_keywords = ("conclusion", "conclusions", "summary")
-        fallback_keywords = ("discussion",)
-        for title, body in sections:
-            title_lower = title.lower()
-            if any(keyword in title_lower for keyword in primary_keywords):
-                matched.append((title, body))
-        if not matched:
-            for title, body in sections:
-                title_lower = title.lower()
-                if any(keyword in title_lower for keyword in fallback_keywords):
-                    matched.append((title, body))
+    keywords = {
+        "methods": ("data", "method", "model", "description", "setup"),
+        "results": ("result", "analysis", "evaluation", "performance", "discussion", "comparison"),
+        "conclusions": ("conclusion", "summary"),
+    }[section_type]
+    matched = [(heading, body) for heading, body in sections
+               if any(keyword in heading.lower() for keyword in keywords)
+               and not (section_type == "results" and "conclusion" in heading.lower())]
+    if section_type == "conclusions" and not matched:
+        return [(heading, body) for heading, body in sections if "discussion" in heading.lower()]
     return matched
 
 
@@ -238,6 +221,13 @@ def _normalize_scientific_lines(text: str, *, assume_pdf_layout: bool) -> list[s
             continue
         if _should_drop_scientific_line(stripped):
             continue
+        # Column layouts may emit a section number on a separate line. Avoid
+        # treating isolated numbers in tables and equations as section numbers.
+        if (lines and re.fullmatch(r"\d{1,2}(?:\.\d+)*\.?", lines[-1])
+                and re.fullmatch(r"[A-Z][A-Za-z0-9,()\-–/& ]{2,90}", stripped)
+                and re.search(r"\b(introduction|data|models?|methods?|results?|discussions?|summary|"
+                              r"conclusions?|validations?|comparisons?|observations?)\b", stripped, re.I)):
+            stripped = lines.pop() + " " + stripped
         normalized = _split_inline_heading(stripped)
         if not normalized:
             continue
@@ -284,8 +274,8 @@ def _should_drop_scientific_line(line: str) -> bool:
         r"^(Conceptualization|Data curation|Formal analysis|Funding acquisition|Investigation|Methodology|Project Administration|Resources|Software|Supervision|Validation|Visualization|Writing\b.*):",
         r"^©\s*\d{4}\b",
         r"^CochraneChina,?$",
-        r"^Figure\s+\d+\.",
-        r"^Table\s+\d+\.",
+        r"^Figure\s+\d+\.\s*$",
+        r"^Table\s+\d+\.\s*$",
         r"^This is an open access article\b",
         r"^the terms of the Creative Commons\b",
         r"^Attribution-[A-Za-z-]+\b",
@@ -330,11 +320,11 @@ def _split_inline_heading(line: str) -> str:
 
 
 def _is_scientific_heading_line(line: str) -> bool:
-    if re.fullmatch(r"(?:Acknowledg(?:e)?ments?(?:\s+References)?|References|Data Availability Statement|Code Availability|Results|Discussion|Conclusions?)", line, flags=re.IGNORECASE):
+    if re.fullmatch(r"(?:Acknowledg(?:e)?ments?(?:\s+References)?|References|Data Availability Statement|Code Availability|Introduction|Methods|Materials and Methods|(?:Results|Discussions?|Summary|Conclusions?)(?: and (?:Discussions?|Summary|Conclusions?))?)", line, flags=re.IGNORECASE):
         return True
     if re.match(r"^(Abstract|Plain Language Summary)\b", line, flags=re.IGNORECASE):
         return True
-    return bool(re.match(r"^\d+\.\s+[A-Z][A-Za-z0-9,()\-–/& ]{2,90}$", line))
+    return bool(re.match(r"^\d+(?:\.\d+)*\.?\s+[A-Z][A-Za-z0-9,()\-–/& ]{2,90}$", line))
 
 
 def _should_keep_low_indent_line(line: str) -> bool:

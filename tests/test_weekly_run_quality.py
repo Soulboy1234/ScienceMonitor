@@ -103,7 +103,7 @@ def test_legacy_html_revalidation_preserves_pdf_and_old_hash(tmp_path):
     text = "Introduction\n\n" + ("The solar wind was measured. " * 150) + "\n\nResults\n\nThe density did not change."
     material = dict(doi=doi, title="Example", journal="", source_url="https://example.test",
                     scientific_text=text, summary_packet="", pdf_path="")
-    cache = Path(write_article_source_cache(tmp_path, source_kind="html_full_text", **material))
+    cache = Path(write_article_source_cache(tmp_path, source_kind="html_full_text", provenance={'identity_verified':True}, **material))
     assert load_article_source_cache(tmp_path, doi=doi)
     entry = json.loads(cache.read_text())
     del entry["text_extractor_version"]
@@ -111,6 +111,13 @@ def test_legacy_html_revalidation_preserves_pdf_and_old_hash(tmp_path):
     old_hash = sha256(text.encode()).hexdigest()
     assert load_article_source_cache(tmp_path, doi=doi) is None
     assert obsolete_html_source(tmp_path, doi, "", old_hash)
+    from tests.test_full_text_acquisition import DOI, TITLE, TEXT, pdf_bytes
+    from sciencemonitor.source_quality import pdf_material
+    raw = pdf_bytes(TEXT.replace(DOI,doi).replace(TITLE,"Example"))
+    pdf = tmp_path / "example.pdf"
+    pdf.write_bytes(raw)
+    verified, info = pdf_material(raw, doi, "Example")
+    material.update(pdf_path=str(pdf), scientific_text=verified, pdf_page_limit=0, provenance=info)
     write_article_source_cache(tmp_path, source_kind="downloaded_pdf", **material)
     assert load_article_source_cache(tmp_path, doi=doi)["source_kind"] == "downloaded_pdf"
     assert obsolete_html_source(tmp_path, doi, "", old_hash)

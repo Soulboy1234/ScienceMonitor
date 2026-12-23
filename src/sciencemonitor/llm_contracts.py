@@ -18,59 +18,31 @@ REPORT_PROMPT_REQUIREMENTS = prompt_requirement_lines('report_prompt_requirement
 
 DEEP_READ_PROMPT_REQUIREMENTS = prompt_requirement_lines('deep_read_prompt_requirements.md')
 
-ARTICLE_ANALYSIS_REQUIRED_FIELDS = [
-    "chinese_title",
-    "tags",
-    "body",
-    "supplement",
-    "recommendation",
-    "one_sentence",
-]
-
+ARTICLE_ANALYSIS_REQUIRED_FIELDS = ["chinese_title", "tags", "body", "supplement", "recommendation", "one_sentence"]
 REPORT_ANALYSIS_REQUIRED_FIELDS = [
-    "overview_bullets",
-    "daily_suggestions",
-    "preference_overview",
-    "work_implication",
-    "preference_paper_indices",
-    "work_implication_paper_indices",
-    "topic_insights",
-    "journal_insights",
+    "overview_bullets", "daily_suggestions", "preference_overview", "work_implication",
+    "preference_paper_indices", "work_implication_paper_indices", "topic_insights", "journal_insights",
 ]
-
 DEEP_READ_ANALYSIS_REQUIRED_FIELDS = [
-    "chinese_title",
-    "tags",
-    "paper_type",
-    "one_sentence_overview",
-    "why",
-    "how",
-    "key_results",
-    "contribution",
-    "limitations",
-    "reproducibility",
-    "relation",
-    "final_conclusion",
-    "relation_to_my_work",
-    "follow_up_questions",
-    "needs_manual_review",
-    "knowledge_position",
+    "chinese_title", "tags", "paper_type", "one_sentence_overview", "why", "how", "key_results",
+    "contribution", "limitations", "reproducibility", "relation", "final_conclusion", "relation_to_my_work",
+    "follow_up_questions", "needs_manual_review", "knowledge_position",
 ]
-
-OLLAMA_DEEP_READ_EVIDENCE_V2_REQUIRED_FIELDS = [
-    "research_problem",
-    "introduction_gap",
-    "method_chain",
-    "hard_findings",
-    "secondary_findings",
-    "reasonable_inferences",
-    "open_questions",
-    "contribution_points",
-    "limitations",
-    "reproducibility_notes",
-    "relation_to_my_work_evidence",
-    "manual_review_points",
-]
+EVIDENCE_LABELS = {
+    "research_problem": "研究问题",
+    "introduction_gap": "引言空白",
+    "method_chain": "方法与证据链",
+    "hard_findings": "硬结论证据",
+    "secondary_findings": "次级结论证据",
+    "reasonable_inferences": "合理推论证据",
+    "open_questions": "待验证问题",
+    "contribution_points": "新意与贡献证据",
+    "limitations": "局限与证据边界",
+    "reproducibility_notes": "可复现性线索",
+    "relation_to_my_work_evidence": "与用户工作的关系证据",
+    "manual_review_points": "人工复核点",
+}
+OLLAMA_DEEP_READ_EVIDENCE_V2_REQUIRED_FIELDS = list(EVIDENCE_LABELS)
 
 
 def _prepare_article_source_text_for_prompt(value: str, *, preserve_blocks: bool) -> str:
@@ -256,21 +228,9 @@ def build_deep_read_prompt(
     user_preferences: UserPreferenceProfile,
     evidence_context: str = "",
 ) -> str:
-    preference_lines: list[str] = []
-    if user_preferences.research_focus:
-        preference_lines.append("用户研究主线仅用于补充“和我已有工作的关系”，不要改写论文本身的研究目标、关键结果或新意：")
-        preference_lines.extend(f"- {item}" for item in user_preferences.research_focus[:6])
-
-    related_lines: list[str] = []
-    if related_summary:
-        related_lines.extend(
-            [
-                "已有单篇总结可作为辅助背景：",
-                f"- 中文概括：{related_summary.get('chinese_title', '')}",
-                f"- 标签：{related_summary.get('tags', '')}",
-                f"- 概括：{related_summary.get('one_sentence', '')}",
-            ]
-        )
+    preference_lines = _deep_read_preference_lines(user_preferences,
+        lead="用户研究主线仅用于补充“和我已有工作的关系”，不要改写论文本身的研究目标、关键结果或新意：")
+    related_lines = _deep_read_related_summary_lines(related_summary, lead="已有单篇总结可作为辅助背景：")
 
     introduction_excerpt = _extract_introduction_excerpt(full_text, max_chars=4200)
     introduction_lines: list[str] = []
@@ -417,7 +377,7 @@ def text_array(minimum=None, maximum=None):
 
 def build_deep_read_schema() -> dict:
     fields = {name:{"type":"string"} for name in DEEP_READ_ANALYSIS_REQUIRED_FIELDS}
-    fields["tags"] = text_array(3, 10)
+    fields["tags"] = text_array(maximum=10)
     return structured_schema("deep_read_analysis", fields)
 
 
@@ -428,7 +388,7 @@ def build_ollama_deep_read_evidence_schema_v2() -> dict:
 
 def build_article_schema() -> dict:
     fields = {name:{"type":"string"} for name in ARTICLE_ANALYSIS_REQUIRED_FIELDS}
-    fields["tags"] = text_array(3, 8)
+    fields["tags"] = text_array(maximum=8)
     return structured_schema("article_analysis", fields)
 
 

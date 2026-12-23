@@ -176,7 +176,7 @@ class RunEvents:
             self.actions["note_reuse"] += 1
         self.replace_work(paper_id, {})
         self.results[paper_id] = (result, source, coverage)
-        self.emit(operation='paper_result', status='completed', paper_id=paper_id)
+        self.emit(operation='paper_result', status='completed', paper_id=paper_id, result=result, source=source, coverage=coverage)
 
 
 @contextmanager

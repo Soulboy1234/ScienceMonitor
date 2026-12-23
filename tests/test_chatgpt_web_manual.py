@@ -27,7 +27,7 @@ class ChatGPTWebManualTest(unittest.TestCase):
         (root / "data").mkdir()
         (root / "log").mkdir()
         (root / "config" / "analysis.json").write_text(
-            (ROOT / "config" / "analysis.json").read_text(encoding="utf-8"),
+            (ROOT / "config/defaults/analysis.json").read_text(encoding="utf-8"),
             encoding="utf-8",
         )
         (root / "config" / "focus_tags.json").write_text(

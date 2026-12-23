@@ -4,6 +4,7 @@ import pathlib
 import sys
 import unittest
 from contextlib import ExitStack
+from dataclasses import replace
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -42,14 +43,14 @@ def _pytest_result(passed: bool = True) -> CommandCheckResult:
 def _golden_results() -> list[GoldenEvalCaseResult]:
     return [
         GoldenEvalCaseResult(
-            name="article_summary",
+            name=name,
             fixture_path=ROOT / "fixture.md",
             actual_path=ROOT / "actual.md",
             passed=True,
             updated=False,
             diff_path=None,
             message="matched fixture",
-        )
+        ) for name in ("article_summary", "daily_report", "deep_read")
     ]
 
 
@@ -64,6 +65,39 @@ class HarnessCheckTest(unittest.TestCase):
             self.assertIn("profile=default", summary)
             self.assertIn("pytest=ok", summary)
             self.assertIn("tag_output_review=skipped", summary)
+
+    def test_check_propagates_audit_failure_and_invalid_fixture_sets(self):
+        with _patched_clean_gates() as patches:
+            report = run_harness_check(root=ROOT)
+            fixtures = report.golden_results
+            for cases in ([], fixtures[:2], [fixtures[0]] * 3,
+                          [replace(g, updated=True) for g in fixtures]):
+                self.assertFalse(replace(report, golden_results=cases).passed)
+            patches["audit"].return_value = mock.Mock(passed=False)
+            self.assertFalse(run_harness_check(root=ROOT).passed)
+
+    def test_updates_are_separate_from_gate(self):
+        with _patched_clean_gates() as patches:
+            for key in ("update_golden", "update_real_fixtures"):
+                with self.assertRaises(ValueError):
+                    run_harness_check(root=ROOT, **{key: True})
+            patches["golden"].assert_not_called()
+            patches["real_eval"].assert_not_called()
+
+    def test_registered_real_case_names_and_science_status(self):
+        with _patched_clean_gates():
+            base = run_harness_check(root=ROOT)
+        r = RealCaseEvalResult("paper", "paper", True, "pdf", False, None, None, None,
+                               None, None, "ok", science_status="quotes_located")
+        checks = [RealCaseFixtureCheckResult("paper", k, ROOT, ROOT, True, False, None, "ok")
+                  for k in ("summary", "status")]
+        ok = replace(base, include_real_eval=True, real_eval_results=[r], real_fixture_results=checks,
+                     expected_real=("paper",))
+        self.assertTrue(ok.passed)
+        self.assertFalse(replace(ok, expected_real=("other",)).passed)
+        self.assertFalse(replace(ok, real_fixture_results=checks[:1] * 2).passed)
+        for status in ("conflict", "needs_review", "unknown"):
+            self.assertFalse(replace(ok, real_eval_results=[replace(r, science_status=status)]).passed)
 
     def test_output_profile_reports_empty_output_review(self) -> None:
         with _patched_clean_gates() as patches:

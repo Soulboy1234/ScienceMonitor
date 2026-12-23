@@ -105,6 +105,8 @@ def engine_for_batch(tmp_path, keep_alive=0):
     engine = AnalysisEngine(tmp_path)
     engine.provider = 'ollama_api'
     engine.config['ollama_api'] = {'model': 'test-model', 'keep_alive': keep_alive, 'batch_keep_alive': '5m'}
+    with patch("sciencemonitor.task_model.installed_digest", return_value="offline"):
+        engine._ensure_supported_provider()
     return engine
 
 
@@ -119,7 +121,7 @@ def test_nested_batch_releases_once_and_restores_settings_on_failure(tmp_path):
                     engine._ollama_batch_used = True
                 release.assert_not_called()
                 raise RuntimeError('task failed')
-        release.assert_called_once_with(original)
+        release.assert_called_once_with({**original, "model_digest": "offline"})
     assert engine._ollama_settings_for_request('article_2')['keep_alive'] == 0
     assert engine.config['ollama_api'] == original
 
@@ -142,8 +144,7 @@ def test_timing_fields_survive_api_and_usage_log(tmp_path):
             'total_duration': 8000000000, 'load_duration': 2000000000,
             'prompt_eval_duration': 1000000000, 'eval_duration': 5000000000}
     schema = {'name': 'test', 'schema': {'type': 'object', 'properties': {'body': {'type': 'string'}}, 'required': ['body']}}
-    with patch('sciencemonitor.llm_api_support.request.urlopen') as open_request:
-        open_request.return_value.__enter__.return_value.read.return_value = json.dumps(data).encode()
+    with patch('sciencemonitor.llm_api_support.local_chat', return_value=data):
         assert engine._run_ollama_structured('test', schema, 'article_test') == {'body': 'ok'}
     event = json.loads((tmp_path / 'log/token_monitor/api_usage.jsonl').read_text())
     assert event['total_tokens'] == 20

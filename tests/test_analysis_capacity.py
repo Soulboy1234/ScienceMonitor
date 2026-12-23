@@ -84,14 +84,13 @@ def test_failed_json_and_output_limit_preserve_usage_metadata(tmp_path):
     schema={'name':'example','schema':{'type':'object','properties':{'body':{'type':'string'}},'required':['body']}}
     for reason,content in [('length','{"body":"parseable but incomplete"}'),('stop','not valid json'),('load','')]:
         data={'model':'test','message':{'content':content},'done_reason':reason,'prompt_eval_count':20,'eval_count':5}
-        with patch('sciencemonitor.llm_api_support.request.urlopen') as response:
-            response.return_value.__enter__.return_value.read.return_value=json.dumps(data).encode()
+        with patch('sciencemonitor.llm_api_support.local_chat', return_value=data):
             with pytest.raises(IncompleteAnalysis if reason=="length" else AnalysisProviderInvalidOutput):
                 engine._run_ollama_structured('prompt',schema,'failed_'+reason)
     events=[json.loads(line) for line in (tmp_path/'log/token_monitor/api_usage.jsonl').read_text().splitlines()]
     assert len(events)==3 and all(e['total_tokens']==25 and e['status']=='failed' for e in events)
     assert events[0]['response_metadata']['done_reason']=='length'
-    with patch('sciencemonitor.llm_api_support.request.urlopen',side_effect=TimeoutError('offline')):
+    with patch('sciencemonitor.llm_api_support.local_chat',side_effect=TimeoutError('offline')):
         with pytest.raises(Exception):engine._run_ollama_structured('prompt',schema,'no_usage')
     last=json.loads((tmp_path/'log/token_monitor/api_usage.jsonl').read_text().splitlines()[-1])
     assert last['total_tokens'] is None and last['usage_state']=='unknown'
@@ -115,3 +114,53 @@ def test_fragment_json_envelope_is_included_in_chunk_partition_budget(tmp_path):
     assert manifest['covered_characters']==len(text)
     from sciencemonitor.analysis_capacity import evidence_schema
     assert all(envelope_size(engine.config['ollama_api'],prompt,evidence_schema())['fits'] for prompt,name in calls)
+
+
+@pytest.mark.parametrize('heading', ['References', '\nReferences', '6. REFERENCES:\n', '2.1 Bibliography', '参考文献'])
+def test_bare_reference_heading_needs_no_scientific_evidence(tmp_path, heading):
+    from sciencemonitor.analysis_capacity import complete_manifest
+    engine, calls = fake_engine(tmp_path)
+    text = ('The observations show a storm-time calcium ion enhancement.\n' * 80) + heading
+    scientific_model = engine._run_structured
+
+    def select_science(prompt, schema, name):
+        # The actual failed run returned empty facts for its bare References tail.
+        if 'section=' in prompt and prompt.split('section=', 1)[1].split(';', 1)[0].lower() in {'references', 'bibliography', '参考文献'}:
+            calls.append((prompt, name))
+            return {'facts': []}
+        return scientific_model(prompt, schema, name)
+
+    engine._run_structured = select_science
+    _, manifest = prepare_source(engine, text, '10.1029/2026JA035431', 'deep_read', lambda body: body, {'schema': {}})
+    finished = complete_manifest(engine, manifest)
+    tail = finished['chunks'][-1]
+    assert tail['evidence_status'] == 'references_only'
+    assert tail['section_reason'] == 'reference_heading_only'
+    assert finished['covered_characters'] == len(text)
+    assert finished['coverage_states']['scientific_evidence'] == tail['start']
+    assert finished['coverage_states']['references_only'] == len(text) - tail['start']
+    assert all('section=References;' not in prompt for prompt, _ in calls)
+    calls.clear()
+    prepare_source(engine, text, '10.1029/2026JA035431', 'deep_read', lambda body: body, {'schema': {}})
+    assert not calls
+
+
+@pytest.mark.parametrize('text', ['', ' \n', 'Results', 'References\nUnknown citation text', 'References\nThe storm increased density by 30%.'])
+def test_heading_exemption_cannot_cover_unknown_or_scientific_body(text):
+    from sciencemonitor.source_sections import reference_material
+    assert not reference_material(text)
+
+
+@pytest.mark.parametrize("count, expected", [(60, 1), (74, 2)])
+def test_local_split_does_not_shrink_other_sections(tmp_path, count, expected):
+    engine, calls = fake_engine(tmp_path)
+    engine.config['ollama_api'].update(num_ctx=8192,num_predict=512)
+    tail = 'Discussion\n' + ('Interpretable observation in context. ' * count)
+    text = 'Results\n' + ('A. ' * 1350) + '\n' + tail
+    _,m = prepare_source(engine,text,'sample','article',lambda body:'task\n'+body,{'name':'a','schema':{}})
+    assert ''.join(text[c['start']:c['end']] for c in m['chunks']) == text
+    from sciencemonitor.analysis_capacity import evidence_schema
+    # At this limit, 60 sentences fit in one prompt but 74 need two.
+    assert sum(c['section']=='Discussion' for c in m['chunks']) == expected
+    assert all(envelope_size(engine.config['ollama_api'], p, evidence_schema())['fits'] for p,_ in calls)
+    assert m['covered_characters'] == len(text)

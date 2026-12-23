@@ -123,7 +123,7 @@ KEYWORD_PAGE_RULES: list[tuple[str, list[str]]] = [
     ("2.11 - 赤道电场", ["赤道电场", "equatorial electric field", "vertical drift", "prompt penetration", "e×b drift"]),
     ("2.12 - 电动力学", ["电动力学", "electrodynamic", "electric field", "plasma drift", "fac", "field aligned current"]),
     ("2.17 - 南北半球差异", ["南北半球", "hemispheric", "north-south", "asymmetry"]),
-    ("2.18 - Day-to-Day", ["day-to-day", "day to day", "quiet-time variability"]),
+    ("2.18 - Day-to-Day", ["day-to-day", "day to day", "quiet-time variability", "日际变化", "日际变率"]),
     ("2.25 - CIR", ["corotating", "cir", "high-speed stream", "coronal hole"]),
     ("2.6 - 磁暴", ["磁暴", "geomagnetic storm", "storm-time", "gannon storm", "superstorm"]),
     ("2.8 - 耀斑", ["solar flare", "耀斑", "soft x-ray flare"]),

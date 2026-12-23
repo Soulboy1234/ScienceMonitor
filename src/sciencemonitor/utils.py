@@ -64,15 +64,13 @@ def safe_date(parts: list[int] | None) -> date | None:
         return None
 
 
+def canonical_doi(doi: str) -> str:
+    return re.sub(r'^(?:(?:https?://)?(?:dx\.)?doi\.org/|doi:\s*)', '', doi.strip().lower())
+
+
 def build_fingerprint(source_id: str, title: str, published_date: date, doi: str) -> str:
-    stable = "||".join(
-        [
-            source_id.strip().lower(),
-            doi.strip().lower(),
-            title.strip().lower(),
-            published_date.isoformat(),
-        ]
-    )
+    identity = canonical_doi(doi)
+    stable = 'doi:' + identity if identity else '||'.join([source_id.lower(), normalize_text(title), published_date.isoformat()])
     return hashlib.sha256(stable.encode("utf-8")).hexdigest()
 
 

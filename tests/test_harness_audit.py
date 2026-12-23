@@ -90,11 +90,11 @@ class HarnessAuditTest(unittest.TestCase):
             encoding="utf-8",
         )
         (root / "src" / "sciencemonitor" / "harness.py").write_text(
-            "from .harness_audit import run_harness_audit\nharness_audit = run_harness_audit\n",
+            "from .harness_audit import run_harness_audit\nharness_audit = run_harness_audit(root)\n",
             encoding="utf-8",
         )
         (root / ".github" / "workflows" / "ci.yml").write_text(
-            "./scripts/run_science_monitor.sh harness-check\n",
+            "jobs:\n  test:\n    steps:\n      - run: ./scripts/run_science_monitor.sh harness-check --profile default\n",
             encoding="utf-8",
         )
 

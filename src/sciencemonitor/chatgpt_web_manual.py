@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .article_summary_meta import abbreviate_journal_name, first_author_label
+from .task_model import enforce_current_policy
 from .config import chatgpt_web_manual_requests_root, chatgpt_web_manual_responses_root
 
 
@@ -69,6 +70,7 @@ def prepare_manual_request_bundle(
     reasoning_effort: str,
     context: dict[str, Any] | None = None,
 ) -> ManualRequestBundle:
+    enforce_current_policy(root, "chatgpt_web_manual")
     request_dir = chatgpt_web_manual_requests_root(root) / request_id
     request_dir.mkdir(parents=True, exist_ok=True)
     prompt_signature = _prompt_signature(prompt, schema)
@@ -152,6 +154,7 @@ def load_manual_response(
     prompt_signature: str,
     schema: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
+    enforce_current_policy(root, "chatgpt_web_manual")
     request_dir = chatgpt_web_manual_requests_root(root) / request_id
     metadata = _load_request_metadata(request_dir / "metadata.json")
     response_path = _response_json_path(root, request_id=request_id, metadata=metadata)
@@ -180,6 +183,7 @@ def import_manual_response(
     request_id: str,
     response_text: str,
 ) -> ManualResponseImportResult:
+    enforce_current_policy(root, "chatgpt_web_manual")
     request_dir = chatgpt_web_manual_requests_root(root) / request_id
     metadata_path = request_dir / "metadata.json"
     if not metadata_path.exists():

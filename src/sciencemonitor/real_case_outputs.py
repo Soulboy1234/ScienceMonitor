@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-import difflib
 import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from .fixture_comparison import compare_fixture
 
 
 @dataclass(frozen=True)
@@ -19,39 +20,54 @@ class RealCaseFixtureCheckResult:
     message: str
 
 
+def required_artifacts(report=False, deep=False):
+    return ("summary", "status") + (("report",) if report else ()) + (("deep_read",) if deep else ())
+
+
+def real_complete(results, checks, artifacts, *, update=False):
+    expected = {(item.case_id, name) for item in results for name in artifacts}
+    return (bool(results) and all(r.passed for r in results)
+            and len(checks) == len(expected) == len(results) * len(artifacts)
+            and {(c.case_id, c.artifact_name) for c in checks} == expected
+            and all(c.passed and c.updated == update for c in checks))
+
+
 def compare_real_case_fixtures(
     results: list["RealCaseEvalResult"],
     *,
     fixture_root: Path,
     log_root: Path,
     update: bool = False,
+    include_report: bool = False,
+    include_deep_read: bool = False,
 ) -> list[RealCaseFixtureCheckResult]:
-    fixture_root.mkdir(parents=True, exist_ok=True)
-    checks: list[RealCaseFixtureCheckResult] = []
+    checks = []
+    specs = {}
+    for r in results:
+        if not re.fullmatch(r"[\w-]+", r.case_id) or r.case_id in specs:
+            raise ValueError("真实案例编号无效或重复。")
+        specs[r.case_id] = _build_real_case_artifact_specs(r) if r.passed else {}
+    required = required_artifacts(include_report, include_deep_read)
+    if update and any(getattr(r, "science_status", None) != "quotes_located" for r in results):
+        raise ValueError("科学状态未核实或待复核，禁止更新真实案例基线。")
+    if update and (not specs or any(set(items) != set(required) for items in specs.values())):
+        raise ValueError("产物不完整或范围不符，无法更新真实案例基线。")
     for result in results:
-        if not result.passed:
-            continue
-        case_fixture_root = fixture_root / result.case_id
-        case_fixture_root.mkdir(parents=True, exist_ok=True)
-        case_log_root = log_root / result.case_id / "fixture_compare"
-        actual_root = case_log_root / "actual"
-        diff_root = case_log_root / "diffs"
-        actual_root.mkdir(parents=True, exist_ok=True)
-        diff_root.mkdir(parents=True, exist_ok=True)
-        artifact_specs = _build_real_case_artifact_specs(result)
-        for artifact_name, source_path, normalized_text in artifact_specs:
-            checks.append(
-                _compare_fixture_artifact(
-                    result,
-                    artifact_name,
-                    source_path,
-                    normalized_text,
-                    case_fixture_root=case_fixture_root,
-                    actual_root=actual_root,
-                    diff_root=diff_root,
-                    update=update,
-                )
-            )
+        key = result.case_id
+        case_root = log_root / key / "fixture_compare"
+        actual, diffs = case_root / "actual", case_root / "diffs"
+        actual.mkdir(parents=True, exist_ok=True)
+        diffs.mkdir(parents=True, exist_ok=True)
+        for name in required:
+            filename = name + (".json" if name == "status" else ".md")
+            fixture = fixture_root / key / filename
+            if name not in specs[key]:
+                checks.append(RealCaseFixtureCheckResult(key, name, fixture, actual / filename,
+                              False, False, None, "missing output" if result.passed else "case failed"))
+                continue
+            text = specs[key][name]
+            comparison = compare_fixture(fixture, actual / filename, diffs / f"{name}.diff", text, update=update)
+            checks.append(RealCaseFixtureCheckResult(key, name, **comparison))
     return checks
 
 
@@ -64,18 +80,12 @@ def render_real_case_eval_summary(results: list["RealCaseEvalResult"]) -> str:
     ]
     for item in results:
         status = "ok" if item.passed else "failed"
-        abstract_flag = "abstract-only" if item.abstract_only else "full-text"
-        lines.append(f"- {item.case_id}: {status} source={item.source_kind} mode={abstract_flag}")
-        if item.summary_path:
-            lines.append(f"  summary={item.summary_path}")
-        if item.report_path:
-            lines.append(f"  report={item.report_path}")
-        if item.deep_read_path:
-            lines.append(f"  deep_read={item.deep_read_path}")
-        if item.deep_read_pdf_path:
-            lines.append(f"  deep_read_pdf={item.deep_read_pdf_path}")
-        if item.metadata_path:
-            lines.append(f"  metadata={item.metadata_path}")
+        abstract_flag = "failed" if not item.passed else ("abstract-only" if item.abstract_only else "full-text")
+        lines.append(f"- {item.case_id}: {status} source={item.source_kind} mode={abstract_flag} science={item.science_status}")
+        for field in ("summary", "report", "deep_read", "deep_read_pdf", "metadata"):
+            path = getattr(item, field + "_path")
+            if path:
+                lines.append(f"  {field}={path}")
         lines.append(f"  note={item.message}")
     return "\n".join(lines)
 
@@ -100,108 +110,27 @@ def render_real_case_fixture_summary(
     return "\n".join(lines)
 
 
-def _compare_fixture_artifact(
-    result: "RealCaseEvalResult",
-    artifact_name: str,
-    source_path: Path,
-    normalized_text: str,
-    *,
-    case_fixture_root: Path,
-    actual_root: Path,
-    diff_root: Path,
-    update: bool,
-) -> RealCaseFixtureCheckResult:
-    fixture_path = case_fixture_root / f"{artifact_name}{source_path.suffix}"
-    actual_path = actual_root / f"{artifact_name}{source_path.suffix}"
-    diff_path = diff_root / f"{artifact_name}.diff"
-    actual_path.write_text(normalized_text, encoding="utf-8")
-    if update:
-        fixture_path.write_text(normalized_text, encoding="utf-8")
-        if diff_path.exists():
-            diff_path.unlink()
-        return RealCaseFixtureCheckResult(
-            case_id=result.case_id,
-            artifact_name=artifact_name,
-            fixture_path=fixture_path,
-            actual_path=actual_path,
-            passed=True,
-            updated=True,
-            diff_path=None,
-            message="updated fixture",
-        )
-    if not fixture_path.exists():
-        if diff_path.exists():
-            diff_path.unlink()
-        return RealCaseFixtureCheckResult(
-            case_id=result.case_id,
-            artifact_name=artifact_name,
-            fixture_path=fixture_path,
-            actual_path=actual_path,
-            passed=False,
-            updated=False,
-            diff_path=None,
-            message="missing fixture",
-        )
-    expected = fixture_path.read_text(encoding="utf-8")
-    if expected == normalized_text:
-        if diff_path.exists():
-            diff_path.unlink()
-        return RealCaseFixtureCheckResult(
-            case_id=result.case_id,
-            artifact_name=artifact_name,
-            fixture_path=fixture_path,
-            actual_path=actual_path,
-            passed=True,
-            updated=False,
-            diff_path=None,
-            message="matched fixture",
-        )
-    diff_text = "".join(
-        difflib.unified_diff(
-            expected.splitlines(keepends=True),
-            normalized_text.splitlines(keepends=True),
-            fromfile=str(fixture_path),
-            tofile=str(actual_path),
-        )
-    )
-    diff_path.write_text(diff_text, encoding="utf-8")
-    return RealCaseFixtureCheckResult(
-        case_id=result.case_id,
-        artifact_name=artifact_name,
-        fixture_path=fixture_path,
-        actual_path=actual_path,
-        passed=False,
-        updated=False,
-        diff_path=diff_path,
-        message="output drift detected",
-    )
-
-
-def _build_real_case_artifact_specs(result: "RealCaseEvalResult") -> list[tuple[str, Path, str]]:
-    specs: list[tuple[str, Path, str]] = []
-    if result.summary_path and result.summary_path.exists():
-        specs.append(("summary", result.summary_path, _normalize_eval_markdown(result.summary_path.read_text(encoding="utf-8"))))
-    if result.report_path and result.report_path.exists():
-        specs.append(("report", result.report_path, _normalize_eval_markdown(result.report_path.read_text(encoding="utf-8"))))
-    if result.deep_read_path and result.deep_read_path.exists():
-        specs.append(("deep_read", result.deep_read_path, _normalize_eval_markdown(result.deep_read_path.read_text(encoding="utf-8"))))
-    if result.metadata_path and result.metadata_path.exists():
-        metadata_payload = json.loads(result.metadata_path.read_text(encoding="utf-8"))
-        normalized_status = {
-            "case_id": metadata_payload.get("case_id", ""),
-            "summary_source_kind": metadata_payload.get("summary_source_kind", ""),
-            "abstract_only": bool(metadata_payload.get("abstract_only", False)),
-            "report_generated": bool(metadata_payload.get("report_generated", False)),
-            "deep_read_generated": bool(metadata_payload.get("deep_read_generated", False)),
-            "deep_read_source_kind": metadata_payload.get("deep_read_source_kind", ""),
-        }
-        specs.append(
-            (
-                "status",
-                result.metadata_path.with_name("status.json"),
-                json.dumps(normalized_status, ensure_ascii=False, indent=2) + "\n",
-            )
-        )
+def _build_real_case_artifact_specs(result: "RealCaseEvalResult") -> dict[str, str]:
+    specs = {}
+    for key in ("summary", "report", "deep_read"):
+        path = getattr(result, key + "_path")
+        if path and path.is_file():
+            text = _normalize_eval_markdown(path.read_text(encoding="utf-8"))
+            if text.strip():
+                specs[key] = text
+    if not result.metadata_path or not result.metadata_path.is_file():
+        return specs
+    record = json.loads(result.metadata_path.read_text(encoding="utf-8"))
+    expected = dict(case_id=result.case_id, summary_source_kind=result.source_kind,
+                    abstract_only=result.abstract_only, report_generated=bool(result.report_path),
+                    deep_read_generated=bool(result.deep_read_path))
+    if not isinstance(record, dict) or any(type(record.get(k)) is not type(v) or record[k] != v
+                                           for k, v in expected.items()):
+        return specs
+    if record.get("science_status", "unknown") != getattr(result, "science_status", "unknown"):
+        return specs
+    expected["deep_read_source_kind"] = record.get("deep_read_source_kind", "")
+    specs["status"] = json.dumps(expected, ensure_ascii=False, indent=2) + "\n"
     return specs
 
 

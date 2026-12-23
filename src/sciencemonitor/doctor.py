@@ -23,7 +23,6 @@ from .deep_reads import _load_deep_read_template
 from .llm import AnalysisEngine
 from .reporting import load_report_template
 from .tags import load_tag_taxonomy
-from .tag_governance import ensure_tag_governance_files, refresh_pending_tag_files
 
 
 def run_doctor(root: Path | None = None, *, strict_runtime: bool = True) -> dict:
@@ -35,8 +34,7 @@ def run_doctor(root: Path | None = None, *, strict_runtime: bool = True) -> dict
     env_path_first = os.environ.get("PATH", "").split(os.pathsep)[0] if os.environ.get("PATH") else ""
     venv_active = current_prefix.resolve() == (project / ".venv").resolve() or Path(os.environ.get("VIRTUAL_ENV", "")).resolve() == (project / ".venv").resolve()
 
-    analysis_engine = AnalysisEngine(project)
-    provider_status = analysis_engine.provider_status()
+    provider_status = AnalysisEngine(project).provider_status() if strict_runtime else {}
 
     tools: dict[str, str] = {}
     for tool in ("pdftotext", "pdfinfo", "pdftoppm"):
@@ -140,9 +138,7 @@ def _check_template(project: Path, label: str, path: Path, loader) -> dict[str, 
 def _check_focus_tags(project: Path) -> dict[str, object]:
     issues: list[str] = []
     try:
-        ensure_tag_governance_files(project)
         taxonomy = load_tag_taxonomy(project)
-        refresh_pending_tag_files(project)
         if not taxonomy.preferred_labels:
             issues.append("focus_tags.json 未定义任何 canonical 标签。")
         if not taxonomy.category_order:
@@ -158,7 +154,7 @@ def _check_focus_tags(project: Path) -> dict[str, object]:
 
 def _check_output_safety(project: Path) -> dict[str, object]:
     issues: list[str] = []
-    if output_deletions_allowed(project):
+    if (project / "config/runtime.json").is_file() and output_deletions_allowed(project):
         resolved_output = output_root(project).resolve()
         default_output = (project / "out").resolve()
         local_paths = local_path_config_path(project)

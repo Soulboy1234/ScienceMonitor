@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import difflib
 import json
 import os
 import re
@@ -13,8 +12,9 @@ from unittest import mock
 from reportlab.pdfgen import canvas
 
 from .article_summaries import generate_article_summaries
-from .config import logs_root, project_root
+from .config import article_summaries_root, logs_root, project_root
 from .deep_reads import run_deep_read
+from .fixture_comparison import compare_fixture
 from .llm import AnalysisEngine, ArticleAnalysis, DeepReadAnalysis, ReportAnalysis
 from .models import ArticleSummaryResult
 from .reporting import build_report
@@ -32,6 +32,14 @@ class GoldenEvalCaseResult:
     message: str
 
 
+GOLDEN_CASES = {"article_summary", "daily_report", "deep_read"}
+
+
+def golden_complete(results, *, update=False):
+    return (len(results) == len(GOLDEN_CASES) and {r.name for r in results} == GOLDEN_CASES
+            and all(r.passed and r.updated == update for r in results))
+
+
 def golden_eval_root(root: Path | None = None) -> Path:
     return (root or project_root()) / "evals" / "golden"
 
@@ -45,7 +53,6 @@ def run_golden_eval(root: Path | None = None, *, update: bool = False) -> list[G
     fixture_root = golden_eval_root(project)
     actual_root = golden_eval_log_root(project) / "actual"
     diff_root = golden_eval_log_root(project) / "diffs"
-    fixture_root.mkdir(parents=True, exist_ok=True)
     actual_root.mkdir(parents=True, exist_ok=True)
     diff_root.mkdir(parents=True, exist_ok=True)
 
@@ -61,62 +68,9 @@ def run_golden_eval(root: Path | None = None, *, update: bool = False) -> list[G
         fixture_path = fixture_root / f"{name}.md"
         actual_path = actual_root / f"{name}.md"
         diff_path = diff_root / f"{name}.diff"
-        actual_path.write_text(normalized_output, encoding="utf-8")
-
-        if update or not fixture_path.exists():
-            fixture_path.write_text(normalized_output, encoding="utf-8")
-            if diff_path.exists():
-                diff_path.unlink()
-            results.append(
-                GoldenEvalCaseResult(
-                    name=name,
-                    fixture_path=fixture_path,
-                    actual_path=actual_path,
-                    passed=True,
-                    updated=True,
-                    diff_path=None,
-                    message="updated fixture",
-                )
-            )
-            continue
-
-        expected_output = fixture_path.read_text(encoding="utf-8")
-        if expected_output == normalized_output:
-            if diff_path.exists():
-                diff_path.unlink()
-            results.append(
-                GoldenEvalCaseResult(
-                    name=name,
-                    fixture_path=fixture_path,
-                    actual_path=actual_path,
-                    passed=True,
-                    updated=False,
-                    diff_path=None,
-                    message="matched fixture",
-                )
-            )
-            continue
-
-        diff_text = "".join(
-            difflib.unified_diff(
-                expected_output.splitlines(keepends=True),
-                normalized_output.splitlines(keepends=True),
-                fromfile=str(fixture_path),
-                tofile=str(actual_path),
-            )
-        )
-        diff_path.write_text(diff_text, encoding="utf-8")
-        results.append(
-            GoldenEvalCaseResult(
-                name=name,
-                fixture_path=fixture_path,
-                actual_path=actual_path,
-                passed=False,
-                updated=False,
-                diff_path=diff_path,
-                message="output drift detected",
-            )
-        )
+        comparison = compare_fixture(fixture_path, actual_path, diff_path, normalized_output,
+                                     update=update)
+        results.append(GoldenEvalCaseResult(name=name, **comparison))
     return results
 
 
@@ -133,6 +87,7 @@ def render_golden_eval_summary(results: list[GoldenEvalCaseResult]) -> str:
         lines.append(f"- {item.name}: {status}")
         lines.append(f"  fixture={item.fixture_path}")
         lines.append(f"  actual={item.actual_path}")
+        lines.append(f"  note={item.message}")
         if item.diff_path:
             lines.append(f"  diff={item.diff_path}")
     return "\n".join(lines)
@@ -277,7 +232,7 @@ def _sample_summary_result(project: Path) -> ArticleSummaryResult:
     return ArticleSummaryResult(
         row=row,
         analysis=None,
-        output_path=project / "out" / "auto" / "article_summaries" / "sample.md",
+        output_path=article_summaries_root() / "sample.md",
         note_title="Author 2026 - JGR.SP - 电离层背景下TEC特征研究",
         chinese_title="电离层背景下TEC特征研究",
         tags=["电离层/TEC"],

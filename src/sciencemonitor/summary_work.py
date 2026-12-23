@@ -8,7 +8,7 @@ from .summary_coverage import note_needs_reanalysis
 
 def plan_summary_work(row, path, root, http, engine, reuse, upgrade):
     cached = cached_material(root, row_value(row,'doi'), row_value(row,'title'))
-    if reuse and path and path.exists() and not note_needs_reanalysis(path,root):
+    if reuse and path and path.exists() and not note_needs_reanalysis(path,root,doi=row_value(row, "doi"), title=row_value(row,"title"), row=row,engine=engine):
         text = path.read_text()
         if '信息来源/仅摘要' not in text or not upgrade or http is None:
             return {}

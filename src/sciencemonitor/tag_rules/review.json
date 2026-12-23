@@ -1,0 +1,887 @@
+{
+  "CATEGORY_DEFAULT_ROOT": {
+    "research_object": "对象",
+    "event_driver": "事件",
+    "index_control": "指数",
+    "instrument_data": "仪器",
+    "model_method": "方法",
+    "result_feature": "特征",
+    "application_impact": "应用",
+    "status": "信息来源"
+  },
+  "DATA_ROOT_HINTS": [
+    "数据",
+    "观测",
+    "目录",
+    "图",
+    "谱",
+    "剖面",
+    "掩星",
+    "再分析",
+    "TLE",
+    "MERRA",
+    "OMNI",
+    "RH200",
+    "JAWARA"
+  ],
+  "MODEL_ROOT_HINTS": [
+    "模型",
+    "MSIS",
+    "DTM",
+    "TIEGCM",
+    "TIMEGCM",
+    "GITM",
+    "CMIT",
+    "CTIP",
+    "WACCM",
+    "WAM-IPE",
+    "LFM",
+    "MIX",
+    "AMIE",
+    "JB2008",
+    "HASDM",
+    "WINDMI",
+    "PPMLR",
+    "TDIM",
+    "IPWM",
+    "Weimer"
+  ],
+  "METHOD_ROOT_HINTS": [
+    "方法",
+    "分析",
+    "统计",
+    "反演",
+    "拟合",
+    "机器学习",
+    "神经网络",
+    "扩散",
+    "重建",
+    "建模",
+    "模拟",
+    "同化",
+    "估计",
+    "理论",
+    "算法"
+  ],
+  "TAG_REVIEW_CONTEXTS": [
+    "article_summary",
+    "article_summary_review",
+    "deep_read",
+    "deep_read_inferred",
+    "deep_read_output_review",
+    "deep_read_output_rewrite",
+    "output_rewrite",
+    "report_output_review",
+    "report_output_rewrite"
+  ],
+  "PENDING_LIMIT_BY_CONTEXT": {
+    "article_summary": 2,
+    "article_summary_review": 2,
+    "output_rewrite": 2,
+    "output_review": 2,
+    "deep_read": 3,
+    "deep_read_inferred": 3,
+    "deep_read_output_review": 3,
+    "deep_read_output_rewrite": 3,
+    "report_output_review": 2,
+    "report_output_rewrite": 2
+  },
+  "PENDING_FAMILY_PRIORITY": {
+    "applications_impacts": 60,
+    "instruments_missions_observations": 55,
+    "models_methods": 52,
+    "planetary_environment": 46,
+    "magnetosphere_particles": 43,
+    "solar_corona_heliosphere": 40,
+    "it_coupling_extensions": 36,
+    "data_assets": 30
+  },
+  "PENDING_DETAIL_PENALTY_KEYWORDS": [
+    "变化",
+    "响应",
+    "结构",
+    "观测",
+    "统计",
+    "调查",
+    "位相",
+    "峰期",
+    "亮温",
+    "链路",
+    "边界",
+    "参数化",
+    "参数",
+    "驱动",
+    "过程"
+  ],
+  "SATELLITE_SUBJECT_PATTERNS": [
+    "\\bsatellite\\b",
+    "\\bsatellites\\b",
+    "\\bspacecraft\\b",
+    "\\bconstellation\\b",
+    "\\borbit\\b",
+    "\\borbital\\b",
+    "\\bleo\\b",
+    "\\bgeo\\b",
+    "\\bgso\\b",
+    "\\bdrag\\b",
+    "卫星",
+    "星座",
+    "轨道",
+    "阻力",
+    "姿轨控"
+  ],
+  "SATELLITE_IMPACT_PATTERNS": [
+    "\\bsatellite drag\\b",
+    "\\bdrag environment\\b",
+    "\\borbit decay\\b",
+    "\\borbital decay\\b",
+    "\\boperational impact\\b",
+    "\\bmission planning\\b",
+    "\\borbit maintenance\\b",
+    "\\bfailure\\b",
+    "\\banomaly\\b",
+    "\\brisk\\b",
+    "\\bhazard\\b",
+    "卫星阻力",
+    "阻力环境",
+    "轨道衰减",
+    "轨道维持",
+    "任务规划",
+    "任务安全",
+    "运行影响",
+    "卫星故障",
+    "风险评估",
+    "故障"
+  ],
+  "SATELLITE_ENVIRONMENT_PATTERNS": [
+    "\\bspace weather\\b",
+    "\\bspace environment\\b",
+    "\\bsolar wind\\b",
+    "\\bcme\\b",
+    "\\bicme\\b",
+    "\\bgeomagnetic storm\\b",
+    "\\bmagnetic storm\\b",
+    "\\bsubstorm\\b",
+    "\\bthermospher",
+    "\\bupper atmosphere\\b",
+    "\\bionospher",
+    "\\bradiation belt\\b",
+    "\\bmagnetospher",
+    "\\bparticle precipitation\\b",
+    "\\bthermospheric forcing\\b",
+    "空间天气",
+    "空间环境",
+    "太阳风",
+    "磁暴",
+    "亚暴",
+    "热层",
+    "电离层",
+    "辐射带",
+    "磁层",
+    "能量沉降"
+  ],
+  "SATELLITE_IMPACT_NEGATION_PATTERNS": [
+    "不(?:涉及|研究|讨论|直接分析).{0,40}(?:卫星|轨道|阻力|卫星环境|应用影响|业务化预报)",
+    "不直接(?:涉及|研究|讨论|分析).{0,40}(?:卫星|轨道|阻力|卫星环境|应用影响|业务化预报)",
+    "未直接(?:涉及|讨论|给出|展开).{0,40}(?:卫星|轨道|阻力|应用影响|业务化预报)",
+    "不(?:直接|宜).{0,30}(?:对应|外推到).{0,40}(?:卫星|轨道|阻力|应用影响|业务化预报)",
+    "不能(?:进一步)?外推.{0,40}(?:卫星|轨道|阻力|卫星环境|应用影响|业务化预报)",
+    "并不直接对应.{0,40}(?:卫星|轨道|阻力|应用影响|业务化预报)?",
+    "没有直接.{0,30}(?:卫星|轨道|阻力|应用影响|业务化预报)",
+    "未见.{0,30}(?:卫星|轨道|阻力|应用影响|业务化预报)",
+    "不是直接研究.{0,40}(?:卫星|轨道|阻力|应用影响|业务化预报)",
+    "(?:卫星|轨道|阻力|卫星环境|应用影响|业务化预报).{0,40}(?:未展开|无直接联系|未直接讨论|不能(?:进一步)?外推|不宜外推|未量化)"
+  ],
+  "SATELLITE_ORBIT_DECAY_PATTERNS": [
+    "\\bre[-\\s]?entry\\b",
+    "\\bsatellite re[-\\s]?entry\\b",
+    "\\borbit(?:al)? decay\\b",
+    "\\btrajectory prediction\\b",
+    "\\breentry prediction\\b",
+    "卫星再入",
+    "再入预测",
+    "轨迹预测",
+    "轨道衰减",
+    "再入时间",
+    "着陆位置"
+  ],
+  "OPERATIONAL_FORECAST_PATTERNS": [
+    "\\boperational\\b",
+    "\\boperations\\b",
+    "\\bnowcast(?:ing)?\\b",
+    "\\bforecast(?:ing)?\\b",
+    "\\bspace weather service\\b",
+    "业务化",
+    "业务运行",
+    "业务预报",
+    "现报",
+    "预报系统",
+    "运行系统"
+  ],
+  "OPERATIONAL_FORECAST_NEGATION_PATTERNS": [
+    "没有说明.{0,40}(?:业务化|业务预报|operational|forecast)",
+    "未(?:说明|展开|直接涉及).{0,40}(?:业务化|业务预报|operational|forecast)",
+    "不(?:涉及|属于|是).{0,40}(?:业务化|业务预报|operational|forecast)",
+    "not.{0,30}(?:operational|forecast(?:ing)? service)",
+    "no.{0,30}(?:operational|forecast(?:ing)? service)"
+  ],
+  "THERMOSPHERE_CONTEXT_PATTERNS": [
+    "\\bthermosphere\\b",
+    "\\bthermospheric\\b",
+    "\\bupper atmosphere\\b",
+    "热层"
+  ],
+  "THERMOSPHERE_DENSITY_POSITIVE_PATTERNS": [
+    "\\bthermospheric density\\b",
+    "\\bthermospheric densities\\b",
+    "\\bthermospheric mass density\\b",
+    "\\bthermospheric mass densities\\b",
+    "\\bneutral density\\b",
+    "\\bneutral densities\\b",
+    "\\bmass density\\b",
+    "\\bdensity response\\b",
+    "\\bdensity variation(?:s)?\\b",
+    "\\bdensity oscillation(?:s)?\\b",
+    "\\bdensity enhancement\\b",
+    "\\bdensity depletion\\b",
+    "\\bdrag-derived density\\b",
+    "\\bdensity from .*tle\\b",
+    "热层密度",
+    "热层质量密度",
+    "中性密度",
+    "质量密度",
+    "密度响应",
+    "密度变化",
+    "密度振荡"
+  ],
+  "THERMOSPHERE_DENSITY_NEGATION_PATTERNS": [
+    "不(?:涉及|研究|讨论|直接分析)[^。.!?！？;；\\n]{0,20}热层(?:质量)?密度",
+    "未(?:展开|涉及|直接涉及|研究|讨论|分析)[^。.!?！？;；\\n]{0,20}热层(?:质量)?密度",
+    "不是一篇以[^。.!?！？;；\\n]{0,40}热层(?:质量)?密度",
+    "不是直接研究[^。.!?！？;；\\n]{0,20}热层(?:质量)?密度",
+    "不(?:是|属于)[^。.!?！？;；\\n]{0,20}热层(?:质量)?密度(?:研究|论文|工作)?",
+    "更偏[^。.!?！？;；\\n]{0,40}(?:坐标|模型|框架|方法)[^。.!?！？;；\\n]{0,40}不(?:是|属于)[^。.!?！？;；\\n]{0,20}热层(?:质量)?密度",
+    "不应外推[^。.!?！？;；\\n]{0,40}热层(?:质量)?密度",
+    "热层(?:质量)?密度[^。.!?！？;；\\n]{0,40}(?:未展开|无直接联系|未直接讨论|不能(?:进一步)?外推|不宜外推|未量化)",
+    "does not (?:involve|study|analyze|discuss)[^。.!?！？;；\\n]{0,20}thermospheric (?:mass )?density",
+    "not (?:about|focused on)[^。.!?！？;；\\n]{0,20}thermospheric (?:mass )?density",
+    "thermospheric (?:mass )?density[^。.!?！？;；\\n]{0,40}(?:not discussed|not analyzed|not expanded|not quantified|not directly linked)"
+  ],
+  "THERMOSPHERE_WIND_POSITIVE_PATTERNS": [
+    "\\bthermospheric wind(?:s)?\\b",
+    "\\bneutral wind(?:s)?\\b",
+    "\\bzonal wind(?:s)?\\b",
+    "\\bmeridional wind(?:s)?\\b",
+    "\\bvertical wind(?:s)?\\b",
+    "热层风",
+    "中性风",
+    "纬向风",
+    "经向风",
+    "垂直风",
+    "风场"
+  ],
+  "THERMOSPHERE_WIND_NEGATION_PATTERNS": [
+    "不(?:涉及|研究|讨论|直接分析)[^。.!?！？;；\\n]{0,20}(?:热层风|中性风|风场)",
+    "未(?:展开|涉及|直接涉及|研究|讨论|分析)[^。.!?！？;；\\n]{0,20}(?:热层风|中性风|风场)",
+    "不是一篇以[^。.!?！？;；\\n]{0,40}(?:热层风|中性风|风场)",
+    "不应外推[^。.!?！？;；\\n]{0,40}(?:热层风|中性风|风场)",
+    "does not (?:involve|study|analyze|discuss)[^。.!?！？;；\\n]{0,20}(?:thermospheric|neutral) wind"
+  ],
+  "ETA_PATTERNS": [
+    "\\bequatorial thermosphere anomaly\\b",
+    "赤道热层异常"
+  ],
+  "ADA_PATTERNS": [
+    "(?<![A-Za-z0-9])ada(?![A-Za-z0-9])",
+    "\\bascending[-\\s]+descending accelerometry\\b",
+    "上升[-－—]?下降.{0,8}加速度分析",
+    "升降轨.{0,8}加速度分析"
+  ],
+  "IONOSPHERE_CONTEXT_PATTERNS": [
+    "\\bionosphere\\b",
+    "\\bionospheric\\b",
+    "\\bequatorial ionosphere\\b",
+    "\\blow latitude ionosphere\\b",
+    "\\bmid-?latitude ionosphere\\b",
+    "\\bhigh-?latitude ionosphere\\b",
+    "电离层",
+    "赤道电离层",
+    "低纬电离层",
+    "中纬电离层",
+    "高纬电离层"
+  ],
+  "IONOSPHERE_TEC_POSITIVE_PATTERNS": [
+    "(?<![A-Za-z0-9])tec(?![A-Za-z0-9])",
+    "\\btotal electron content\\b",
+    "\\bgnss tec\\b",
+    "\\bgps tec\\b",
+    "总电子含量"
+  ],
+  "IONOSPHERE_ELECTRON_DENSITY_POSITIVE_PATTERNS": [
+    "\\bionospheric electron density\\b",
+    "\\belectron density(?: profile)?\\b",
+    "电子密度"
+  ],
+  "POLAR_CONTEXT_PATTERNS": [
+    "\\bpolar\\b",
+    "\\baurora(?:l)?\\b",
+    "\\bcusp\\b",
+    "\\bpolar cap\\b",
+    "\\bhigh-?latitude\\b",
+    "极区",
+    "极光",
+    "极盖",
+    "高纬"
+  ],
+  "GEOMAGNETIC_STORM_PATTERNS": [
+    "\\bgeomagnetic storm(?:s)?\\b",
+    "\\bmagnetic storm(?:s)?\\b",
+    "\\bstorm[ ‐‑–-]?time\\b",
+    "磁暴",
+    "地磁暴"
+  ],
+  "SUDDEN_COMMENCEMENT_PATTERNS": [
+    "\\bsudden commencement\\b",
+    "\\bstorm sudden commencement\\b",
+    "(?<![A-Za-z0-9])sc(?![A-Za-z0-9])",
+    "急始"
+  ],
+  "EARTHQUAKE_PATTERNS": [
+    "\\bearthquake(?:s)?\\b",
+    "\\bseismicity\\b",
+    "地震",
+    "强震"
+  ],
+  "EARTHQUAKE_NEGATION_PATTERNS": [
+    "\\bearthquake(?:s)?\\b.{0,40}\\bnot\\b.{0,30}\\b(?:topic|focus|stud(?:y|ied))\\b",
+    "\\bnot\\b.{0,30}\\b(?:topic|focus|stud(?:y|ied))\\b.{0,40}\\bearthquake(?:s)?\\b",
+    "地震.{0,12}不是.{0,12}(?:主题|研究对象|重点)",
+    "不是.{0,12}地震.{0,12}(?:主题|研究对象|重点)"
+  ],
+  "SUBSTORM_PATTERNS": [
+    "\\bsubstorm(?:s)?\\b",
+    "亚暴"
+  ],
+  "SNMC_PATTERNS": [
+    "(?<![A-Za-z0-9])snmc(?![A-Za-z0-9])",
+    "shift\\s*neighborhood\\s*matching\\s*correlation",
+    "移位邻域匹配相关"
+  ],
+  "STATISTICAL_STUDY_PATTERNS": [
+    "\\brandom\\s+sampling\\b",
+    "\\bbinomial\\b",
+    "\\bchi[-\\s]?square\\b",
+    "随机采样",
+    "二项分布",
+    "卡方",
+    "统计验证",
+    "统计检验"
+  ],
+  "PINN_PATTERNS": [
+    "(?<![A-Za-z0-9])pinns?(?![A-Za-z0-9])",
+    "physics[-\\s]+informed\\s+neural\\s+(?:networks?|nets?)",
+    "物理(?:信息|约束)神经网络"
+  ],
+  "XAI_PATTERNS": [
+    "(?<![A-Za-z0-9])xai(?![A-Za-z0-9])",
+    "explainab(?:le|ility)\\s+(?:artificial\\s+intelligence|methods?)",
+    "post[-\\s]?hoc\\s+explainability",
+    "可解释性?人工智能"
+  ],
+  "TIME_LAG_CORRELATION_PATTERNS": [
+    "time[-\\s]?lag(?:ged)?\\s*correlation",
+    "\\blag(?:ged)?\\s+(?:day|window|correlation)",
+    "时滞相关",
+    "延迟.{0,8}(?:相关|窗口|天)",
+    "27[–-]28\\s*(?:day|天)"
+  ],
+  "PROBABILITY_GAIN_PATTERNS": [
+    "\\bprobability\\s+gain\\b",
+    "概率增益"
+  ],
+  "ELECTROKINETIC_PATTERNS": [
+    "\\belectrokinetic\\b",
+    "\\belectroosmotic\\b",
+    "电渗流"
+  ],
+  "INVERSE_PIEZOELECTRIC_PATTERNS": [
+    "\\binverse\\s+piezoelectric\\s+effect\\b",
+    "\\binverse\\s+of?piezoelectric\\s+effect(?:s)?\\b",
+    "逆压电效应"
+  ],
+  "DST_INDEX_PATTERNS": [
+    "(?<![A-Za-z0-9])dst(?![A-Za-z0-9])",
+    "(?<![A-Za-z0-9])d\\s*(?:st|指数|[-_]?index\\s*(?:st)?)(?![A-Za-z0-9])"
+  ],
+  "DST_INDEX_STRONG_PATTERNS": [
+    "(?<![A-Za-z0-9])dst\\s*(?:index|指数)(?![A-Za-z0-9])",
+    "\\bgeomagnetic\\s+dst\\b",
+    "\\bdisturbance\\s+storm[-\\s]?time\\s+index\\b",
+    "Dst指数",
+    "D指数",
+    "D\\s*index\\s*(?:st)?"
+  ],
+  "DST_INDEX_NEGATION_PATTERNS": [
+    "\\bnot\\s+(?:extended|expanded|applied)\\s+to\\b[^.。;；]{0,80}\\bdst\\b",
+    "\\bdst\\b[^.。;；]{0,80}\\bnot\\s+(?:included|modeled|modelled|predicted|forecasted)\\b",
+    "尚?未[^。；]{0,40}(?:扩展|应用|预测|建模)[^。；]{0,40}Dst",
+    "Dst[^。；]{0,40}不是[^。；]{0,20}(?:主题|研究对象|重点|目标)"
+  ],
+  "KP_INDEX_PATTERNS": [
+    "(?<![A-Za-z0-9])kp(?![A-Za-z0-9])",
+    "(?<![A-Za-z0-9])k\\s*(?:p|指数|[-_]?index\\s*(?:p)?)(?![A-Za-z0-9])"
+  ],
+  "KP_INDEX_STRONG_PATTERNS": [
+    "(?<![A-Za-z0-9])kp\\s*(?:index|指数)(?![A-Za-z0-9])",
+    "(?<![A-Za-z0-9])kp\\s*(?:[<>=≥≤]|=|≥|≤)",
+    "\\bgeomagnetic\\s+kp\\b",
+    "\\bplanetary\\s+k(?:p)?\\s+index\\b",
+    "地磁.{0,8}Kp",
+    "Kp指数",
+    "K指数",
+    "K\\s*index"
+  ],
+  "KP_INDEX_EXCLUSION_PATTERNS": [
+    "\\bkp\\s+equation\\b",
+    "\\bgeneralized\\s+potential\\s+kp\\b",
+    "\\bkadomtsev[-\\s]+petviashvili\\b",
+    "KP\\s*方程"
+  ],
+  "KP_INDEX_NEGATION_PATTERNS": [
+    "\\bnot\\s+(?:a\\s+|the\\s+)?(?:geomagnetic\\s+)?kp\\s+index\\b",
+    "\\bnot\\s+(?:a\\s+|the\\s+)?geomagnetic\\s+kp\\b",
+    "\\bnot\\s+(?:extended|expanded|applied)\\s+to\\b[^.。;；]{0,80}\\bkp\\b",
+    "\\bkp\\b[^.。;；]{0,80}\\bnot\\s+(?:included|modeled|modelled|predicted|forecasted)\\b",
+    "尚?未[^。；]{0,40}(?:扩展|应用|预测|建模)[^。；]{0,40}Kp",
+    "不是.{0,12}Kp.{0,8}指数"
+  ],
+  "SOLAR_WIND_PATTERNS": [
+    "\\bsolar wind\\b",
+    "\\binterplanetary\\b",
+    "太阳风",
+    "行星际"
+  ],
+  "HIGH_SPEED_FLOW_PATTERNS": [
+    "\\bhigh[- ]speed (?:solar wind|stream(?:s)?)\\b",
+    "\\bhss\\b",
+    "\\bcorotating interaction region\\b",
+    "\\bcir\\b",
+    "高速流",
+    "高速太阳风",
+    "共转相互作用区"
+  ],
+  "GEOMAGNETIC_STORM_FOCUS_PATTERNS": [
+    "(?:研究|分析|对比|比较|评估|刻画|聚焦|复盘).{0,24}(?:geomagnetic storm|magnetic storm|磁暴)",
+    "(?:geomagnetic storm|magnetic storm|磁暴).{0,24}(?:响应|扰动|恢复|复盘|链路|对比|比较)",
+    "\\bstorm response\\b"
+  ],
+  "GRAVITY_WAVE_PATTERNS": [
+    "\\bgravity wave(?:s)?\\b",
+    "\\bagw\\b",
+    "重力波"
+  ],
+  "EUV_PATTERNS": [
+    "\\beuv\\b",
+    "\\bextreme ultraviolet\\b",
+    "极紫外",
+    "EUV"
+  ],
+  "FPI_PATTERNS": [
+    "(?<![A-Za-z0-9])fpi(?![A-Za-z0-9])",
+    "fabry[-\\s]?perot",
+    "Fabry[-\\s]?Perot"
+  ],
+  "ICON_PATTERNS": [
+    "(?<![A-Za-z0-9])icon(?![A-Za-z0-9])",
+    "\\bionospheric connection explorer\\b",
+    "(?<![A-Za-z0-9])mighti(?![A-Za-z0-9])"
+  ],
+  "ICON_DATA_EVIDENCE_PATTERNS": [
+    "(?:uses?|using|used|based on|from|with|利用|使用|基于|采用).{0,80}(?:\\bicon\\b|\\bionospheric connection explorer\\b|\\bmighti\\b).{0,80}(?:data|observations?|measurements?|winds?|temperature|数据|观测|测量|风场|温度)",
+    "(?:\\bicon\\b|\\bionospheric connection explorer\\b|\\bmighti\\b).{0,80}(?:data|observations?|measurements?|winds?|temperature|数据|观测|测量|风场|温度)"
+  ],
+  "MISSION_DATA_EVIDENCE_PATTERNS": {
+    "仪器/CHAMP": [
+      "(?:uses?|using|used|based on|from|derived from|with|利用|使用|基于|采用)[^.。;；]{0,80}(?<!like\\s)(?<![a-z0-9])champ(?![a-z0-9])[^.。;；]{0,80}(?:satellite|data|observations?|measurements?|accelerometer[- ]?derived|accelerometer data|density|卫星|数据|观测|测量|加速度计|密度)",
+      "(?<!like\\s)(?<![a-z0-9])champ(?![a-z0-9])[^.。;；]{0,80}(?:satellite|data|observations?|measurements?|accelerometer[- ]?derived|accelerometer data|density|卫星|数据|观测|测量|加速度计|密度)"
+    ],
+    "仪器/GRACE": [
+      "(?:\\bgrace\\b|gravity recovery and climate experiment)[^.。;；]{0,40}(?:data|observations?|measurements?|accelerometer[- ]?derived|accelerometer data|数据|观测|测量|加速度计数据)",
+      "(?:data|observations?|measurements?|数据|观测|测量)[^.。;；]{0,40}(?:\\bgrace\\b|gravity recovery and climate experiment)"
+    ],
+    "仪器/GRACE-FO": [
+      "(?:\\bgrace[- ]?fo\\b|grace follow[- ]?on)[^.。;；]{0,40}(?:data|observations?|measurements?|accelerometer[- ]?derived|accelerometer data|数据|观测|测量|加速度计数据)",
+      "(?:data|observations?|measurements?|数据|观测|测量)[^.。;；]{0,40}(?:\\bgrace[- ]?fo\\b|grace follow[- ]?on)"
+    ],
+    "仪器/Swarm": [
+      "(?:uses?|using|used|based on|from|derived from|with|利用|使用|基于|采用)[^.。;；]{0,80}(?:\\bswarm(?:[- ]?[abc])?\\b)[^.。;；]{0,80}(?:data|observations?|measurements?|density|数据|观测|测量|密度)",
+      "(?:\\bswarm(?:[- ]?[abc])?\\b)[^.。;；]{0,80}(?:data|observations?|measurements?|density|数据|观测|测量|密度)"
+    ],
+    "仪器/SuperDARN": [
+      "(?:uses?|using|used|based on|from|with|利用|使用|基于|采用)[^.。;；]{0,80}(?:\\bsuperdarn\\b)[^.。;；]{0,80}(?:data|observations?|measurements?|convection maps?|radar|数据|观测|测量|对流图|雷达)",
+      "(?:\\bsuperdarn\\b)[^.。;；]{0,80}(?:data|observations?|measurements?|convection maps?|radar|数据|观测|测量|对流图|雷达)"
+    ],
+    "仪器/MMS": [
+      "(?:uses?|using|used|based on|from|with|利用|使用|基于|采用)[^.。;；]{0,80}(?:\\bmms\\b|magnetospheric multiscale)[^.。;；]{0,80}(?:data|observations?|measurements?|数据|观测|测量)",
+      "(?:\\bmms\\b|magnetospheric multiscale)[^.。;；]{0,80}(?:data|observations?|measurements?|数据|观测|测量)"
+    ],
+    "仪器/GDC": [
+      "(?:uses?|using|used|based on|from|with|利用|使用|基于|采用)[^.。;；]{0,80}(?:\\bgdc\\b|geospace dynamics constellation)[^.。;；]{0,80}(?:data|observations?|measurements?|数据|观测|测量)",
+      "(?:\\bgdc\\b|geospace dynamics constellation)[^.。;；]{0,80}(?:data|observations?|measurements?|数据|观测|测量)"
+    ]
+  },
+  "MISSION_DATA_NEGATION_PATTERNS": {
+    "仪器/SuperDARN": [
+      "(?:does\\s+not|did\\s+not|not)\\s+use[^.。;；]{0,80}\\bsuperdarn\\b[^.。;；]{0,80}(?:data|observations?|measurements?|数据|观测|测量)",
+      "\\bsuperdarn\\b[^.。;；]{0,80}(?:not|不是|未|没有)[^.。;；]{0,80}(?:data source|数据来源|观测来源|测量来源)"
+    ],
+    "仪器/MMS": [
+      "(?:does\\s+not|did\\s+not|not)\\s+use[^.。;；]{0,80}(?:\\bmms\\b|magnetospheric multiscale)[^.。;；]{0,80}(?:data|observations?|measurements?|数据|观测|测量)",
+      "(?:\\bmms\\b|magnetospheric multiscale)[^.。;；]{0,80}(?:not|不是|未|没有)[^.。;；]{0,80}(?:data source|数据来源|观测来源|测量来源)"
+    ],
+    "仪器/GDC": [
+      "(?:does\\s+not|did\\s+not|not)\\s+use[^.。;；]{0,80}(?:\\bgdc\\b|geospace dynamics constellation)[^.。;；]{0,80}(?:data|observations?|measurements?|数据|观测|测量)",
+      "(?:\\bgdc\\b|geospace dynamics constellation)[^.。;；]{0,80}(?:not|不是|未|没有)[^.。;；]{0,80}(?:data source|数据来源|观测来源|测量来源)"
+    ]
+  },
+  "PLANET_PATTERNS_BY_NAME": {
+    "火星": [
+      "\\bmars\\b",
+      "\\bmartian\\b",
+      "火星"
+    ],
+    "金星": [
+      "\\bvenus\\b",
+      "\\bvenusian\\b",
+      "金星"
+    ],
+    "土星": [
+      "\\bsaturn\\b",
+      "土星"
+    ],
+    "木星": [
+      "\\bjupiter\\b",
+      "木星"
+    ],
+    "水星": [
+      "\\bmercury\\b",
+      "水星"
+    ],
+    "月球": [
+      "\\bmoon\\b",
+      "\\blunar\\b",
+      "月球"
+    ],
+    "彗星": [
+      "\\bcomet\\b",
+      "彗星"
+    ]
+  },
+  "ESCAPE_PATTERNS": [
+    "\\bescape\\b",
+    "\\bescaping\\b",
+    "\\boutflow\\b",
+    "\\bescape rate\\b",
+    "逃逸",
+    "外逸"
+  ],
+  "SUN_TO_EARTH_EXPLICIT_PATTERNS": [
+    "\\bsun-?to-?earth\\b",
+    "\\bsolar-?terrestrial\\b",
+    "\\bsolar wind magnetosphere ionosphere thermosphere\\b",
+    "\\bsolar wind magnetosphere ionosphere\\b",
+    "日地耦合",
+    "太阳-地球耦合",
+    "太阳[-－—]地球.{0,8}(?:相互作用|耦合|联系)",
+    "太阳到地球",
+    "从太阳到地球",
+    "多圈层耦合",
+    "跨圈层耦合"
+  ],
+  "SUN_TO_EARTH_SOLAR_DRIVER_PATTERNS": [
+    "\\bsolar wind\\b",
+    "\\bcme\\b",
+    "\\bicme\\b",
+    "\\binterplanetary\\b",
+    "\\bimf\\b",
+    "\\bcoronal mass ejection\\b",
+    "\\bsolar flare\\b",
+    "\\bsep\\b",
+    "\\bheliosphere\\b",
+    "\\bheliospheric\\b",
+    "太阳风",
+    "行星际",
+    "日球层",
+    "日冕物质抛射",
+    "CME",
+    "ICME",
+    "太阳耀斑"
+  ],
+  "SUN_TO_EARTH_MAGNETOSPHERE_PATTERNS": [
+    "\\bmagnetosphere\\b",
+    "\\bmagnetospheric\\b",
+    "\\bmagnetosheath\\b",
+    "\\bbow shock\\b",
+    "\\bmagnetopause\\b",
+    "\\bmagnetotail\\b",
+    "\\bradiation belt\\b",
+    "\\bring current\\b",
+    "\\bplasmasphere\\b",
+    "磁层",
+    "磁鞘",
+    "弓激波",
+    "磁层顶",
+    "磁尾",
+    "辐射带",
+    "环电流"
+  ],
+  "SUN_TO_EARTH_IONOSPHERE_PATTERNS": [
+    "\\bionosphere\\b",
+    "\\bionospheric\\b",
+    "\\btec\\b",
+    "\\bfof2\\b",
+    "\\bhmf2\\b",
+    "\\bspread-?f\\b",
+    "\\bscintillation\\b",
+    "电离层",
+    "(?<![a-z0-9])TEC(?![a-z0-9])",
+    "foF2",
+    "hmF2",
+    "扩展F",
+    "闪烁"
+  ],
+  "SUN_TO_EARTH_THERMOSPHERE_PATTERNS": [
+    "\\bthermosphere\\b",
+    "\\bthermospheric\\b",
+    "\\bupper atmosphere\\b",
+    "\\bneutral wind\\b",
+    "\\bneutral density\\b",
+    "\\bmass density\\b",
+    "热层",
+    "高层大气",
+    "中性风",
+    "中性密度",
+    "质量密度",
+    "热层风"
+  ],
+  "SUN_TO_EARTH_COUPLING_PATTERNS": [
+    "\\bcoupl(?:e|ing)\\b",
+    "\\bchain\\b",
+    "\\bcascade\\b",
+    "\\bdriver-response\\b",
+    "\\benergy transfer\\b",
+    "\\blinked response\\b",
+    "\\bconnection\\b",
+    "耦合",
+    "链条",
+    "链路",
+    "级联",
+    "传递",
+    "响应链"
+  ],
+  "SUN_TO_EARTH_NEGATION_PATTERNS": [
+    "不(?:涉及|讨论|研究|聚焦|属于).{0,40}(?:日地耦合|太阳-地球耦合|太阳到地球|从太阳到地球|跨圈层耦合|多圈层耦合)",
+    "未(?:涉及|讨论|研究|展开).{0,40}(?:日地耦合|太阳-地球耦合|太阳到地球|从太阳到地球|跨圈层耦合|多圈层耦合)",
+    "不是.{0,40}(?:日地耦合|太阳-地球耦合|跨圈层耦合|多圈层耦合)"
+  ],
+  "NON_EARTH_PLANET_PATTERNS": [
+    "\\bmars\\b",
+    "\\bmartian\\b",
+    "\\bvenus\\b",
+    "\\bvenusian\\b",
+    "\\bsaturn\\b",
+    "\\bjupiter\\b",
+    "\\bmercury\\b",
+    "\\blunar\\b",
+    "\\bmoon\\b",
+    "\\bcomet\\b",
+    "火星",
+    "金星",
+    "土星",
+    "木星",
+    "水星",
+    "月球",
+    "彗星"
+  ],
+  "BROAD_TAG_DROP_PATTERNS": [
+    "^(?:方法/|对象/)?数据分析$"
+  ],
+  "DEEP_READ_VIRTUAL_OBJECT_PREFIXES": [
+    "对象/物理机制",
+    "对象/物理对象",
+    "对象/物理量",
+    "对象/物理过程",
+    "对象/能量转换",
+    "对象/过程",
+    "对象/机制"
+  ],
+  "DEEP_READ_VIRTUAL_OBJECT_TAGS": [
+    "对象/动力学过程"
+  ],
+  "TITLE_EVIDENCE": {
+    "对象/热层/密度": [
+      "\\b(?:thermospheric(?: neutral| mass)?|neutral(?: mass)?) densit(?:y|ies)\\b|热层(?:中性|质量)?密度"
+    ],
+    "对象/热层/风场": [
+      "\\b(?:neutral|thermospheric) winds?\\b|热层风|中性风",
+      "thermospher|upper atmosphere|热层|高层大气"
+    ],
+    "对象/热层/成分": [
+      "thermospheric composition|热层成分|O/N[₂2]\\b"
+    ],
+    "对象/热层/温度": [
+      "thermospheric (?:neutral )?temperatures?|热层(?:中性)?温度"
+    ],
+    "对象/电离层": [
+      "\\bionospher(?:e|ic)\\b|电离层"
+    ],
+    "对象/电离层/TEC": [
+      "\\btotal electron content\\b|\\bTEC\\b|总电子含量",
+      "ionospher|电离层|\\bGNSS\\b|\\bGPS\\b"
+    ],
+    "对象/电离层/闪烁": [
+      "ionospheric scintillation|电离层闪烁"
+    ],
+    "对象/极区/cusp": [
+      "\\bcusp\\b|极隙|极尖区",
+      "magnetospher|ionospher|solar wind|polar cusp|磁层|电离层|极区"
+    ],
+    "对象/极区/极光电集流": [
+      "auroral electrojets?|极光电集流"
+    ],
+    "对象/电子沉降": [
+      "electron precipitation|电子沉降"
+    ],
+    "对象/磁层/磁层顶": [
+      "\\bmagnetopause\\b|磁层顶"
+    ],
+    "对象/磁层/电流体系": [
+      "field[ -]aligned (?:and perpendicular )?currents?|场向电流|\\bFACs?\\b"
+    ],
+    "对象/太阳风": [
+      "\\bsolar wind\\b|太阳风"
+    ],
+    "对象/太阳/日冕": [
+      "solar corona\\b|太阳日冕"
+    ],
+    "对象/太阳": [
+      "\\bthe sun\\b|\\bsolar atmosphere\\b|太阳大气"
+    ],
+    "对象/行星际环境": [
+      "interplanetary space|interplanetary medium|行星际空间|行星际介质"
+    ],
+    "对象/高能粒子/质子": [
+      "\\b(?:energetic|high[ -]energy) protons?\\b|高能质子"
+    ],
+    "对象/重力波": [
+      "atmospheric gravity waves?|大气重力波"
+    ],
+    "事件/ICME": [
+      "\\bICMEs?\\b|interplanetary coronal mass ejections?|行星际日冕物质抛射"
+    ],
+    "事件/磁暴": [
+      "\\b(?:geomagnetic|magnetic) storms?\\b|磁暴|\\bstorm[ -]time\\b",
+      "geomagnetic|magnetosphere|ionosphere|thermosphere|磁暴"
+    ],
+    "事件/亚暴": [
+      "\\bsubstorms?\\b|亚暴"
+    ],
+    "事件/SpaceX事件": [
+      "starlink.{0,28}(?:geomagnetic storm|satellite loss)|星链.{0,15}(?:磁暴|坠落)"
+    ],
+    "事件/SEP": [
+      "\\bsolar (?:energetic )?particles?\\b|太阳高能粒子",
+      "energetic particle|\\bSEPs?\\b|高能粒子"
+    ],
+    "事件/磁重联": [
+      "\\bmagnetic reconnection\\b|磁重联"
+    ],
+    "事件/卫星会合": [
+      "\\bsatellite conjunctions?\\b|卫星交会|卫星会合|collision",
+      "space debris|space objects|satellite|卫星"
+    ],
+    "仪器/Juno": [
+      "\\bJuno\\b|朱诺号",
+      "Jupiter|Jovian|木星"
+    ],
+    "仪器/Swarm": [
+      "\\bSwarm\\b(?! intelligence)",
+      "satellite|spacecraft|magnetometer|ionospher|thermospher|卫星|电离层|热层"
+    ],
+    "仪器/CHAMP": [
+      "(?<![a-z0-9])CHAMP(?![a-z0-9])",
+      "satellite|spacecraft|ionospher|thermospher|卫星|电离层|热层"
+    ],
+    "仪器/GNSS": [
+      "\\b(?:GNSS|GPS)\\b",
+      "ionospher|satellite|electrons?|navigation|导航|电离层"
+    ],
+    "仪器/ICON": [
+      "\\bICON[ -]MIGHTI\\b|\\bIonospheric Connection Explorer\\b"
+    ],
+    "方法/建模/机器学习": [
+      "\\b(?:machine learning|deep learning|neural[ -]networks?|random forests?|gradient boosting)\\b|机器学习|深度学习|神经网络"
+    ],
+    "方法/数据同化": [
+      "data assimilation|数据同化"
+    ],
+    "方法/误差估计": [
+      "\\buncertaint(?:y|ies) (?:estimation|quantification|analysis)\\b|预测不确定性|误差估计|不确定性估计"
+    ],
+    "方法/数值模拟": [
+      "\\b(?:numerical|model|computer|MHD|geospace|kinetic|hybrid) simulations?\\b|数值模拟"
+    ],
+    "数据/数据对比": [
+      "\\bcompar(?:ison|ing)\\b|数据对比",
+      "\\b(?:data|database|dataset|observations?|measurements?)\\b|观测|数据"
+    ],
+    "特征/南北半球不对称性": [
+      "(?:inter)?hemispheric asymmetr|南北半球不对称"
+    ],
+    "特征/经度结构": [
+      "\\blongitudinal (?:variations?|distributions?|spread|dependence|structure)\\b|经度变化|经度结构",
+      "atmosphere|spher|longitude|solar|经度"
+    ],
+    "应用/预测": [
+      "\\b(?:forecasts?|forecasting|predictions?|predicting)\\b|预报|预测",
+      "solar|thermospher|weather|ionospher|satellite|orbit|magnet|空间天气|卫星|热层|电离层"
+    ],
+    "应用/卫星轨道衰减": [
+      "\\borbit(?:al)? decay\\b|卫星再入|轨道衰减",
+      "satellites?|spacecraft|\\bLEO\\b|卫星|低轨"
+    ],
+    "指数/IMF/Bx": [
+      "\\b(?:IMF|interplanetary magnetic field|行星际磁场)[ _-]*B[ _-]*x(?![a-z0-9])"
+    ],
+    "指数/IMF/By": [
+      "\\b(?:IMF|interplanetary magnetic field|行星际磁场)[ _-]*B[ _-]*y(?![a-z0-9])"
+    ],
+    "指数/IMF/Bz": [
+      "\\b(?:IMF|interplanetary magnetic field|行星际磁场)[ _-]*B[ _-]*z(?![a-z0-9])"
+    ],
+    "对象/其他行星/火星": [
+      "\\bmars\\b|\\bmartian\\b|火星",
+      "planet|atmosphere|auror|spher|plasma|solar|satellite|spacecraft|行星|极光|太阳|大气|卫星"
+    ],
+    "对象/其他行星/金星": [
+      "\\bvenus\\b|\\bvenusian\\b|金星",
+      "planet|atmosphere|auror|spher|plasma|solar|satellite|spacecraft|行星|极光|太阳|大气|卫星"
+    ],
+    "对象/其他行星/土星": [
+      "\\bsaturn\\b|土星",
+      "planet|atmosphere|auror|spher|plasma|solar|satellite|spacecraft|行星|极光|太阳|大气|卫星"
+    ],
+    "对象/其他行星/木星": [
+      "\\bjupiter\\b|木星",
+      "planet|atmosphere|auror|spher|plasma|solar|satellite|spacecraft|行星|极光|太阳|大气|卫星"
+    ],
+    "对象/其他行星/水星": [
+      "\\bmercury\\b|水星",
+      "planet|atmosphere|auror|spher|plasma|solar|satellite|spacecraft|行星|极光|太阳|大气|卫星"
+    ],
+    "对象/其他行星/彗星": [
+      "\\bcomet\\b|彗星",
+      "planet|atmosphere|auror|spher|plasma|solar|satellite|spacecraft|行星|极光|太阳|大气|卫星"
+    ]
+  }
+}

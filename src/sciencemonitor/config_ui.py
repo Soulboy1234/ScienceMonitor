@@ -9,10 +9,11 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
 from urllib.parse import parse_qs, urlencode, urlparse, unquote
 
 from .analysis_providers import AUTOMATIC_ANALYSIS_PROVIDERS
+from .local_ollama import validate_local_analysis
 from .chatgpt_web_manual import (
     list_manual_requests,
 )
@@ -45,6 +46,7 @@ from .config_ui_actions import (
     _start_report_action,
     _text_field,
 )
+from .config_ui_diagnostics import _guard_no_conflicting_ui_task, cancel_fulltext, fulltext_status, paper_diagnostics, start_fulltext
 from .config_ui_page import (
     render_error_page as _render_error_page,
     render_page as _render_page,
@@ -53,7 +55,6 @@ from .config_ui_page import (
 from .config_ui_page_sections import _render_token_usage
 from .config_ui_result_cards import render_latest_result_content, result_file_revision
 from .config_ui_runtime import (
-    active_config_ui_task,
     clear_config_ui_runtime_state,
     read_config_ui_runtime_state,
     write_config_ui_runtime_state,
@@ -100,12 +101,15 @@ def serve_config_ui(
 
 
 def _build_handler(project: Path, token: str):
+    submit_lock = Lock()
+
     class ConfigUIHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
             _handle_get_request(self, project, token)
 
         def do_POST(self) -> None:  # noqa: N802
-            _handle_post_request(self, project, token)
+            with submit_lock:
+                _handle_post_request(self, project, token)
 
         def log_message(self, format: str, *args) -> None:  # noqa: A003
             return
@@ -122,6 +126,7 @@ def _build_handler(project: Path, token: str):
             encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)
@@ -185,14 +190,19 @@ def _handle_get_request(handler: BaseHTTPRequestHandler, project: Path, token: s
     if parsed.path == "/local-file":
         handler._send_local_file(parsed)  # type: ignore[attr-defined]
         return
+    if parsed.path == "/paper-diagnostics":
+        handler._send_json(paper_diagnostics(project))
+        return
     if parsed.path == "/ui-status":
+        job = fulltext_status(project)
         ui_state = collect_config_ui_state(project)
         runtime_state = read_config_ui_runtime_state(project)
         handler._send_json(  # type: ignore[attr-defined]
             {
                 "report_job": ui_state.get("report_job", {}),
                 "deep_read_job": ui_state.get("deep_read_job", {}),
-                "active_task": ui_state.get("active_task", {}),
+                "fulltext_job": job,
+                "active_task": job if job.get("status") == "running" else ui_state.get("active_task", {}),
                 "manual_pending": _manual_pending_count(project),
                 "latest_results": _latest_result_descriptors(ui_state),
                 "latest_report": ui_state.get("latest_report", ""),
@@ -272,6 +282,10 @@ def _handle_post_request(handler: BaseHTTPRequestHandler, project: Path, token: 
                     "message": "当前预选文件里没有被勾选的 tag。",
                     "path": str(result.pending_markdown_path),
                 }
+        elif action == "/run-fulltext":
+            params = start_fulltext(project, _text_field(form, "doi"))
+        elif action == "/cancel-fulltext":
+            params = cancel_fulltext(project, _text_field(form, "run_id"))
         elif action == "/run-report":
             params = _start_report_action(project, form)
         elif action == "/run-deep-read":
@@ -305,6 +319,8 @@ def _handle_post_request(handler: BaseHTTPRequestHandler, project: Path, token: 
 
 def _redirect_fragment_for_action(action: str) -> str:
     mapping = {
+        "/run-fulltext": "diagnostics",
+        "/cancel-fulltext": "diagnostics",
         "/run-report": "weekly-report",
         "/run-deep-read": "deep-read",
         "/run-deep-read-folder": "deep-read",
@@ -352,26 +368,6 @@ def _latest_result_payload(project: Path, ui_state: dict, kind: str, token: str 
         "revision": result_file_revision(path_value),
         "html": render_latest_result_content(project, path_value, empty_text, ui_token=token),
     }
-
-
-def _guard_no_conflicting_ui_task(project: Path, action: str) -> None:
-    guarded_actions = {
-        "/run-report",
-        "/run-deep-read",
-        "/run-deep-read-folder",
-        "/manual-llm-create",
-        "/manual-llm-import",
-        "/manual-llm-import-upload",
-    }
-    if action not in guarded_actions:
-        return
-    active_task = active_config_ui_task(project)
-    if not active_task:
-        return
-    label = str(active_task.get("label", "任务") or "任务")
-    step = str(active_task.get("step", "") or "")
-    suffix = f"（当前步骤：{step}）" if step else ""
-    raise ValueError(f"当前已有{label}正在运行{suffix}，请等待当前任务结束后再启动新的任务。")
 
 
 def _serve_local_file(handler: BaseHTTPRequestHandler, project: Path, parsed) -> None:
@@ -460,14 +456,15 @@ def _save_from_form(project: Path, form: dict[str, list[str]]) -> None:
 
     runtime["features"]["weekly_report_enabled"] = True
 
-    analysis["provider"] = _text_field(form, "provider") or "codex_local"
+    analysis["provider"] = _text_field(form, "provider") or analysis.get("provider", "codex_local")
     if analysis["provider"] not in AUTOMATIC_ANALYSIS_PROVIDERS:
         choices = "、".join(AUTOMATIC_ANALYSIS_PROVIDERS)
         raise ValueError(f"provider 只支持：{choices}。人工中转请在“人工中转”页面执行。")
     analysis["article_summaries"]["reasoning_effort"] = _text_field(form, "article_summaries_reasoning_effort") or str(analysis["article_summaries"].get("reasoning_effort", "medium") or "medium")
     analysis["report"]["reasoning_effort"] = _text_field(form, "report_reasoning_effort") or str(analysis["report"].get("reasoning_effort", "medium") or "medium")
     analysis["deep_reads"]["reasoning_effort"] = _text_field(form, "deep_reads_reasoning_effort") or str(analysis["deep_reads"].get("reasoning_effort", "high") or "high")
-    analysis["codex_local"]["model"] = _text_field(form, "codex_model") or str(analysis["codex_local"].get("model", "") or "")
+    if "codex_model" in form:
+        analysis["codex_local"]["model"] = _text_field(form, "codex_model")
     analysis["codex_local"]["executable"] = _text_field(form, "codex_executable") or str(analysis["codex_local"].get("executable", "") or "")
     analysis["codex_local"]["sandbox"] = _text_field(form, "codex_sandbox") or str(analysis["codex_local"].get("sandbox", "read-only") or "read-only")
     analysis["codex_local"]["timeout_seconds"] = _optional_int_field(form, "codex_timeout_seconds", int(analysis["codex_local"].get("timeout_seconds", 300) or 300), minimum=30)
@@ -491,6 +488,7 @@ def _save_from_form(project: Path, form: dict[str, list[str]]) -> None:
     analysis["ollama_api"]["deep_read_num_predict"] = _optional_int_field(form, "ollama_deep_read_num_predict", int(analysis["ollama_api"].get("deep_read_num_predict", 8192) or 8192), minimum=0)
     analysis["ollama_api"]["deep_read_quality_mode"] = _checkbox_field(form, "ollama_deep_read_quality_mode")
     _save_ollama_keep_alive(analysis["ollama_api"], form)
+    validate_local_analysis(analysis)
 
     local_output_root = _text_field(form, "local_output_root")
     public_paths = {

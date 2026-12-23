@@ -22,7 +22,7 @@
 
 ## 你通常会调的设置
 
-- 切换 LLM 模式：修改 `provider` 为 `codex_local`、`openai_api`、`openrouter_api` 或 `ollama_api`；人工中转不在这里切换
+- 启用 `local_ollama_only` 时，单篇总结、深读和周报只能使用本机已安装的 Ollama 模型。无法核实本地模型时停止，不自动切换服务。
 - 切换模型：修改 `codex_local.model`、`openai_api.model`、`openrouter_api.model` 或 `ollama_api.model`
 - 调整 Codex 推理强度：修改 `article_summaries.reasoning_effort`、`report.reasoning_effort`、`deep_reads.reasoning_effort`
 - 配置 API key：优先使用环境变量；也可写入 `openai_api.api_key` 或 `openrouter_api.api_key`
@@ -90,6 +90,7 @@
 ```json
 {
   "provider": "ollama_api",
+  "local_ollama_only": true,
   "article_summaries": {
     "reasoning_effort": "medium"
   },
@@ -139,7 +140,7 @@
 ```
 
 说明：
-- `provider`：当前自动分析后端。常规设置只切 `codex_local`、`openai_api`、`openrouter_api`、`ollama_api`；底层配置仍兼容 `chatgpt_web_manual`。
+- `provider` 指定自动分析后端。启用 `local_ollama_only` 时固定为 `ollama_api`，只接受本机回环地址。未启用此限制的环境仍兼容其他后端及人工中转。
 - `article_summaries.reasoning_effort`：单篇总结使用 codex_local 时的推理强度
 - `report.reasoning_effort`：周报使用 codex_local 时的推理强度
 - `deep_reads.reasoning_effort`：深度解读使用 codex_local 时的推理强度

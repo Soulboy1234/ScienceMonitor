@@ -121,7 +121,7 @@ def execute_deep_read_action(
     try:
         result = run_deep_read(
             root=project,
-            storage=monitor.storage,
+            storage=monitor.storage, analysis_engine=monitor.analysis_engine,
             doi=str(params.get("doi", "") or ""),
             title=str(params.get("title", "") or ""),
             pdf_path=str(params.get("pdf_path", "") or ""),
@@ -169,7 +169,7 @@ def execute_deep_read_folder_action(
     try:
         result = run_deep_read_folder(
             root=project,
-            storage=monitor.storage,
+            storage=monitor.storage, analysis_engine=monitor.analysis_engine,
             folder_path=str(params.get("folder_path", "") or ""),
             recursive=bool(params.get("recursive", False)),
             runtime_override=runtime,

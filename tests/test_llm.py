@@ -185,15 +185,20 @@ class LLMTagNormalizationTest(unittest.TestCase):
 
 
 class LLMProviderResolutionTest(unittest.TestCase):
+    def setUp(self):
+        digest = mock.patch("sciencemonitor.task_model.installed_digest", return_value="offline")
+        digest.start()
+        self.addCleanup(digest.stop)
+
     def _prepare_root(self, tmpdir: str) -> pathlib.Path:
         root = pathlib.Path(tmpdir)
         (root / "config").mkdir()
         (root / "data").mkdir()
         (root / "log").mkdir()
-        (root / "config" / "analysis.json").write_text(
-            (ROOT / "config" / "analysis.json").read_text(encoding="utf-8"),
-            encoding="utf-8",
-        )
+        # This suite exercises the multi-provider adapters using mocked local transports.
+        settings = json.loads((ROOT / "config/defaults/analysis.json").read_text(encoding="utf-8"))
+        settings.update(provider="ollama_api", local_ollama_only=False)
+        (root / "config" / "analysis.json").write_text(json.dumps(settings), encoding="utf-8")
         (root / "config" / "focus_tags.json").write_text(
             (ROOT / "config" / "focus_tags.json").read_text(encoding="utf-8"),
             encoding="utf-8",
@@ -342,6 +347,7 @@ class LLMProviderResolutionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = self._prepare_root(tmpdir)
             engine = AnalysisEngine(root)
+            engine.provider = "codex_local"
             engine.config["codex_local"]["model"] = "gpt-5.4"
             observed: dict[str, object] = {}
 
@@ -430,7 +436,8 @@ class LLMProviderResolutionTest(unittest.TestCase):
             self.assertEqual(analysis.chinese_title, "磁暴期间电离层响应")
             self.assertIn("对象/电离层", analysis.tags)
             self.assertIn("事件/磁暴", analysis.tags)
-            self.assertEqual(analysis.supplement, "")
+            self.assertIn("需人工复核", analysis.supplement)
+            self.assertEqual(analysis.coverage["science_review"]["status"],"needs_review")
 
     def test_ollama_article_invalid_json_retries_without_dropping_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -523,11 +530,11 @@ class LLMProviderResolutionTest(unittest.TestCase):
                         ensure_ascii=False,
                     ).encode("utf-8")
 
-            def fake_urlopen(req, timeout):
-                observed["url"] = req.full_url
+            def fake_chat(url, payload, timeout, **kwargs):
+                observed["url"] = url
                 observed["timeout"] = timeout
-                observed["payload"] = json.loads(req.data.decode("utf-8"))
-                return FakeResponse()
+                observed["payload"] = payload
+                return json.loads(FakeResponse().read())
 
             schema = {
                 "name": "sample_schema",
@@ -538,7 +545,7 @@ class LLMProviderResolutionTest(unittest.TestCase):
                     "additionalProperties": False,
                 },
             }
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", side_effect=fake_urlopen):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", side_effect=fake_chat):
                 payload = engine._run_ollama_structured("prompt", schema, "sample")
 
             self.assertEqual(payload["body"], "ok")
@@ -592,9 +599,9 @@ class LLMProviderResolutionTest(unittest.TestCase):
                         ensure_ascii=False,
                     ).encode("utf-8")
 
-            def fake_urlopen(req, timeout):
-                observed_payloads.append(json.loads(req.data.decode("utf-8")))
-                return FakeResponse()
+            def fake_chat(url, payload, timeout, **kwargs):
+                observed_payloads.append(payload)
+                return json.loads(FakeResponse().read())
 
             schema = {
                 "name": "sample_schema",
@@ -605,7 +612,7 @@ class LLMProviderResolutionTest(unittest.TestCase):
                     "additionalProperties": False,
                 },
             }
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", side_effect=fake_urlopen):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", side_effect=fake_chat):
                 engine._run_ollama_structured("prompt", schema, "deep_read_sample")
                 engine._run_ollama_structured("prompt", schema, "article_sample")
 
@@ -773,8 +780,8 @@ class LLMProviderResolutionTest(unittest.TestCase):
             self.assertIn("证据边界：\n1. 边界一。", normalized["limitations"])
             self.assertIn("可复现内容：\n可复核逻辑链。", normalized["reproducibility"])
             self.assertIn("1. 如何验证？", normalized["follow_up_questions"])
-            self.assertIn("太阳风-磁层（S-M）发电机", normalized["why"])
-            self.assertIn("焦耳热", normalized["relation"])
+            self.assertIn("太阳-月球（S-M）发电机", normalized["why"])
+            self.assertIn("焦热", normalized["relation"])
             self.assertTrue(normalized["one_sentence_overview"].startswith("这篇文章通过"))
             self.assertNotIn('{"硬结论"', normalized["key_results"])
             self.assertNotIn("[", normalized["limitations"])
@@ -1208,7 +1215,8 @@ _open_questions": ["待验证问题"],
             self.assertIsNotNone(result)
             self.assertTrue(any(name.startswith("deep_read_revision_") for name in calls))
             self.assertIn("Ollama 修订阶段结构化输出无效", result.needs_manual_review)
-            self.assertIn("间接相关", result.relation_to_my_work)
+            self.assertIn("直接相关。可用于热层密度和卫星阻力。", result.relation_to_my_work)
+            self.assertIn("研究关联程度需对照原文确认", result.needs_manual_review)
 
     def test_codex_deep_read_does_not_use_ollama_quality_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1408,7 +1416,7 @@ _open_questions": ["待验证问题"],
                     "additionalProperties": False,
                 },
             }
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", return_value=FakeResponse()):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", return_value=json.loads(FakeResponse().read())):
                 payload = engine._run_ollama_structured("prompt", schema, "sample_fenced")
 
             self.assertEqual(payload["body"], "ok")
@@ -1451,7 +1459,7 @@ _open_questions": ["待验证问题"],
                     "additionalProperties": False,
                 },
             }
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", return_value=FakeResponse()):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", return_value=json.loads(FakeResponse().read())):
                 payload = engine._run_ollama_structured("prompt", schema, "deep_read_latex_escape")
 
             self.assertIn("\\epsilon", payload["body"])
@@ -1496,7 +1504,7 @@ _open_questions": ["待验证问题"],
                     "additionalProperties": False,
                 },
             }
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", return_value=FakeResponse()):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", return_value=json.loads(FakeResponse().read())):
                 payload = engine._run_ollama_structured("prompt", schema, "deep_read_evidence_v2_trailing_comma")
 
             self.assertEqual(payload["items"], ["one", "two"])
@@ -1545,7 +1553,7 @@ _open_questions": ["待验证问题"],
                     "additionalProperties": False,
                 },
             }
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", return_value=FakeResponse()):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", return_value=json.loads(FakeResponse().read())):
                 payload = engine._run_ollama_structured("prompt", schema, "deep_read_evidence_v2_bad_key_quote")
 
             self.assertEqual(payload["body"], "ok")
@@ -1620,7 +1628,7 @@ _open_questions": ["待验证问题"],
                         ensure_ascii=False,
                     ).encode("utf-8")
 
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", return_value=FakeResponse()):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", return_value=json.loads(FakeResponse().read())):
                 with self.assertRaises(AnalysisProviderInvalidOutput) as ctx:
                     engine._run_ollama_structured("prompt", schema, "article_invalid_json")
 
@@ -1672,7 +1680,7 @@ _open_questions": ["待验证问题"],
                         ensure_ascii=False,
                     ).encode("utf-8")
 
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", return_value=FakeResponse()):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", return_value=json.loads(FakeResponse().read())):
                 with self.assertRaises(AnalysisProviderInvalidOutput) as ctx:
                     engine._run_ollama_structured("prompt", schema, "deep_read_empty")
 
@@ -1730,7 +1738,7 @@ _open_questions": ["待验证问题"],
                         ensure_ascii=False,
                     ).encode("utf-8")
 
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", return_value=FakeResponse()):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", return_value=json.loads(FakeResponse().read())):
                 payload = engine._run_ollama_structured("prompt", engine._deep_read_schema(), "deep_read_alias")
 
             self.assertEqual(payload["chinese_title"], "极光亚暴作为一种电学放电现象")
@@ -1783,7 +1791,7 @@ _open_questions": ["待验证问题"],
                         ensure_ascii=False,
                     ).encode("utf-8")
 
-            with mock.patch("sciencemonitor.llm_api_support.request.urlopen", return_value=FakeResponse()):
+            with mock.patch("sciencemonitor.llm_api_support.local_chat", return_value=json.loads(FakeResponse().read())):
                 payload = engine._run_ollama_structured(
                     "prompt",
                     engine._deep_read_schema(),

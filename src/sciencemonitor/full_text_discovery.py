@@ -1,5 +1,6 @@
 """Discover open copies by DOI, or a strictly matched arXiv title."""
 import json
+import os
 import re
 from urllib.parse import quote, urlencode
 from xml.etree import ElementTree
@@ -12,6 +13,8 @@ def discovery_requests(doi: str, title: str) -> list[tuple[str, str]]:
             ('OpenAlex', 'https://api.openalex.org/works/https://doi.org/' + quote(doi, safe='/')),
             ('Semantic Scholar', 'https://api.semanticscholar.org/graph/v1/paper/DOI:' + quote(doi, safe='') + '?fields=externalIds,openAccessPdf'),
         ])
+        if email := os.getenv('SCIENCEMONITOR_UNPAYWALL_EMAIL', '').strip():
+            requests.insert(1, ('Unpaywall', 'https://api.unpaywall.org/v2/' + quote(doi, safe='/') + '?' + urlencode({'email': email})))
     words = re.findall(r'[a-zA-Z0-9]+', title)
     if len(words) >= 5:
         query = ' AND '.join('ti:'+word for word in words if len(word) > 2)
@@ -19,21 +22,34 @@ def discovery_requests(doi: str, title: str) -> list[tuple[str, str]]:
     return requests
 
 
-def discover_locations(raw: str, provider: str, doi: str, title: str) -> list[str]:
+def discover_locations(raw: str, provider: str, doi: str, title: str, *, versions=None) -> list[str]:
     if provider == 'arXiv':
         return _arxiv_locations(raw, title)
     payload = json.loads(raw)
-    if provider == 'OpenAlex':
+    if provider in ('OpenAlex', 'Unpaywall'):
         if str(payload.get('doi', '')).lower().removeprefix('https://doi.org/') != doi.lower():
             return []
-        locations = [payload.get('best_oa_location'), *payload.get('locations', [])]
-        return list(dict.fromkeys(str(loc.get('pdf_url') or loc.get('landing_page_url'))
-            for loc in locations if isinstance(loc, dict) and loc.get('is_oa', True)
-            and (loc.get('pdf_url') or loc.get('landing_page_url'))))
+        locations = [payload.get('best_oa_location'), *(payload.get('locations') or payload.get('oa_locations') or [])]
+        urls = []
+        for loc in locations:
+            if not isinstance(loc, dict) or not loc.get('is_oa', True):
+                continue
+            url = (loc.get('pdf_url') or loc.get('url_for_pdf') or loc.get('landing_page_url')
+                   or loc.get('url_for_landing_page') or loc.get('url'))
+            if isinstance(url, str) and url and url not in urls:
+                urls.append(url)
+                if versions is not None:
+                    kind = {'acceptedVersion': 'accepted_manuscript', 'publishedVersion': 'published',
+                            'submittedVersion': 'preprint'}.get(loc.get('version'))
+                    if kind:
+                        versions[url] = kind
+        return urls
     actual = str((payload.get('externalIds') or {}).get('DOI', ''))
     if actual.lower() != doi.lower():
         return []
-    return [str((payload.get('openAccessPdf') or {}).get('url', ''))]
+    location = payload.get('openAccessPdf') or {}
+    url = location.get('url')
+    return [url] if isinstance(url, str) and url and location.get('status') != 'CLOSED' else []
 
 
 def _arxiv_locations(raw: str, title: str) -> list[str]:

@@ -7,6 +7,14 @@ Space Physics 文献监测、单篇总结、深度解读与周报生成工具。
 - 输出目录：Obsidian 使用的周报、单篇总结、深读、索引、个人工作区
 - 当前公开默认输出位置：`out/`。如需在本机接入私人 Obsidian vault，请复制 [config/local.paths.example.json](config/local.paths.example.json) 为 `config/local.paths.json` 并修改其中的 `output_root`；该本地文件不会上传 GitHub。
 
+## v3.0.0 开发基线
+
+从 `main` 开始后续开发。运行 `./scripts/run_science_monitor.sh --version` 核对版本，升级后请重启操作面板。
+
+默认启用 `local_ollama_only`。单篇总结、周报与深读只使用本机已安装的 Ollama 模型。超过 1,000 字符并能提取事实的全文使用 V10 逐项写作和原文核查。仍需人工核实待复核内容。
+
+公开仓库提供运行程序、模板及配套测试。本机试验资料和私人输出单独保存。正式发布仍需独立科学复核及真实固定案例验收。
+
 ## 文件操作边界
 
 - 项目源码、配置、测试、日志和数据目录都在当前仓库内管理。

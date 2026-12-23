@@ -1,5 +1,5 @@
 (function () {
-  const validViews = ["overview", "weekly-report", "deep-read", "manual-llm", "settings"];
+  const validViews = ["overview", "weekly-report", "deep-read", "manual-llm", "diagnostics", "settings"];
   const links = Array.from(document.querySelectorAll("[data-nav-target]"));
   const views = Array.from(document.querySelectorAll("[data-view]"));
   const titleEl = document.querySelector("[data-current-title]");
@@ -16,15 +16,26 @@
   const latestResultBodies = Array.from(document.querySelectorAll("[data-latest-result-body]"));
   const uiToken = (document.querySelector('meta[name="sciencemonitor-ui-token"]') || {}).content || "";
   let pollTimer = null;
+  let diagnostics = null;
+  let loadingDiagnostics = false;
+  const searchPapers = document.querySelector("[data-paper-search]");
+  const failuresOnly = document.querySelector("[data-failed-only]");
+  const paperCount = document.querySelector("[data-paper-count]");
+  const cancelRecovery = document.querySelector("[data-cancel-fulltext]");
+  searchPapers.addEventListener("input", renderDiagnostics);
+  failuresOnly.addEventListener("change", renderDiagnostics);
+  document.querySelector("[data-refresh-diagnostics]").addEventListener("click", loadDiagnostics);
   const meta = {
     "overview": { title: "总览" },
     "weekly-report": { title: "周报" },
     "deep-read": { title: "深度解读" },
     "manual-llm": { title: "人工中转" },
+    "diagnostics": { title: "论文诊断" },
     "settings": { title: "设置" }
   };
   function activate(viewId) {
     const current = validViews.includes(viewId) ? viewId : "overview";
+    if (current === "diagnostics") loadDiagnostics();
     views.forEach((view) => view.classList.toggle("active", view.dataset.view === current));
     links.forEach((link) => link.classList.toggle("active", link.dataset.navTarget === current));
     if (titleEl && meta[current]) titleEl.textContent = meta[current].title;
@@ -126,6 +137,112 @@
     if (!uiToken) return path;
     const separator = path.includes("?") ? "&" : "?";
     return `${path}${separator}token=${encodeURIComponent(uiToken)}`;
+  }
+
+  async function loadDiagnostics() {
+    if (loadingDiagnostics) return;
+    loadingDiagnostics = true;
+    paperCount.textContent = "正在读取本地记录…";
+    try {
+      const response = await window.fetch(withToken("/paper-diagnostics"), { cache: "no-store" });
+      if (!response.ok) throw new Error("diagnostics unavailable");
+      diagnostics = await response.json();
+      renderDiagnostics();
+    } catch (_error) {
+      paperCount.textContent = "读取失败，请刷新后重试。";
+    } finally {
+      loadingDiagnostics = false;
+    }
+  }
+
+  function addDiagnostic(list, heading, lines) {
+    const row = document.createElement("div");
+    row.className = "info-line";
+    const title = document.createElement("strong");
+    title.textContent = heading;
+    row.append(title);
+    for (const line of lines.filter(Boolean)) {
+      const field = document.createElement("span");
+      field.textContent = line;
+      row.append(field);
+    }
+    list.append(row);
+    return row;
+  }
+
+  function renderDiagnostics() {
+    if (!diagnostics) return;
+    const { papers, preferences, candidates, skipped } = diagnostics;
+    const query = searchPapers.value.trim().toLowerCase();
+    const matches = (...values) => values.join(" ").toLowerCase().includes(query);
+    const rows = document.querySelector("[data-papers]");
+    rows.replaceChildren();
+    for (const { doi, source, analysis, deep_read, failed } of papers) {
+      if ((failuresOnly.checked && !failed) || !matches(doi, source?.title)) continue;
+      const lines = [source?.title];
+      if (source) {
+        const retry = source.retry ? " · 可重试时间 " + new Date(source.retry * 1000).toLocaleString() : "";
+        lines.push("最近补取 · " + (source.reason || source.status || "未知") + retry,
+          source.services.join(" / "), source.elapsed_ms != null && "补取耗时 " + source.elapsed_ms + " ms");
+      }
+      const row = addDiagnostic(rows, (failed ? "待处理 · " : "") + doi, lines);
+      for (const [stage, entry] of [["总结或历史分析", analysis], ["深读", deep_read]]) {
+        if (!entry) continue;
+        const science = { quotes_located: "已定位引文", conflict: "事实冲突", needs_review: "待复核" };
+        const history = addDiagnostic(row, [stage, entry.coverage || "未知", entry.model,
+          science[entry.science] || "缺少科学核对记录", entry.failure_kind].filter(Boolean).join(" · "), [
+          entry.chunks && "分块 " + entry.chunks + " · 缓存命中 " + entry.cached,
+          entry.failed_chunks.length && "失败分块 " + entry.failed_chunks.join(" / ")]);
+        if (!entry.locations.length) continue;
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "查看 " + entry.locations.length + " 条原文定位";
+        details.append(summary);
+        addDiagnostic(details, "正文 SHA-256", [entry.source_hash, "位置按正文字符计算，从 0 开始，不含结束位置。请逐条核实结论是否得到引文支持。"]);
+        for (const item of entry.locations) {
+          addDiagnostic(details, "引文 " + item.index + " · [" + item.start + ", " + item.end + ")",
+            [item.chunks.join(" / "), item.article_case_adjusted && "引文首个冠词大小写有差异，下方展示原文",
+             item.quote || "历史记录仅保存位置"]);
+        }
+        history.append(details);
+      }
+      if (doi.startsWith("10.") && source?.status === "unavailable") {
+        const choose = document.createElement("button");
+        choose.className = "button-soft";
+        choose.textContent = "填入此 DOI";
+        choose.onclick = () => {
+          const field = document.querySelector("#recovery-doi");
+          field.value = doi;
+          field.focus();
+        };
+        row.append(choose);
+      }
+    }
+    paperCount.textContent = "当前筛选 " + rows.childElementCount + " / " + papers.length + " 篇" +
+      (skipped ? " · 跳过无效记录 " + skipped + " 条" : "");
+    if (!rows.childElementCount) rows.textContent = "没有符合条件的诊断记录。";
+    const evidence = document.querySelector("[data-candidates]");
+    evidence.replaceChildren();
+    for (const item of candidates) {
+      if (matches(item.doi, item.tag)) addDiagnostic(evidence, item.tag, [item.doi,
+        item.matched ? "词面命中，需确认语境" : "未命中原词，以下为参考上下文", item.evidence]);
+    }
+    if (!evidence.childElementCount) evidence.textContent = "没有符合条件的候选记录。";
+    const focus = document.querySelector("[data-preferences]");
+    focus.replaceChildren();
+    addDiagnostic(focus, "研究重点", preferences.research_focus);
+    addDiagnostic(focus, "优先关注", preferences.priority_alerts);
+    addDiagnostic(focus, "推荐信号", preferences.priority_article_signals);
+  }
+
+  function renderRecovery(job) {
+    const labels = { running: "正在补取", completed: "全文可用", failed: "补取失败", cancelled: "已取消" };
+    const wasRunning = !cancelRecovery.hidden;
+    cancelRecovery.hidden = job.status !== "running" || !!job.stopping;
+    cancelRecovery.elements.run_id.value = job.run_id || "";
+    const state = job.stopping && job.status === "running" ? "正在取消" : labels[job.status];
+    document.querySelector("[data-fulltext-status]").textContent = state ? state + " · " + job.message : "";
+    if (wasRunning && job.status !== "running" && window.location.hash === "#diagnostics") loadDiagnostics();
   }
 
   function statusMetric(label, value, help) {
@@ -415,6 +532,7 @@
   function bindTaskSubmitFeedback() {
     const labels = {
       "weekly-report": "周报任务",
+      "fulltext": "全文补取",
       "deep-read": "深度解读",
       "deep-read-folder": "批量深度解读",
       "manual-create": "人工中转请求",
@@ -500,6 +618,7 @@
       const deepReadJob = payload.deep_read_job || {};
       const activeTask = payload.active_task || {};
       renderActiveTask(activeTask, payload.manual_pending || 0);
+      renderRecovery(payload.fulltext_job || {});
       updateTaskButtons(activeTask);
       renderWeeklyReportStatus(reportJob);
       renderDeepReadStatus(deepReadJob);

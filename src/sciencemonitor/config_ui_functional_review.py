@@ -120,6 +120,20 @@ def _run_functional_browser_session(project: Path, sync_playwright) -> dict[str,
             page.locator('.nav-link[data-nav-target="deep-read"]').click()
             page.wait_for_timeout(120)
             deep_read = _snapshot_ui_state(page)
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.fetch = (url, ...args) => !url.startsWith("/paper-diagnostics") ? original(url, ...args) :
+                    Promise.resolve(new Response(JSON.stringify({
+                        papers: [{doi: "10.1234/test", failed: true, source: {status: "unavailable", services: []}}],
+                        candidates: [{tag: "Test", evidence: "<b>sample</b>", matched: true}],
+                        preferences: {research_focus: ["test"], priority_alerts: [], priority_article_signals: []}
+                    })));
+            }""")
+            page.locator('.nav-link[data-nav-target="diagnostics"]').click()
+            page.locator('[data-papers] button').click(timeout=3000)
+            if (page.locator("#recovery-doi").input_value() != "10.1234/test"
+                    or "<b>sample</b>" not in page.locator("[data-candidates]").inner_text()):
+                raise RuntimeError("论文诊断中的来源选择或候选原文展示失败。")
             page.locator('.nav-link[data-nav-target="settings"]').click()
             page.wait_for_timeout(120)
             settings = _snapshot_ui_state(page)

@@ -21,9 +21,23 @@ class CrossrefClient:
         until_date: date,
         max_rows: int = 20,
     ) -> list[Paper]:
-        params = self._build_query_params(source, since_date, until_date, max_rows)
-        payload = self.http.get_json(self.API_URL, params=params)
-        items = payload.get("message", {}).get("items", [])
+        if not 1 <= max_rows <= 10000:
+            raise ValueError("每个来源的抓取上限须在 1–10000 之间。")
+        self.page_count, self.limit_reached = 0, False
+        items = []
+        while len(items) < max_rows:
+            count = min(100, max_rows - len(items))
+            params = self._build_query_params(source, since_date, until_date, count)
+            if items:
+                params['offset'] = str(len(items))
+            message = self.http.get_json(self.API_URL, params=params).get("message", {})
+            page = message.get("items", [])
+            self.page_count += 1
+            items.extend(page[:count])
+            total = message.get('total-results')
+            if len(page) < count or (total is not None and len(items) >= total):
+                break
+        self.limit_reached = len(items) == max_rows and (total is None or total > max_rows)
         return self._parse_items(source, items)
 
     def lookup_work_by_doi(self, doi: str) -> dict | None:

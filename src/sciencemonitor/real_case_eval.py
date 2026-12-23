@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -34,6 +35,15 @@ class RealCaseEvalResult:
     deep_read_pdf_path: Path | None
     metadata_path: Path | None
     message: str
+    science_status: str = "unknown"
+
+
+def _failed_case(case, kind, message):
+    return RealCaseEvalResult(
+        case_id=case["id"], title=str(case.get("title") or ""), passed=False,
+        source_kind=kind, abstract_only=False, summary_path=None, report_path=None,
+        deep_read_path=None, deep_read_pdf_path=None, metadata_path=None, message=message,
+    )
 
 
 def real_case_eval_root(root: Path | None = None) -> Path:
@@ -56,6 +66,17 @@ def load_real_cases(root: Path | None = None) -> list[dict]:
     return payload.get("cases", []) if isinstance(payload, dict) else []
 
 
+def select_real_cases(project, case_ids, limit):
+    cases = load_real_cases(project)
+    names = [case.get("id") for case in cases]
+    if (not names or not all(isinstance(i, str) and re.fullmatch(r"[\w-]+", i) for i in names)
+            or len(set(names)) != len(names) or limit < 0):
+        raise ValueError("真实案例清单为空、编号无效或重复，或 limit 为负数。")
+    if case_ids is not None and (not case_ids or case_ids - set(names)):
+        raise ValueError(f"真实案例编号为空或未知 {sorted(case_ids - set(names))}")
+    return [c for c in cases if case_ids is None or c["id"] in case_ids][:limit or None]
+
+
 def run_real_case_eval(
     root: Path | None = None,
     *,
@@ -65,11 +86,7 @@ def run_real_case_eval(
     include_deep_read: bool = False,
 ) -> list[RealCaseEvalResult]:
     project = root or project_root()
-    cases = load_real_cases(project)
-    selected = [case for case in cases if not case_ids or case.get("id") in case_ids]
-    if limit > 0:
-        selected = selected[:limit]
-
+    selected = select_real_cases(project, case_ids, limit)
     log_root = real_case_eval_log_root(project)
     log_root.mkdir(parents=True, exist_ok=True)
     template_path = config_templates_root(project) / "article_summary_template.md"
@@ -84,6 +101,8 @@ def run_real_case_eval(
                 case_id = str(case.get("id", "") or "")
                 case_title = str(case.get("title", "") or "")
                 case_log_root = log_root / case_id
+                if case_log_root.is_symlink():
+                    raise ValueError("案例输出不能是符号链接")
                 if case_log_root.exists():
                     shutil.rmtree(case_log_root)
                 case_log_root.mkdir(parents=True, exist_ok=True)
@@ -101,39 +120,10 @@ def run_real_case_eval(
                         require_analysis=True,
                     )
                 except Exception as exc:
-                    results.append(
-                        RealCaseEvalResult(
-                            case_id=case_id,
-                            title=case_title,
-                            passed=False,
-                            source_kind="error",
-                            abstract_only=False,
-                            summary_path=None,
-                            report_path=None,
-                            deep_read_path=None,
-                            deep_read_pdf_path=None,
-                            metadata_path=None,
-                            message=f"{type(exc).__name__}: {exc}",
-                        )
-                    )
+                    results.append(_failed_case(case, "error", f"{type(exc).__name__}: {exc}"))
                     continue
-
                 if not summary_results:
-                    results.append(
-                        RealCaseEvalResult(
-                            case_id=case_id,
-                            title=case_title,
-                            passed=False,
-                            source_kind="missing",
-                            abstract_only=False,
-                            summary_path=None,
-                            report_path=None,
-                            deep_read_path=None,
-                            deep_read_pdf_path=None,
-                            metadata_path=None,
-                            message="未生成单篇总结。",
-                        )
-                    )
+                    results.append(_failed_case(case, "missing", "未生成单篇总结。"))
                     continue
 
                 summary = summary_results[0]
@@ -170,7 +160,7 @@ def run_real_case_eval(
                         output_dir_override=case_log_root / "deep_reads",
                         pdf_dir_override=case_log_root / "deep_reads_pdf",
                         sync_library=False,
-                        related_summary_override=summary.output_path,
+                        related_summary_override=summary.output_path, analysis_engine=analysis_engine,
                     )
                     deep_read_success = deep_read_result.success
                     deep_read_path = deep_read_result.output_path
@@ -190,6 +180,8 @@ def run_real_case_eval(
                             "published_date": summary.row["published_date"],
                             "summary_source_kind": source_kind,
                             "summary_tags": summary.tags,
+                            "science_status": summary.science_status,
+                            "analysis_coverage": summary.analysis_coverage,
                             "abstract_only": abstract_only,
                             "source_text_cache_path": str(row_value(summary.row, "source_text_cache_path", "") or ""),
                             "provider": analysis_engine.provider,
@@ -214,7 +206,8 @@ def run_real_case_eval(
                 )
 
                 abstract_text = clean_abstract_text(str(row_value(summary.row, "abstract", "") or ""))
-                passed = source_kind != "missing" and bool(abstract_text) and deep_read_success
+                passed = (source_kind not in {"missing", "error", "unknown", ""} and bool(abstract_text)
+                          and deep_read_success and summary.output_path.is_file())
                 if abstract_only:
                     message = "未获得全文，已退回摘要生成单篇总结和周报。" if include_report else "未获得全文，已退回摘要生成单篇总结。"
                 elif source_kind in {"html_full_text", "local_pdf_full_text"}:
@@ -239,6 +232,7 @@ def run_real_case_eval(
                         deep_read_pdf_path=deep_read_pdf_path,
                         metadata_path=metadata_path,
                         message=message,
+                        science_status=summary.science_status,
                     )
                 )
     finally:
@@ -255,6 +249,7 @@ def run_real_case_fixture_eval(
     include_deep_read: bool = False,
     update: bool = False,
 ) -> tuple[list[RealCaseEvalResult], list[RealCaseFixtureCheckResult]]:
+    expected = [c["id"] for c in select_real_cases(root or project_root(), case_ids, limit)]
     results = run_real_case_eval(
         root=root,
         case_ids=case_ids,
@@ -263,11 +258,13 @@ def run_real_case_fixture_eval(
         include_deep_read=include_deep_read,
     )
     project = root or project_root()
+    if sorted(r.case_id for r in results) != sorted(expected):
+        raise ValueError("真实案例运行清单与请求不一致。")
     checks = compare_real_case_fixtures(
         results,
         fixture_root=real_case_fixture_root(project),
         log_root=real_case_eval_log_root(project),
-        update=update,
+        update=update, include_report=include_report, include_deep_read=include_deep_read,
     )
     return results, checks
 

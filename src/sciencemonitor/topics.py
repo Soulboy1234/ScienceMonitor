@@ -5,6 +5,7 @@ import re
 
 from .models import Paper, SourceConfig, TopicProfile
 from .utils import normalize_text
+from .tag_evidence import tag_evidence_text
 from .monitor_scope import ScopeDecision, monitor_scope_decision
 
 AUXILIARY_TOPIC_IDS = {"methods_models"}
@@ -37,7 +38,7 @@ class TopicClassifier:
         self.topics = topics
 
     def classify(self, paper: Paper, source: SourceConfig) -> ClassificationResult:
-        haystack = normalize_text(" ".join([paper.title, paper.abstract]))
+        haystack = normalize_text(tag_evidence_text("\n".join([paper.title, paper.abstract])))
         matched_topics: list[str] = []
         topic_labels: list[str] = []
         matched_keywords: list[str] = []
@@ -99,6 +100,10 @@ class TopicClassifier:
 
     def _keyword_matches(self, haystack: str, keyword: str) -> bool:
         normalized = normalize_text(keyword)
+        if normalized == "imf" and re.search(r"initial mass function|international monetary fund", haystack):
+            return False
+        if normalized == "tec" and re.search(r"thermoelectric cooler|thermal expansion coefficient", haystack):
+            return False
         if not normalized:
             return False
         if re.search(r"[\u4e00-\u9fff]", normalized):

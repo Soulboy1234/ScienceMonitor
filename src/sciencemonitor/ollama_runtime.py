@@ -3,17 +3,15 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from functools import wraps
-import json
 import logging
-from urllib import request
 
-from .llm_api_support import resolve_base_url
+from .local_ollama import chat
 from .utils import int_value
 
 
 @contextmanager
 def ollama_batch(engine):
-    settings = engine.config.get("ollama_api", {})
+    settings = dict(engine.config.get("ollama_api", {}))
     enabled = engine.provider == "ollama_api" and settings.get("keep_alive") in (0, "0") and settings.get("batch_keep_alive", "5m") not in (0, "0", "")
     if not enabled:
         yield
@@ -28,6 +26,8 @@ def ollama_batch(engine):
         engine._ollama_batch_depth = depth
         if depth == 0 and engine._ollama_batch_used and settings.get("keep_alive") in (0, "0"):
             try:
+                if digest := getattr(engine, "_model_digest", ""):
+                    settings = {**settings, "model_digest": digest}
                 release_model(settings)
             except Exception as exc:
                 # The finite batch TTL still expires; cleanup must not hide the task result.
@@ -35,11 +35,8 @@ def ollama_batch(engine):
 
 
 def release_model(settings: dict) -> None:
-    url = resolve_base_url(settings, default_url="http://127.0.0.1:11434/api/chat", provider_name="ollama_api")
     payload = {"model": settings.get("model", "gemma4:26b"), "messages": [], "stream": False, "keep_alive": 0}
-    req = request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}, method="POST")
-    with request.urlopen(req, timeout=10) as response:
-        response.read()
+    chat(settings.get("base_url"), payload, 10, expected_digest=settings.get("model_digest", ""))
 
 
 def with_analysis_batch(method):
@@ -52,6 +49,7 @@ def with_analysis_batch(method):
 
 def ollama_request_settings(engine, name: str) -> dict:
     settings = dict(engine.config.get("ollama_api", {}) or {})
+    settings["model_digest"] = getattr(engine, "_model_digest", "")
     settings["think"] = False
     if getattr(engine, "_ollama_batch_depth", 0):
         settings["keep_alive"] = settings.get("batch_keep_alive", "5m")

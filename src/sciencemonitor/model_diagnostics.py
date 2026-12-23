@@ -7,6 +7,7 @@ from .analysis_capacity import envelope_size
 from .config import logs_root
 from .run_events import active_run, timestamp
 from .token_monitor import record_api_usage
+from .task_model import identity, pin
 
 
 def record_response(engine, settings, prompt, schema, name, *, usage=None, metadata=None, status='success', error=''):
@@ -18,6 +19,7 @@ def record_response(engine, settings, prompt, schema, name, *, usage=None, metad
                 prompt_characters=len(prompt),prompt_hash=hashlib.sha256(prompt.encode()).hexdigest(),
                 budget=envelope_size(settings,prompt,schema),usage=usage if known else None,usage_state='known' if known else 'unknown',
                 response_metadata=metadata,status=status,error=error)
+    record.update(identity(engine), reported_model=metadata.get("model") or "")
     run=active_run()
     if run:record['run_id']=run.run_id
     path=logs_root(engine.root)/'model_diagnostics'/'responses.jsonl'
@@ -25,10 +27,13 @@ def record_response(engine, settings, prompt, schema, name, *, usage=None, metad
     with path.open('a') as stream:stream.write(json.dumps(record,ensure_ascii=False)+'\n')
 
 
-def api_call(engine, settings, prompt, schema, name, call):
+def api_call(engine, provider, settings, prompt, schema, name, call):
     started=time.monotonic_ns()
     try:
+        pin(engine, provider, settings=settings)
         result=call()
+        if digest := getattr(result, "metadata", {}).get("model_digest"):
+            engine._model_digest = digest
     except Exception as exc:
         meta={**getattr(exc,'metadata',{}),'request_duration_ns':time.monotonic_ns()-started}
         record_response(engine,settings,prompt,schema,name,usage=getattr(exc,'usage',None),metadata=meta,status='failed',error=type(exc).__name__)

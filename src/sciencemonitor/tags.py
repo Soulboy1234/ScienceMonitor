@@ -1,24 +1,27 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 from .config import load_focus_tags, project_root
+from .tag_evidence import tag_evidence_text
 
 
 INVALID_OUTPUT_SNIPPETS = ("oops", "todo", "tbd", "placeholder")
 TAG_TEXT_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9/+\-_.&]+")
-DEFAULT_CATEGORY_PREFIXES = {
-    "仪器": "instrument_data",
-    "指数": "index_control",
-    "模型": "model_method",
-    "建模": "model_method",
-    "特征": "result_feature",
-    "应用": "application_impact",
-    "状态": "status",
-}
+
+
+@lru_cache(maxsize=2)
+def tag_rules(kind: str) -> dict:
+    """Built-in matching rules. Formal labels and user aliases stay in config."""
+    path = Path(__file__).with_name("tag_rules") / f"{kind}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+DEFAULT_CATEGORY_PREFIXES = tag_rules("governance")["DEFAULT_CATEGORY_PREFIXES"]
 
 
 @dataclass(frozen=True)
@@ -151,6 +154,11 @@ class TagTaxonomy:
         for pattern in self.drop_patterns:
             if re.search(pattern, cleaned, flags=re.IGNORECASE):
                 return None
+        if cleaned in self.preferred_labels:
+            return "对象/极区/极光" if cleaned == "对象/极区/极光/流光" else cleaned
+        alias = tag_rules("governance")["EXISTING_OUTPUT_TAG_ALIAS_MAP"].get(cleaned, [])
+        if len(alias) == 1 and alias[0] in self.preferred_labels:
+            return alias[0]
         for pattern, label in self.normalization_rules:
             if re.search(pattern, cleaned, flags=re.IGNORECASE):
                 if label == "对象/极区/极光/流光":
@@ -170,6 +178,7 @@ class TagTaxonomy:
         extra_text: str = "",
         max_tags: int | None = None,
     ) -> list[str]:
+        title_text, body_text, extra_text = map(tag_evidence_text, (title_text, body_text, extra_text))
         title_haystack = normalize_haystack_text(title_text)
         full_haystack = normalize_haystack_text(" ".join(part for part in [title_text, body_text, extra_text] if part))
         matched: list[str] = []

@@ -58,14 +58,14 @@ def _harness_report(passed: bool) -> HarnessCheckReport:
         config_ui_visual_review_report=ConfigUIVisualReviewReport(passed=True, issues=[], artifacts=[]),
         golden_results=[
             GoldenEvalCaseResult(
-                name="article_summary",
+                name=name,
                 fixture_path=ROOT / "fixture.md",
                 actual_path=ROOT / "actual.md",
                 passed=passed,
                 updated=False,
                 diff_path=None,
                 message="ok",
-            )
+            ) for name in ("article_summary", "daily_report", "deep_read")
         ],
         real_eval_results=[],
         real_fixture_results=[],

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -216,6 +218,23 @@ def _audit_overview_doc(
     )
 
 
+def _calls_audit(text):
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return False
+    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+               and node.func.id == "run_harness_audit" for node in ast.walk(tree))
+
+
+def _ci_entry(text):
+    """Recognize the project's direct CI step, never comments or a swallowed exit code."""
+    command = r"\./scripts/run_science_monitor\.sh harness-check(?: --profile default)?"
+    if re.search(r"(?m)^\s*(?:-\s*)?(?:if|continue-on-error)\s*:", text):
+        return False
+    return bool(re.search(r"(?m)^[ \t]+(?:- )?run:[ \t]+" + command + r"[ \t]*(?:#.*)?$", text))
+
+
 def _audit_execution_chain(
     context: _HarnessAuditContext,
     checks: dict[str, bool],
@@ -238,7 +257,7 @@ def _audit_execution_chain(
         checks,
         findings,
         name="harness_includes_audit",
-        passed="run_harness_audit" in context.harness_text and "harness_audit" in context.harness_text,
+        passed=_calls_audit(context.harness_text),
         severity="warning",
         area="Harness Gate",
         message="harness-check 尚未纳入 harness 自监督结果。",
@@ -248,7 +267,7 @@ def _audit_execution_chain(
         checks,
         findings,
         name="ci_runs_harness_check",
-        passed="./scripts/run_science_monitor.sh harness-check" in context.ci_text,
+        passed=_ci_entry(context.ci_text),
         severity="warning",
         area="CI",
         message="CI 没有运行 harness-check。",

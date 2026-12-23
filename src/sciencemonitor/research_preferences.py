@@ -216,71 +216,16 @@ def _normalize_string_list(value: object) -> list[str]:
 
 
 def _derive_theme_keywords(lines: list[str]) -> dict[str, list[str]]:
-    full_text = "\n".join(lines)
-    defaults: dict[str, list[str]] = {
-        "热层密度": [
-            "热层密度",
-            "thermospheric mass density",
-            "thermospheric density",
-            "neutral density",
-            "tmd",
-            "drag environment",
-            "thermospheric forcing",
-        ],
-        "卫星影响": [
-            "卫星",
-            "satellite",
-            "leo",
-            "drag",
-            "satellite drag",
-            "orbit decay",
-            "orbital decay",
-            "轨道衰减",
-            "轨道环境",
-            "星座",
-            "constellation",
-        ],
-        "应用影响": [
-            "生产生活",
-            "societal impact",
-            "operational impact",
-            "infrastructure impact",
-            "任务安全",
-            "风险评估",
-            "response",
-            "通信",
-            "导航",
-            "电网",
-        ],
-        "热层风": [
-            "热层风",
-            "thermospheric wind",
-            "neutral wind",
-        ],
-        "业务化与预报": [
-            "预报",
-            "forecast",
-            "forecasting",
-            "nowcast",
-            "业务化",
-            "operational",
-            "risk",
-        ],
-        "行星际驱动": [
-            "行星际",
-            "interplanetary",
-            "solar wind",
-            "imf",
-            "imf by",
-            "上游",
-        ],
+    text = "\n".join(lines).lower()
+    defaults = {
+        "热层密度": ["热层密度", "thermospheric mass density", "thermospheric density", "neutral density",
+                     "tmd", "drag environment", "thermospheric forcing"],
+        "卫星影响": ["卫星", "satellite", "leo", "drag", "satellite drag", "orbit decay", "orbital decay",
+                     "轨道衰减", "轨道环境", "星座", "constellation"],
+        "应用影响": ["生产生活", "societal impact", "operational impact", "infrastructure impact",
+                     "任务安全", "风险评估", "response", "通信", "导航", "电网"],
+        "热层风": ["热层风", "thermospheric wind", "neutral wind"],
+        "业务化与预报": ["预报", "forecast", "forecasting", "nowcast", "业务化", "operational", "risk"],
+        "行星际驱动": ["行星际", "interplanetary", "solar wind", "imf", "imf by", "上游"],
     }
-
-    theme_keywords: dict[str, list[str]] = {}
-    for theme, keywords in defaults.items():
-        if any(keyword.lower() in full_text.lower() for keyword in keywords):
-            theme_keywords[theme] = keywords
-
-    if not theme_keywords:
-        theme_keywords = defaults
-    return theme_keywords
+    return {theme: words for theme, words in defaults.items() if any(w.lower() in text for w in words)} or defaults

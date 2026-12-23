@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .config import can_delete_output_path, obsidian_target as configured_obsidian_target
+from .utils import canonical_doi
 
 if TYPE_CHECKING:
     from .models import ArticleSummaryResult
@@ -31,7 +32,9 @@ ARTICLE_SUMMARY_TEMPLATE_REQUIRED_VARS = {
     "timestamp_time",
 }
 
-DOI_URL_RE = re.compile(r"https://doi\.org/([^\s_]+)", re.IGNORECASE)
+DOI_URL_RE = re.compile(r"(?:https?://(?:dx\.)?doi\.org/|doi:\s*)(10\.\d+/\S+)$", re.I)
+RESOURCE_DOI_RE = re.compile(r"^-\s+\[DOI\]\(\s*<?([^\s<>]+?)>?\s*\)(?:\s|$)", re.I)
+IDENTITY_RE = re.compile(r"^<!-- sciencemonitor-identity:(fp:[0-9a-f]{64}) -->\r?\n")
 HASH_TAG_RE = re.compile(r"(?<!\w)#([^\s#]+)")
 RELATED_REPORTS_HEADER = "- 「关联报告」"
 OBSIDIAN_SAFE_TAG_CHAR_MAP = {
@@ -54,18 +57,25 @@ def obsidian_link(path: Path, label: str, root: Path | None = None) -> str:
 def sync_summary_report_links(
     summaries: list["ArticleSummaryResult"],
     report_path: Path,
-    root: Path | None = None,
+    root: Path | None = None, *, changes=None,
 ) -> None:
+    from .output_guard import publish, snapshot
+    staged = changes if changes is not None else {}
     report_label = report_path.stem if report_path.stem.endswith("周报") else f"{report_path.stem} 周报"
     report_link = obsidian_link(report_path, report_label, root=root)
     for summary in summaries:
         path = summary.output_path
         if not path.exists():
             continue
-        original = path.read_text(encoding="utf-8")
+        prior = snapshot(path)
+        original = prior.decode().replace("\r\n","\n")
         updated = upsert_related_reports_section(original, [report_link])
         if updated != original:
-            path.write_text(updated, encoding="utf-8")
+            if b"\r\n" in prior:
+                updated = updated.replace("\n","\r\n")
+            staged[path] = (prior, updated.encode())
+    if staged and changes is None:
+        publish(root, staged)
 
 
 def upsert_related_reports_section(markdown: str, report_links: list[str]) -> str:
@@ -74,6 +84,8 @@ def upsert_related_reports_section(markdown: str, report_links: list[str]) -> st
         return markdown
 
     existing_links = extract_related_report_links(markdown)
+    if set(normalized).issubset(existing_links):
+        return markdown
     all_links = dedupe(existing_links + normalized)
     block_lines = [RELATED_REPORTS_HEADER, build_numbered_block(all_links)]
     block = "\n".join(block_lines)
@@ -81,8 +93,13 @@ def upsert_related_reports_section(markdown: str, report_links: list[str]) -> st
     pattern = re.compile(
         r"(?m)^- 「关联报告」\n(?:\t\d+\.[ \t]+[^\n]*(?:\n|$))*"
     )
-    if pattern.search(markdown):
-        return pattern.sub(block+"\n", markdown, count=1)
+    if current := pattern.search(markdown):
+        annotations = [re.sub(r"^\t\d+\.\s+", "", line) for line in current.group().splitlines()[1:]]
+        if any(v != "暂留空。" and v not in existing_links for v in annotations):
+            # Retain numbered user annotations, including text following a wikilink.
+            values = [v for v in annotations if v != "暂留空。"] + [v for v in normalized if v not in existing_links]
+            block = RELATED_REPORTS_HEADER + "\n" + build_numbered_block(values)
+        return pattern.sub(lambda _: block+"\n", markdown, count=1)
 
     marker = "\n\n----\n记录时间戳:"
     if marker in markdown:
@@ -99,19 +116,39 @@ def extract_related_report_links(markdown: str) -> list[str]:
 
 
 def extract_summary_doi(markdown: str) -> str:
-    match = DOI_URL_RE.search(markdown)
-    if not match:
-        return ""
-    return normalize_doi(match.group(1))
+    """Only the generated resource line and adjacent APA line identify a note."""
+    identities = set()
+    for raw in IDENTITY_RE.sub("", markdown, count=1).splitlines():
+        line = raw.strip()
+        if not line or line == "----" or line.startswith("# "):
+            continue
+        if match := RESOURCE_DOI_RE.match(line):
+            doi = normalize_doi(match.group(1))
+            if re.fullmatch(r"10\.\d+/\S+", doi):
+                identities.add(doi)
+            continue
+        if line.startswith(("- [PDF]", "- PDF待补充", "- 标签：", "- #")):
+            continue
+        if line.startswith("- _") and line.endswith("_"):
+            if match := DOI_URL_RE.search(line[:-1].rstrip()):
+                identities.add(normalize_doi(match.group(1)))
+        break
+    return identities.pop() if len(identities) == 1 else ""
 
 
 def index_existing_summary_files(output_dir: Path, *, root: Path | None = None) -> dict[str, Path]:
     grouped: dict[str, list[Path]] = {}
+    aliases: dict[str, set[str]] = {}
     if not output_dir.exists():
         return {}
     for path in output_dir.glob("*.md"):
+        if path.is_symlink() or not path.is_file():
+            continue
         text = path.read_text(encoding="utf-8")
         doi = extract_summary_doi(text)
+        if match := IDENTITY_RE.match(text):
+            doi = doi or match.group(1)
+            aliases.setdefault(match.group(1), set()).add(doi)
         if not doi:
             continue
         grouped.setdefault(doi, []).append(path)
@@ -123,8 +160,13 @@ def index_existing_summary_files(output_dir: Path, *, root: Path | None = None) 
         for duplicate in candidates:
             if duplicate == canonical:
                 continue
-            if can_delete_output_path(duplicate, root):
+            if can_delete_output_path(duplicate, root) and duplicate.read_bytes() == canonical.read_bytes():
                 duplicate.unlink(missing_ok=True)
+    for key, identities in aliases.items():
+        if len(identities) == 1:
+            indexed[key] = indexed[next(iter(identities))]
+        else:
+            indexed.pop(key, None)
     return indexed
 
 
@@ -275,7 +317,10 @@ def clean_source_text(text: str) -> str:
 
 
 def normalize_doi(value: str) -> str:
-    return clean_text(value).lower().rstrip(").,;")
+    doi = canonical_doi(clean_text(value)).rstrip(".,;")
+    while doi.endswith(")") and doi.count(")") > doi.count("("):
+        doi = doi[:-1]
+    return doi
 
 
 def sanitize_filename(text: str) -> str:
