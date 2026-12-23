@@ -24,6 +24,9 @@ MAX_FOLDER_PDF_UPLOAD_BYTES = 500 * 1024 * 1024
 
 def _start_report_action(project: Path, form: dict[str, list[str]]) -> dict[str, str]:
     params = _parse_report_form(form)
+    marker = form.get("pdf_helper", [""])[0]
+    if len(marker) == 32 and marker.isalnum():
+        params["pdf_helper"] = marker
     return start_report_action(project, params)
 
 

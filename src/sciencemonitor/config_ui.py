@@ -280,8 +280,9 @@ def _handle_post_request(handler: BaseHTTPRequestHandler, project: Path, token: 
         elif action == "/cancel-fulltext":
             params = cancel_fulltext(project, _text_field(form, "run_id"))
         elif action == "/weekly-chrome-login":
-            from .chrome_profile import open_login
-            params = open_login(close=_text_field(form, "finish_login") == "1")
+            from .publisher_browser import open_chrome
+            open_chrome("https://agupubs.onlinelibrary.wiley.com/")
+            params = dict(kind="ok", title="已打开日常 Chrome", message="请在日常 Chrome 登录机构账号，可保持窗口打开。")
         elif action == "/run-report":
             params = _start_report_action(project, form)
         elif action == "/run-deep-read":

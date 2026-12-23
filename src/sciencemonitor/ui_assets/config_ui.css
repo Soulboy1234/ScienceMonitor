@@ -69,6 +69,11 @@ body { margin: 0; min-width: 0; overflow: hidden; font-family: -apple-system, Bl
 .section-grid.fixed-layout { grid-auto-flow: row; }
 .section-grid.equal-height { align-items: stretch; }
 .weekly-report-grid { align-items: start; }
+.weekly-pdf-help { display: grid; gap: 6px; padding: 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); }
+.weekly-pdf-help strong { color: var(--text); }
+.weekly-report-form-card .weekly-pdf-help p, [data-manual-pdfs] p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
+[data-manual-pdfs] li + li { margin-top: 8px; }
+[data-manual-pdfs] a, .weekly-pdf-help a { color: #1d4ed8; text-underline-offset: 2px; }
 .weekly-report-form-card,
 .weekly-report-journals-card { min-width: 0; }
 .span-4 { grid-column: span 4; }

@@ -66,6 +66,7 @@ class SummarySourceMaterial:
     diagnostics: list[str] = field(default_factory=list)
     manual_search_urls: list[str] = field(default_factory=list)
     error: str = ""
+    open_license: bool = False
 
 
 def build_candidate_article_urls(doi: str = "", url: str = "", extra_urls: list[str] | None = None) -> list[str]:
@@ -298,6 +299,7 @@ def resolve_summary_source_material(
         source_kind=source_kind,
         abstract_only=abstract_only,
         pdf_urls=resolved_pdf_urls,
+        open_license=bool((crossref_meta or {}).get('open_license')),
         scientific_text=scientific_text,
         cache_path=cache_path,
         diagnostics=_dedupe_text_items(diagnostics),

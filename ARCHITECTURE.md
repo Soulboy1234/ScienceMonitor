@@ -194,9 +194,9 @@
 `full_text_cli.py` 的 fulltext 命令只补取项目来源缓存。`article_summaries.py` 在用户再次运行总结/周报时检查摘要级笔记是否可升级；补取失败继续复用旧笔记。成功升级改变 LLM 来源类型和文本签名，避免复用摘要级分析缓存。
 
 
-每次 `generate_windowed_report` 都建立任务范围内的 `WeeklyChrome`。单篇来源解析在常规途径缺少可校验正文时才请求该实例，且每篇只尝试一次。专用配置由 `chrome_profile.py` 在用户应用数据目录管理，`publisher_browser.py` 负责受限导航和下载，`source_quality.py` 和来源缓存复用既有 PDF 校验。未授权、限流或下载失败时保留摘要。独立单篇和深读无此浏览器上下文。
+每次 `generate_windowed_report` 都建立任务范围内的 `WeeklyChrome`。已有可用全文优先，`weekly_downloads.py` 按论文筛选本地 PDF。常规获取仍缺正文时，`publisher_browser.py` 为日常 Chrome 选择受信任的出版商链接，`wiley_tdm.py` 负责显式配置的 Wiley 订阅接口。每篇最多发起一次补取。下载与校验分开计数，`source_quality.py` 验证后才写入来源缓存。独立单篇、深读和 `fulltext` 无此任务上下文。
 
-## 8. 周报证据、运行事件与容量边界
+可选的 `ui_assets/chrome_helper` 通过用户点击生成的标记绑定当前面板任务。已鉴权的轮询传递短期请求，助手仅处理当前任务的公开论文地址，文件保存在本机下载目录。Python 根据文件内容匹配论文。需要用户介入的事项单列为 `manual_pdfs`，站点冷却、暂时超时与科学审核各自独立。未取得合格全文时保留摘要。
 
 `summary_coverage.partition_summaries` 保留两组笔记。可用组进入证据选择。待复核组由 `report_review_notes.py` 校验来源记录并输出单独清单。两组共同提供回链和词云标签。失败和材料缺失另计。`weekly_diagnostics.py` 将抓取条数、来源限制、浏览器校验和实际分析结果分别写入报告。
 

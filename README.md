@@ -390,14 +390,27 @@ export SCIENCEMONITOR_LOG_ROOT="$HOME/Library/Application Support/ScienceMonitor
 1. 优先复用全文缓存、读取本地 PDF 或出版社网页正文。
 2. 缺正文时下载已发现的 PDF，再通过 OpenAlex / Semantic Scholar 按 DOI 找公开版本，通过 arXiv 严格匹配题目找预印本。
 3. 校验论文身份和正文结构后，保存到项目 `data/article_source_cache/`、`data/fulltext_pdfs/`；公开副本可能是预印本或作者稿，应核对来源 URL 和版本。
-4. 面板和命令行的周报任务会对仍缺全文的论文自动尝试一次专用 Chrome。程序从出版商文章页查找 PDF 按钮、阅读器或下载链接，支持当前配置中的 24 个期刊。普通单篇任务和 `fulltext` 不启动 Chrome。
-5. 无合格全文时使用可用摘要并保留 `#信息来源/仅摘要`。已有摘要笔记沿用「升级摘要」设置。请求记录在 `data/fulltext_attempts/`，主机限流与论文的补取结果分开记录。
+4. 面板的周报任务及命令行 `daily`、`report` 会自动匹配下载目录的论文，并为缺失全文的论文尝试日常 Chrome 或 Wiley 授权接口。24 个监测期刊都有受信任域配置，实际下载受许可和网站行为影响。普通单篇任务和 `fulltext` 不启动 Chrome。
+5. 无合格全文时使用可用摘要并保留 `#信息来源/仅摘要`。已有摘要笔记沿用「尝试升级摘要总结」设置。请求记录在 `data/fulltext_attempts/`。
 
-### 专用 Chrome 登录
+### 日常 Chrome 与 PDF
 
-电脑需要安装 Google Chrome。首次使用或授权到期时，在周报面板点「打开专用 Chrome 登录」，在新窗口登录常用出版社的机构账户，再点「结束登录并关窗」。日常 Chrome 的账号不会自动带入。程序只复用专用窗口中仍有效的会话。macOS 将该配置保存在 `~/Library/Application Support/ScienceMonitor/WeeklyChrome`，请勿分享该目录。
+1. 在日常 Chrome 的常用个人资料里完成机构登录，保持登录。多份个人资料并存时，先切到已授权的那一份。程序不会接管已打开的标签页、读取 Cookie、开启调试端口或修改旧版专用资料。
+2. 在面板点「开始生成周报」。默认方式会让 Chrome 访问文章提供的可信 PDF 链接。部分站点仅显示阅读器，需要手动保存。自动访问按论文去重，每篇等待下载最多 15 秒，使用助手时最多 20 秒。整轮补取预算 6 分钟。
+3. 面板与周报中的「需要手动处理的全文」列出需要授权、确认版本或保存文件的论文。点击标题进入出版商页面。限流、冷却等暂时性故障见主机诊断。手动保存后可以取消「先更新再生成」，保留「跳过已生成总结」和「尝试升级摘要总结」，按原日期与窗口再生成。
+4. 下载目录默认为 `~/Downloads`。如在 Chrome 改过下载位置，给启动程序设置 `SCIENCEMONITOR_CHROME_DOWNLOADS`。普通目录的历史文件按文件名中的标题或 DOI 尾部筛选。文件名自由的 PDF 请放入下载目录的 `ScienceMonitor` 子文件夹。只检查当前层的非链接 PDF。自动匹配仍要通过论文身份、页面完整性、正文质量及大小限制，原文件保留。遇到多个版本请把其余副本移出匹配范围。
 
-「开始生成周报」和 CLI 的 `daily`、`report` 共用相同流程。单篇导航和下载最多等待 25 秒，整轮浏览器补取预算 6 分钟。遇到验证码、无权限、占用或冷却时，查看「按主机查看失败与跳过诊断」和报告末尾的逐篇记录。请求次数可能高于涉及的论文数。
+#### 可选的 Chrome 助手
+
+默认方式无需安装扩展。需要在日常 Chrome 里识别网页按钮时，可以按 [Chrome 的本地扩展加载说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world) 加载 [chrome_helper](src/sciencemonitor/ui_assets/chrome_helper) 文件夹。在本地控制台刷新一次，确认显示「PDF 助手已连接」，手动点击「开始生成周报」并保持面板打开。升级扩展后需要在扩展管理页重载。
+
+助手使用下载和脚本权限，响应本机控制台发起的当前任务。它用 [Chrome 下载接口](https://developer.chrome.com/docs/extensions/reference/api/downloads) 保存可直接下载的文件。对没有直链的受支持站点，助手只在新建的论文标签页核对 DOI 和可见按钮。验证码、机构登录和付费操作由用户完成。命令行不依赖助手。
+
+#### Wiley / AGU 授权接口
+
+- 先向图书馆核实适用的协议、订阅和网络范围，以及本机分析和保存条件。按 [Wiley 官方 TDM 说明](https://onlinelibrary.wiley.com/library-info/resources/text-and-datamining) 获取授权。浏览器登录不会生成 API 令牌。
+- 明确获准后，给启动进程设置环境变量 `SCIENCEMONITOR_WILEY_TDM_TOKEN` 并重启面板。桌面启动器可能不继承终端环境。面板仅显示是否配置。请勿把令牌写入仓库、文档或地址栏。
+- 对 AGU 文章，Crossref 标记为有效的 CC BY 或 CC0 正式版本可走普通下载。其他订阅内容通过 Wiley TDM 获取。程序只在初次请求向 `api.wiley.com` 发送令牌，后续仅允许 Wiley 的 HTTPS 重定向。单进程间隔至少 10 秒，同一凭据请避免并行运行。接口拒绝令牌或返回限流时停止本轮后续接口请求。404 时检查机构网络和文献权限。无授权时提供逐篇入口并保留摘要。
 
 周报信息按窗口统计全文、仅摘要和缺失。抓取上限作用于每个期刊筛选前的返回记录，达到上限并不表示该期刊只收录这些论文。使用现有库重建时，报告会说明没有执行新抓取。「已生成，待复核」保留笔记链接和原因。词云取自所有已生成笔记中的有效标签，综合、推荐和期刊分析只参考可用总结。
 

@@ -196,7 +196,8 @@
       "data-host-diagnostics",
       "data-fetch-diagnostics",
       "formaction=\"/weekly-chrome-login",
-      "name=\"finish_login\""
+      "data-weekly-pdf",
+      "data-manual-pdfs"
     ],
     "forbidden_fragment": [
       "class=\"nav-meta\"",

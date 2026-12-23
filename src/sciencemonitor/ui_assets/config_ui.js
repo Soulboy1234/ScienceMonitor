@@ -288,7 +288,17 @@
     panel.hidden = !rows.length;
     rows.forEach((text, index) => {
       const row = list.children[index] || list.appendChild(document.createElement("li"));
-      if (row.textContent !== text) row.textContent = text;
+      if (selector !== "[data-manual-pdfs]") {
+        if (row.textContent !== text) row.textContent = text;
+        return;
+      }
+      const name = [text.journal, text.title].join(" · ");
+      const url = String(text.url || "");
+      if (row.textContent === name + " · " + text.reason && (row.querySelector("a")?.getAttribute("href") || "") === url) return;
+      const title = document.createElement(url.startsWith("https://") ? "a" : "span");
+      if (title.tagName === "A") Object.assign(title, {href: url, target: "_blank", rel: "noopener noreferrer"});
+      title.textContent = name;
+      row.replaceChildren(title, " · " + text.reason);
     });
     while (list.children.length > rows.length) list.lastElementChild.remove();
   }
@@ -300,6 +310,7 @@
     if (!reportJob || Object.keys(reportJob).length === 0) {
       updateDiagnosticPanel("[data-host-diagnostics]", []);
       updateDiagnosticPanel("[data-fetch-diagnostics]", []);
+      updateDiagnosticPanel("[data-manual-pdfs]", []);
       list.innerHTML = '<div class="status-check-item" data-weekly-report-status-body><strong>未运行</strong><p>当前没有正在执行的周报任务。</p></div>';
       return;
     }
@@ -441,7 +452,7 @@
       (counts.affected_by_host?.[host] ? ` · 涉及 ${counts.affected_by_host[host]} 篇` : "")
     );
     Object.entries(counts.browser_by_host || {}).forEach(([host, reasons]) => {
-      hostDetails.push(`Chrome · ${host} · ${Object.entries(reasons).map(([label, n]) => `${label} ${n} 篇`).join(" / ")}`);
+      hostDetails.push(`全文补取 · ${host} · ${Object.entries(reasons).map(([label, n]) => `${label} ${n} 篇`).join(" / ")}`);
     });
     const operationContextHtml = reportJob.stage === "fetching" && reportJob.current_source
       ? `<div class="status-operation-context"><div class="status-operation-source"><span>当前期刊来源</span><strong class="mono">${escapeHtml(reportJob.current_journal || reportJob.current_source)}</strong></div><p>${escapeHtml(reportJob.message || "暂无状态信息。")}</p></div>`
@@ -472,6 +483,7 @@
         ${operationContextHtml}${messageHtml}${metricGroupsHtml ? `<div class="status-metric-groups">${metricGroupsHtml}</div>` : ""}`;
       if (status.innerHTML !== markup) status.innerHTML = markup;
     }
+    updateDiagnosticPanel("[data-manual-pdfs]", counts.manual_pdfs || []);
     updateDiagnosticPanel("[data-host-diagnostics]", hostDetails);
     updateDiagnosticPanel("[data-fetch-diagnostics]", reportJob.source_messages || []);
     if (anchor && !anchor.hidden && scroller) scroller.scrollTop += anchor.getBoundingClientRect().top - previousTop;
@@ -648,6 +660,9 @@
       renderRecovery(payload.fulltext_job || {});
       updateTaskButtons(activeTask);
       renderWeeklyReportStatus(reportJob);
+      if (reportJob.status === "running" && reportJob.pdf_request) {
+        window.dispatchEvent(new CustomEvent("sciencemonitor-pdf", { detail: JSON.stringify(reportJob.pdf_request) }));
+      }
       renderDeepReadStatus(deepReadJob);
       if (tokenUsageRoot && typeof payload.token_usage_html === "string" && payload.token_usage_html) {
         tokenUsageRoot.innerHTML = payload.token_usage_html;

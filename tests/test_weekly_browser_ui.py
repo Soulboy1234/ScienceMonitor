@@ -1,13 +1,12 @@
 """Browser tests use intercepted requests and an ephemeral Chromium profile."""
-import asyncio
 from pathlib import Path
 
 import pytest
 
 from sciencemonitor.config_ui_review import _sample_rendered_html
 from sciencemonitor.config_ui_result_cards import render_weekly_report_status_card
-from sciencemonitor.publisher_browser import ArticleVisit, PUBLISHERS, BrowserFailure
-from sciencemonitor.source_backoff import SourcePolicy
+from sciencemonitor.publisher_browser import PUBLISHERS, BrowserFailure, pdf_link
+from sciencemonitor.article_fetch import SummarySourceMaterial
 
 
 def test_visible_current_title_and_host_panel():
@@ -46,7 +45,13 @@ def test_progress_across_real_ui_polls(tmp_path):
                    run_stats=dict(source_failures_by_host=hosts), source_messages=["示例期刊 · 40/40"])
         def refresh(**changes):
             page.evaluate("data => { window.job = data; return window.tick(); }", dict(job, **changes))
+        paper = dict(journal="JGR", title="Sample <tag>", reason="需机构授权", url="https://agupubs.onlinelibrary.wiley.com/doi/10.1029/example")
+        job["run_stats"]["manual_pdfs"] = [paper]
         refresh()
+        todo = page.locator("[data-manual-pdfs]")
+        assert todo.is_visible() and "Sample <tag>" in todo.inner_text()
+        assert todo.locator("a").get_attribute("href") == paper["url"]
+        todo.locator("a").evaluate("el => {window.pdfLink = el;}")
         assert panel.is_visible()
         assert "JGR · Solar wind" in page.locator(".status-current-paper").inner_text()
         assert "40/40" in page.locator("[data-fetch-diagnostics]").inner_text()
@@ -54,6 +59,7 @@ def test_progress_across_real_ui_polls(tmp_path):
         for i in range(4):
             hosts["journal-0.example"]["access_denied"] = i + 2
             refresh(summary_current_title="GOLD " + "extended" * (28 + i))
+            assert todo.locator("a").evaluate("el => el === window.pdfLink")
             assert panel.locator("ul").evaluate(
                 "el => el === window.reading && el.scrollTop === 85 && el === document.activeElement")
             assert page.locator(".status-current-paper").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
@@ -63,38 +69,20 @@ def test_progress_across_real_ui_polls(tmp_path):
         refresh(status="error", message="已中断")
         assert not page.locator(".status-current-paper").count()
         refresh(stage="fetching", current_source="jgr", current_journal="JGR", run_stats={}, source_messages=[])
+        assert todo.is_hidden()
         assert panel.is_hidden() and "JGR" in page.locator(".status-operation-source").inner_text()
         browser.close()
 
 
-def test_all_publishers_click_an_article_link_and_reject_login():
-    from playwright.async_api import async_playwright
-
-    async def scenario():
-        async with async_playwright() as pw:
-            if not Path(pw.chromium.executable_path).exists():
-                pytest.skip("Chromium is required for the UI profile")
-            browser = await pw.chromium.launch()
-            context = await browser.new_context(accept_downloads=True)
-            async def fake(route):
-                url = route.request.url
-                if url.endswith("/full.pdf"):
-                    return await route.fulfill(body=b"%PDF-test", content_type="application/pdf",
-                                               headers={"Content-Disposition": "attachment; filename=article.pdf"})
-                if url.endswith("/signin"):
-                    return await route.fulfill(status=401, body="Log in to access")
-                if url.endswith("/reader"):
-                    return await route.fulfill(content_type="text/html", body='<a href="./full.pdf">Download PDF</a>')
-                html = ('<a href="./supplement.pdf">Supplement PDF</a>'
-                        '<button aria-label="PDF" onclick="window.open(\'/reader\')">View</button>')
-                await route.fulfill(body=html, content_type="text/html")
-            await context.route("**/*", fake)
-            for name, hosts in PUBLISHERS.items():
-                visit = ArticleVisit(name, SourcePolicy())
-                assert await visit.visit(context, f"https://{hosts[0]}/article") == b"%PDF-test", name
-                assert not context.pages
-            visit = ArticleVisit("grl", SourcePolicy())
-            with pytest.raises(BrowserFailure, match="login_required"):
-                await visit.visit(context, "https://wiley.com/signin")
-            await browser.close()
-    asyncio.run(scenario())
+def test_all_publishers_choose_only_matched_article_downloads():
+    for name, hosts in PUBLISHERS.items():
+        link = f"https://{hosts[0]}/article/full.pdf"
+        material = SummarySourceMaterial(open_license=True, pdf_urls=[
+            "https://invalid.example/test.pdf", link + "?token=secret", link.replace("full", "supplement"), link])
+        row = dict(doi="10.1029/2025JA000001", source_id=name)
+        if "wiley.com" in hosts:
+            assert "pdfdirect" in pdf_link(row, material)
+        else:
+            assert pdf_link(row, material) == link
+        with pytest.raises(BrowserFailure, match="wiley_manual|no_pdf_link"):
+            pdf_link(row, SummarySourceMaterial(pdf_urls=material.pdf_urls[:-1]))

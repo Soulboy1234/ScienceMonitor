@@ -27,7 +27,7 @@ def start_report_action(project: Path, params: dict[str, Any]) -> dict[str, str]
             "run_id": params["_run_id"],
             "heartbeat_at": started_at,
             "last_progress_at": started_at,
-            "job_type": "weekly_report",
+            "job_type": "weekly_report", "pdf_request": None,
             "started_at": started_at,
             "step": "准备启动",
             "message": "已接收周报任务，正在准备执行。",
@@ -170,7 +170,7 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
         estimated_total = _estimate_total_seconds(elapsed_seconds, stage, source_index, source_total)
         message = str(state_values.get("message", "") or "")
         if "message" not in updates:
-            operation_label = {"browser_pdf": "通过专用 Chrome 补取 PDF", "source_acquisition": "补取论文来源", "model_analysis": "模型分析", "cache_lookup": "查询分析缓存", "note_write": "校验并写入笔记", "report_synthesis": "综合周报", "index_sync": "同步索引"}.get(str(updates.get("operation", "")), _report_step_label(stage))
+            operation_label = {"inbox_match": "匹配下载目录中的 PDF", "browser_pdf": "补取并核验论文 PDF", "source_acquisition": "补取论文来源", "model_analysis": "模型分析", "cache_lookup": "查询分析缓存", "note_write": "校验并写入笔记", "report_synthesis": "综合周报", "index_sync": "同步索引"}.get(str(updates.get("operation", "")), _report_step_label(stage))
             message = f"正在{operation_label}。" if updates.get("operation_status") == "started" else f"{operation_label}：{updates.get('operation_status', '处理中')}。"
         current_source = str(state_values.get("current_source", "") or "")
         if stage != "summary_generation":
@@ -284,7 +284,8 @@ def _execute_with_heartbeat(project, params, run_id, callback):
     thread = Thread(target=heartbeat, name="weekly-report-heartbeat", daemon=True)
     thread.start()
     try:
-        with RunEvents(project, callback, run_id=run_id):
+        with RunEvents(project, callback, run_id=run_id) as run:
+            run.pdf_helper = params.get("pdf_helper", "")
             return execute_report_action(project, params, progress_callback=callback)
     finally:
         stop.set()

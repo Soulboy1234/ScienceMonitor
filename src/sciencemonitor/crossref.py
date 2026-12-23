@@ -185,7 +185,7 @@ class CrossrefClient:
         pdf_urls: list[str] = []
         for link in item.get("link") or []:
             candidate = str(link.get("URL", "") or "").strip()
-            if candidate and candidate not in pdf_urls:
+            if candidate and not candidate.lower().startswith("https://api.wiley.com/") and candidate not in pdf_urls:
                 pdf_urls.append(candidate)
 
         return {
@@ -197,6 +197,13 @@ class CrossrefClient:
             "published_date": published.isoformat() if published else "",
             "abstract": clean_abstract_text(item.get("abstract", "") or ""),
             "pdf_urls": pdf_urls,
+            "open_license": any(
+                str(entry.get("URL") or "").lower().startswith((
+                    "https://creativecommons.org/licenses/by/", "http://creativecommons.org/licenses/by/",
+                    "https://creativecommons.org/publicdomain/zero/", "http://creativecommons.org/publicdomain/zero/"))
+                and entry.get("content-version", "vor") in ("vor", "unspecified")
+                and str((entry.get("start") or {}).get("date-time", ""))[:10] <= date.today().isoformat()
+                for entry in item.get("license") or [] if isinstance(entry, dict)),
         }
 
     def _primary_url(self, item: dict) -> str:

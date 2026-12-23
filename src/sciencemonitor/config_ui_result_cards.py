@@ -59,7 +59,7 @@ def render_weekly_report_status_card(report_job: object) -> str:
     if not isinstance(report_job, dict) or not report_job:
         body = '<div class="status-check-item" data-weekly-report-status-body><strong>未运行</strong><p>当前没有正在执行的周报任务。</p></div>'
     else:
-        status_class = _weekly_report_status_class(report_job)
+        status_class = _status_class(report_job)
         message = str(report_job.get("message", "") or "暂无状态信息。")
         step = str(report_job.get("step", "") or "处理中")
         metric_groups_html = _render_weekly_report_metric_groups(report_job)
@@ -79,25 +79,14 @@ def render_weekly_report_status_card(report_job: object) -> str:
             f"</div>"
         )
     diagnostics = _render_source_failure_host_details(report_job if isinstance(report_job, dict) else {})
-    return f"""
-      <section class="panel span-12" data-weekly-report-status-root data-ui-panel="weekly-report-status">
-        <div class="panel-header">
-          <div><h3>周报运行状态</h3></div>
-        </div>
-        <div class="panel-body">
-          <div class="status-check-list">
-            {body}
-          </div>
-          {diagnostics}
-        </div>
-      </section>"""
+    return _status_panel("weekly-report", "周报运行状态", body, diagnostics)
 
 
 def render_deep_read_status_card(deep_read_job: object) -> str:
     if not isinstance(deep_read_job, dict) or not deep_read_job:
         body = '<div class="status-check-item" data-deep-read-status-body><strong>未运行</strong><p>当前没有正在执行的深度解读任务。</p></div>'
     else:
-        status_class = _deep_read_status_class(deep_read_job)
+        status_class = _status_class(deep_read_job)
         message = str(deep_read_job.get("message", "") or "暂无状态信息。")
         step = str(deep_read_job.get("step", "") or "处理中")
         metric_text = " · ".join(_deep_read_metrics(deep_read_job))
@@ -110,32 +99,22 @@ def render_deep_read_status_card(deep_read_job: object) -> str:
             f"{current_pdf_html}"
             f"</div>"
         )
+    return _status_panel("deep-read", "深度解读运行状态", body, "")
+
+
+def _status_panel(kind, title, body, diagnostics):
     return f"""
-      <section class="panel span-12" data-deep-read-status-root data-ui-panel="deep-read-status">
-        <div class="panel-header">
-          <div><h3>深度解读运行状态</h3></div>
-        </div>
+      <section class="panel span-12" data-{kind}-status-root data-ui-panel="{kind}-status">
+        <div class="panel-header"><div><h3>{title}</h3></div></div>
         <div class="panel-body">
-          <div class="status-check-list">
-            {body}
-          </div>
+          <div class="status-check-list">{body}</div>
+          {diagnostics}
         </div>
       </section>"""
 
 
-def _weekly_report_status_class(report_job: dict) -> str:
+def _status_class(report_job: dict) -> str:
     status = str(report_job.get("status", "") or "")
-    return {
-        "running": "status-check-item",
-        "success": "status-check-item ok",
-        "paused_quota": "status-check-item ok",
-        "paused_timeout": "status-check-item ok",
-        "error": "status-check-item error",
-    }.get(status, "status-check-item")
-
-
-def _deep_read_status_class(deep_read_job: dict) -> str:
-    status = str(deep_read_job.get("status", "") or "")
     return {
         "running": "status-check-item",
         "success": "status-check-item ok",
@@ -186,13 +165,9 @@ def _weekly_report_metric_groups(report_job: dict) -> list[dict[str, object]]:
 
 def _report_run_stats(report_job: dict) -> dict[str, dict]:
     run_stats = report_job.get("run_stats") if isinstance(report_job.get("run_stats"), dict) else {}
-    return {
-        "results": run_stats.get("results") if isinstance(run_stats.get("results"), dict) else {},
-        "sources": run_stats.get("sources") if isinstance(run_stats.get("sources"), dict) else {},
-        "actions": run_stats.get("actions") if isinstance(run_stats.get("actions"), dict) else {},
-        "coverage": run_stats.get("coverage") if isinstance(run_stats.get("coverage"), dict) else {},
-        "failures": run_stats.get("source_failures") if isinstance(run_stats.get("source_failures"), dict) else {},
-    }
+    return {key: run_stats.get(field) if isinstance(run_stats.get(field), dict) else {}
+            for key, field in (("results", "results"), ("sources", "sources"), ("actions", "actions"),
+                               ("coverage", "coverage"), ("failures", "source_failures"))}
 
 
 def _task_metrics(report_job: dict) -> list[tuple[str, str, str]]:
@@ -435,9 +410,19 @@ def _render_source_failure_host_details(report_job: dict) -> str:
     browser = run_stats.get("browser_by_host") or {}
     for host, reasons in browser.items():
         detail = " / ".join(f"{key} {n} 篇" for key, n in reasons.items())
-        items.append(f"<li>Chrome · {html.escape(host)} · {html.escape(detail)}</li>")
+        items.append(f"<li>全文补取 · {html.escape(host)} · {html.escape(detail)}</li>")
+    manual = []
+    for paper in run_stats.get("manual_pdfs", []):
+        name = html.escape(f"{paper['journal']} · {paper['title']}")
+        url = html.escape(paper["url"])
+        if url.startswith("https://"):
+            name = f'<a target="_blank" rel="noopener noreferrer" href="{url}">{name}</a>'
+        manual.append(f"<li>{name} · {html.escape(paper['reason'])}</li>")
     fetch = [f"<li>{html.escape(str(message))}</li>" for message in report_job.get("source_messages") or []]
     return (
+        f'<section class="status-host-details" data-manual-pdfs{"" if manual else " hidden"}>'
+        '<h4>需要手动处理的全文</h4><p>点击标题在出版商页面查看。保存后再生成周报，勾选「尝试升级摘要总结」。</p>'
+        '<ul tabindex="0" aria-label="需要手动处理的全文">' + "".join(manual) + "</ul></section>"
         f'<section class="status-host-details" data-host-diagnostics{"" if items else " hidden"}>'
         '<h4>按主机查看失败与跳过诊断</h4><ul tabindex="0" aria-label="按主机查看失败与跳过诊断">' + "".join(items) + "</ul></section>"
         f'<section class="status-host-details" data-fetch-diagnostics{"" if fetch else " hidden"}>'

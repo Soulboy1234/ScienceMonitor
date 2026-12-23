@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "ScienceMonitor 周报 PDF 助手",
+  "version": "1.0.0",
+  "description": "只响应在本机控制台手动启动的周报。将出版商 PDF 保存到下载目录中的 ScienceMonitor 文件夹。",
+  "permissions": [
+    "downloads",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.aanda.org/*",
+    "https://*.biomedcentral.com/*",
+    "https://*.cjss.ac.cn/*",
+    "https://*.copernicus.org/*",
+    "https://*.cspm.com.cn/*",
+    "https://*.edpsciences.org/*",
+    "https://*.els-cdn.com/*",
+    "https://*.elsevier.com/*",
+    "https://*.iop.org/*",
+    "https://*.iopscience.iop.org/*",
+    "https://*.iopscience.iop.org.cn/*",
+    "https://*.iopscience.org/*",
+    "https://*.nature.com/*",
+    "https://*.science.org/*",
+    "https://*.sciencedirect.com/*",
+    "https://*.sciencemag.org/*",
+    "https://*.sciopen.com/*",
+    "https://*.spacejournal.cn/*",
+    "https://*.springer.com/*",
+    "https://*.springeropen.com/*",
+    "https://*.swsc-journal.org/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "include_globs": [
+        "http://127.0.0.1:*/?token=*",
+        "http://localhost:*/?token=*"
+      ],
+      "js": [
+        "panel.js"
+      ]
+    }
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

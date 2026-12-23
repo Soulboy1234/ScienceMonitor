@@ -66,8 +66,8 @@ def collect_config_ui_state(project: Path) -> dict:
         "manual_files": count_manual_files(project),
     }
     runtime_state = read_config_ui_runtime_state(project)
-    report_job = _live_report_job(runtime_state.get("report_job", {}))
-    deep_read_job = _live_deep_read_job(runtime_state.get("deep_read_job", {}))
+    report_job = _live_job(runtime_state.get("report_job", {}))
+    deep_read_job = _live_job(runtime_state.get("deep_read_job", {}))
     return {
         "counts": counts,
         "latest_article_summary": latest_markdown_file(summary_root),
@@ -87,27 +87,10 @@ def collect_config_ui_state(project: Path) -> dict:
     }
 
 
-def _live_report_job(report_job: object) -> dict:
-    if not isinstance(report_job, dict):
+def _live_job(job: object) -> dict:
+    if not isinstance(job, dict):
         return {}
-    payload = dict(report_job)
-    if str(payload.get("status", "") or "") != "running":
-        return payload
-    started_at = str(payload.get("started_at", "") or "")
-    if not started_at:
-        return payload
-    try:
-        started = datetime.fromisoformat(started_at)
-    except ValueError:
-        return payload
-    payload["elapsed_seconds"] = round(max((datetime.now(tz=started.tzinfo) - started).total_seconds(), 0.0), 1)
-    return payload
-
-
-def _live_deep_read_job(deep_read_job: object) -> dict:
-    if not isinstance(deep_read_job, dict):
-        return {}
-    payload = dict(deep_read_job)
+    payload = dict(job)
     if str(payload.get("status", "") or "") != "running":
         return payload
     started_at = str(payload.get("started_at", "") or "")

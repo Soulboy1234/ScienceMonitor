@@ -182,7 +182,9 @@ def render_weekly_report_view(project: Path, runtime: dict, status: dict[str, st
         f'<div class="text-group"><strong>{html.escape(str(group.get("label", "")))}</strong><div class="plain-text-list">{html.escape(chr(10).join(group.get("items", [])))}</div></div>'
         for group in journal_groups
     ) or '<p class="muted">当前没有期刊配置。</p>'
+    from .wiley_tdm import configured
     return render_inline_asset('render_weekly_report_view.html', {
+        'slot_15': '已配置令牌，授权以实际请求为准' if configured() else '未配置令牌',
         'slot_0': html.escape(_post_action('/run-report', ui_token)),
         'slot_14': html.escape(_post_action('/weekly-chrome-login', ui_token)),
         'slot_1': _token_input(ui_token),

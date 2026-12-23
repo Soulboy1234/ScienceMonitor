@@ -4,7 +4,7 @@ from pathlib import Path
 from sqlite3 import Row
 from typing import Callable
 
-from .full_text_acquisition import can_upgrade_summary
+from .full_text_acquisition import cached_material, can_upgrade_summary
 from .run_events import active_run, observed_operation, finish_summary
 from .analysis_capacity import IncompleteAnalysis, ScientificConflict
 from .summary_coverage import read_coverage_marker, attach_analysis_metadata, read_summary_fields, restore_note_metadata, note_needs_reanalysis
@@ -300,6 +300,9 @@ def _resolve_effective_summary_row(
     if http is None or crossref is None:
         return row, None
     try:
+        if (browser := current_browser()) and not resolve_local_pdf_path(row) and not cached_material(project, row["doi"], row["title"]):
+            browser.upgrade(row, SummarySourceMaterial(doi=row["doi"], title=display_title(row),
+                            journal=row["source_name"], abstract=row["abstract"] or ""), http, local_only=True)
         source_material = resolve_summary_source_material(
             doi=clean_text(row["doi"]),
             url=clean_text(row["url"]),

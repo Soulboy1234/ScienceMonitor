@@ -7,6 +7,7 @@ import pytest
 from sciencemonitor import weekly_chrome as chrome
 from sciencemonitor.article_fetch import SummarySourceMaterial
 from sciencemonitor.http import HTTPClient
+from sciencemonitor.publisher_browser import open_chrome
 
 DOI = "10.1029/2020ja012345"
 PAPER = dict(doi=DOI, source_id="jgr_space_physics", url="https://doi.org/" + DOI, title="Polar observations", source_name="JGR")
@@ -86,29 +87,29 @@ def test_pdf_validation_identity_body_and_cache(tmp_path):
 def test_browser_throttle_and_redaction():
     from sciencemonitor.publisher_browser import within_quota
     policy = HTTPClient().source_policy
-    visit = chrome.ArticleVisit(PAPER["source_id"], policy)
+    from urllib.error import HTTPError
     host = "agupubs.onlinelibrary.wiley.com"
-    response = SimpleNamespace(status=403, url=f"https://{host}/doi/abc?signature=secret",
-                               headers={}, request=SimpleNamespace(is_navigation_request=lambda: True))
-    for _ in range(3):
-        visit.response(response)
+    def reject(status):
+        return lambda: (_ for _ in ()).throw(HTTPError("https://"+host, status, "", {"Retry-After":"3600"}, None))
+    for n in range(3):
+        with pytest.raises(HTTPError):
+            policy.request(f"https://{host}/doi/{n}?signature=secret", reject(403))
     assert not within_quota(policy, host)
-    response.status = 429
-    response.headers["retry-after"] = "3600"
-    visit.response(response)
-    assert policy.cooldowns[(host, "chrome")] - policy.clock() > 3590
-    assert "secret" not in str(policy.cooldowns)
+    with pytest.raises(HTTPError):
+        policy.request(f"https://{host}/files/one?signature=secret", reject(429))
+    assert policy.cooldowns[(host, "files")] - policy.clock() > 3590
+    assert "secret" not in str(policy.diagnostics)
 
 
 def test_browser_budget_and_busy_do_not_block_weekly(tmp_path, monkeypatch):
     def busy(*a):
-        raise chrome.BrowserFailure("profile_busy")
+        raise chrome.BrowserFailure("browser_unavailable")
     assert chrome.current_browser() is None
     with chrome.WeeklyChrome(tmp_path) as session:
         assert chrome.current_browser() is session
         monkeypatch.setattr(session, "_download", busy)
         assert session.upgrade(PAPER, ABSTRACT, HTTPClient()) is ABSTRACT
-        assert session.results[DOI]["reason"] == "profile_busy"
+        assert session.results[DOI]["reason"] == "browser_unavailable"
         session.remaining = 0
         session.upgrade(dict(PAPER, doi="10.1029/other"), ABSTRACT, HTTPClient())
         assert session.results["10.1029/other"]["reason"] == "budget_exhausted"
@@ -131,20 +132,15 @@ def test_ordinary_attempt_retained_with_separate_browser_diagnostics(tmp_path, m
     assert "secret" not in path.read_text()
 
 
-def test_login_window_can_be_closed_by_its_owner(monkeypatch):
-    import asyncio
-    from sciencemonitor import chrome_profile
-    closed = []
-    async def login(ready, stop):
-        ready.set_result(True)
-        while not stop.is_set():
-            await asyncio.sleep(.01)
-        closed.append(True)
-    monkeypatch.setattr(chrome_profile, "login", login)
-    assert chrome_profile.open_login()["kind"] == "ok"
-    with pytest.raises(RuntimeError):
-        chrome_profile.open_login()
-    assert chrome_profile.open_login(close=True)["kind"] == "ok" and closed == [True]
+def test_mac_launch_uses_running_chrome_without_debugging_or_new_profile(monkeypatch):
+    from sciencemonitor import publisher_browser as desktop
+    calls = []
+    monkeypatch.setattr(desktop.sys, "platform", "darwin")
+    monkeypatch.setattr(desktop.subprocess, "Popen",
+                        lambda cmd, **kwargs: calls.append(cmd) or SimpleNamespace(wait=lambda timeout: 0))
+    # Exercise the real launcher directly, independent of the offline test double.
+    open_chrome(PAPER["url"])
+    assert calls == [["/usr/bin/open", "-g", "-a", "Google Chrome", PAPER["url"]]]
 
 
 def test_only_weekly_summary_resolution_uses_browser(tmp_path, monkeypatch):

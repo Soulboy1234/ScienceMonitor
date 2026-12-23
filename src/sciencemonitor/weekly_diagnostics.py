@@ -1,6 +1,5 @@
 """Public-facing diagnostics. Never render request URLs, stack traces or cookies."""
 import re
-from .weekly_chrome import BROWSER_REASONS
 
 
 def source_error(exc):
@@ -62,20 +61,27 @@ def browser_lines(results, notes, stats):
         key = str(row.get("doi") or row.get("fingerprint") or row["title"]).strip().lower()
         final[key] = (material_type(note), note.analysis_coverage)
     counts = dict(downloaded=0, verified=0, complete=0)
-    rows = []
+    manual = stats["manual_pdfs"] = []
+    incomplete = []
     for key, info in results.items():
         success = info["reason"] == "available"
         counts["downloaded"] += bool(info.get("downloaded", success))
         counts["verified"] += success
         material, coverage = final.get(key, ("", ""))
         counts["complete"] += success and material == "full_text" and coverage == "complete"
-        source = {"full_text": "全文", "abstract": "仅摘要", "unknown": "来源待核"}.get(material, "无笔记")
         if success and material == "abstract":
-            source = "全文分析未完成，保留原摘要笔记"
-        prior = BROWSER_REASONS.get(info.get("ordinary_reason"))
-        detail = f"常规获取{prior} · " if prior else ""
-        rows.append(f"- {key} · {detail}{info['host'] or 'Chrome'} · {BROWSER_REASONS[info['reason']]} · {source}")
+            incomplete.append(f"- {key} · 全文分析未完成，保留原摘要笔记")
+        if not success and info.get("action"):
+            manual.append(info["action"])
     stats["browser_counts"] = counts
-    return ["### Chrome 补取全文",
-            f"共 {len(results)} 篇进入补取流程，含冷却跳过。下载返回文件 {counts['downloaded']} 篇，"
-            f"通过全文校验 {counts['verified']} 篇，完成全文分析 {counts['complete']} 篇。", "", *rows]
+    local = sum(info.get("via") == "inbox" and info["reason"] == "available" for info in results.values())
+    lines = ["### 全文补取",
+             f"共 {len(results)} 篇进入补取流程，含冷却跳过。匹配本地 PDF {local} 篇，下载返回文件 {counts['downloaded']} 篇，"
+             f"通过全文校验 {counts['verified']} 篇，完成全文分析 {counts['complete']} 篇。", *incomplete]
+    if manual:
+        lines.extend(["", f"#### 需要手动处理的全文（{len(manual)} 篇）", "保存 PDF 后，下次生成时勾选「尝试升级摘要总结」。", ""])
+        for item in manual:
+            label = re.sub(r"[\[\]<>|#\r\n]", " ", f"{item['journal']} · {item['title']}")
+            link = f"[{label}](<{item['url']}>)" if item["url"] else label
+            lines.append(f"- {link} · {item['reason']}")
+    return lines

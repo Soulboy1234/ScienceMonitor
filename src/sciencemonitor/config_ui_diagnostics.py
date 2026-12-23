@@ -60,7 +60,7 @@ def _source_view(record):
     services = [f"{r.get('host', '')} · {r.get('reason_code') or 'OK'}" for r in requests if isinstance(r, dict)]
     if browser := record.get("browser"):
         from .weekly_chrome import BROWSER_REASONS
-        services.append(f"Chrome · {browser.get('host', '')} · {BROWSER_REASONS.get(browser.get('reason'), '原因未知')}")
+        services.append(f"全文补取 · {browser.get('host', '')} · {BROWSER_REASONS.get(browser.get('reason'), '原因未知')}")
     return dict(title=record.get("title", ""), status=record.get("status", ""),
                 reason=record.get("reason_code", ""), services=list(dict.fromkeys(services)),
                 elapsed_ms=record.get("elapsed_ms"), retry=record.get("next_retry_at"))

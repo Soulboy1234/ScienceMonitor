@@ -29,15 +29,14 @@ def isolate_repository_output(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def isolate_weekly_browser(monkeypatch):
-    """No test should use a desktop login session, including via a real report."""
-    from contextlib import asynccontextmanager
-    from sciencemonitor import chrome_profile, weekly_chrome
+def isolate_weekly_browser(monkeypatch, tmp_path):
+    """No test uses real subscriptions, a desktop session or private downloads."""
+    from sciencemonitor import publisher_browser, wiley_tdm
 
-    @asynccontextmanager
-    async def offline():
-        raise chrome_profile.BrowserFailure("browser_unavailable")
-        yield
+    def offline(url):
+        raise publisher_browser.BrowserFailure("browser_unavailable")
 
-    monkeypatch.setattr(chrome_profile, "browser_context", offline)
-    monkeypatch.setattr(weekly_chrome, "browser_context", offline)
+    monkeypatch.setenv("SCIENCEMONITOR_CHROME_DOWNLOADS", str(tmp_path / "downloads"))
+    monkeypatch.delenv(wiley_tdm.TOKEN_ENV, raising=False)
+    monkeypatch.setattr(wiley_tdm, "_next", 0.)
+    monkeypatch.setattr(publisher_browser, "open_chrome", offline)

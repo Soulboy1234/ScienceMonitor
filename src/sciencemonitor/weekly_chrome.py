@@ -1,7 +1,6 @@
 """Task-scoped final source fallback for weekly reports only."""
 from __future__ import annotations
 
-import asyncio
 from collections import Counter
 from contextvars import ContextVar
 from dataclasses import replace
@@ -10,10 +9,11 @@ from urllib.parse import urlsplit
 
 from .article_source_cache import write_article_source_cache, save_json
 from .article_source_text import build_summary_packet_from_scientific_text
-from .chrome_profile import BrowserFailure, browser_context
+from .wiley_tdm import WileyTDM, configured
+from .weekly_downloads import WeeklyDownloads
 from .full_text_acquisition import store_pdf, _attempt_path, _read_attempt
 from .http import DEFAULT_MAX_RESPONSE_BYTES
-from .publisher_browser import ArticleVisit, PUBLISHERS, allowed, article_url, within_quota
+from .publisher_browser import BrowserFailure, pdf_link, PUBLISHERS, allowed, article_url, within_quota
 from .run_events import active_run, operation
 from .source_quality import UnusableDocument, pdf_material
 
@@ -24,15 +24,23 @@ BROWSER_REASONS = {
     "verification_required": "需人工验证", "access_denied": "站点拒绝访问",
     "unsafe_redirect": "下载地址超出出版网站范围", "rate_limited": "站点限流",
     "skipped_cooldown": "站点冷却中", "no_pdf_link": "未找到论文 PDF 入口",
-    "profile_busy": "专用窗口被占用，请关闭登录窗口后重试", "browser_unavailable": "无法启动专用 Chrome",
+    "profile_busy": "旧版浏览器会话被占用", "browser_unavailable": "请打开日常 Chrome 并手动保存 PDF",
     "navigation_failed": "文章页加载失败", "download_failed": "PDF 下载失败",
     "invalid_pdf": "文件不是有效 PDF", "pdf_too_large": "PDF 超过大小上限",
     "identity_or_supplement": "论文身份不匹配或属于补充材料", "page_limit": "PDF 超过页数上限",
     "insufficient_body": "正文长度或章节不足", "invalid_document": "PDF 正文未通过质量校验",
     "budget_exhausted": "本轮浏览器补取已超时", "timeout": "单篇补取超时",
-    "http_error": "出版站点请求失败", "window_closed": "专用窗口已关闭",
+    "http_error": "出版站点请求失败", "window_closed": "浏览器窗口已关闭",
+    "save_required": "未检测到匹配文件，请在 Chrome 确认登录或保存 PDF",
+    "multiple_versions": "发现多个版本，请只保留要分析的 PDF",
+    "wiley_manual": "请核对机构授权并下载 PDF，自动获取需有 Wiley TDM 授权",
+    "tdm_token": "Wiley TDM 凭据无效，请核对授权或手动下载",
+    "tdm_access": "请检查机构网络和该论文的订阅权限",
     "cache_error": "无法保存来源缓存", "no_entry": "缺少可信的文章地址",
 }
+MANUAL = {"save_required", "wiley_manual", "tdm_access", "tdm_token", "no_pdf_link", "login_required",
+          "verification_required", "multiple_versions", "identity_or_supplement", "invalid_pdf", "invalid_document",
+          "browser_unavailable", "insufficient_body", "no_entry", "unsafe_redirect", "access_denied"}
 _CURRENT = ContextVar("weekly_chrome", default=None)
 
 
@@ -45,8 +53,8 @@ class WeeklyChrome:
         self.root = root
         self.results = {}
         self.remaining = 360.
-        self.runner = self.manager = self.context = None
-        self.disabled = ""
+        self.downloads, self.wiley = WeeklyDownloads(), WileyTDM()
+        self.via = "weekly_chrome"
 
     def __enter__(self):
         self.token = _CURRENT.set(self)
@@ -54,25 +62,20 @@ class WeeklyChrome:
 
     def __exit__(self, *exc):
         _CURRENT.reset(self.token)
-        if self.runner:
-            try:
-                if self.context:
-                    self.runner.run(asyncio.wait_for(self.manager.__aexit__(None, None, None), 8))
-            except Exception:
-                pass  # A user-closed window must not prevent report generation.
-            finally:
-                self.runner.close()
 
-    def _download(self, visit, url):
-        if not self.runner:
-            self.runner = asyncio.Runner()
-            self.manager = browser_context()
-            try:
-                self.context = self.runner.run(self.manager.__aenter__())
-            except Exception as exc:
-                self.disabled = str(exc) if isinstance(exc, BrowserFailure) else "browser_unavailable"
-                raise BrowserFailure(self.disabled) from None
-        return self.runner.run(asyncio.wait_for(visit.visit(self.context, url), min(25., self.remaining)))
+    def _download(self, row, material, policy):
+        if self.via == "wiley_tdm":
+            return self.wiley.fetch(row["doi"], self.remaining)
+        helper = getattr(active_run(), "pdf_helper", "") if row.get("doi") else ""
+        try:
+            link = pdf_link(row, material)
+        except BrowserFailure as exc:
+            if not helper or str(exc) != "no_pdf_link":
+                raise
+            link = ""
+        if link and not within_quota(policy, urlsplit(link).hostname):
+            raise BrowserFailure("skipped_cooldown")
+        return self.downloads.fetch(row, link, min(20. if helper else 15., self.remaining), helper)
 
     def _validated(self, row, material, raw):
         if not raw.lstrip().startswith(b"%PDF-"):
@@ -83,35 +86,42 @@ class WeeklyChrome:
         text, details = pdf_material(raw, doi, title, remote=True)
         packet = build_summary_packet_from_scientific_text(text, abstract_override=material.abstract)
         url = "https://doi.org/" + doi if doi else article_url(row).split("?")[0].split("#")[0]
+        kind = "local_pdf_full_text" if self.via == "inbox" else "downloaded_pdf"
         path = write_article_source_cache(self.root, doi=doi, title=title, journal=material.journal,
-            source_kind="downloaded_pdf", source_url=url, pdf_path=str(store_pdf(self.root, raw)),
+            source_kind=kind, source_url=url, pdf_path=str(store_pdf(self.root, raw)),
             scientific_text=text, summary_packet=packet, pdf_page_limit=0,
-            provenance=dict(details, acquired_via="weekly_chrome"))
-        return replace(material, source_kind="downloaded_pdf", scientific_text=text, cache_path=path,
+            provenance=dict(details, acquired_via=self.via))
+        return replace(material, source_kind=kind, scientific_text=text, cache_path=path,
                        summary_text=packet, abstract_only=False, url=url, error="")
 
-    def upgrade(self, row, material, http):
+    def upgrade(self, row, material, http, *, local_only=False):
         row = dict(row)
-        source = row.get("source_id")
-        key = str(row.get("doi") or row.get("fingerprint") or row["title"]).strip().lower()
+        source, doi = row.get("source_id"), row.get("doi") or ""
+        key = str(doi or row.get("fingerprint") or row["title"]).strip().lower()
         if material.scientific_text or source not in PUBLISHERS or key in self.results:
             return material
         url = article_url(row)
-        visit = ArticleVisit(source, http.source_policy)
-        visit.host = urlsplit(url).hostname or ""
+        host = urlsplit(url).hostname or ""
+        tdm = ("wiley.com" in PUBLISHERS[source] and not getattr(material, "open_license", False)
+               and configured() and doi.lower().startswith("10.1029/"))
+        self.via = "inbox"
         start, downloaded = time.monotonic(), False
-        with operation("browser_pdf"):
+        with operation("inbox_match" if local_only else "browser_pdf"):
             try:
-                if self.disabled:
-                    raise BrowserFailure(self.disabled)
-                if self.remaining <= 0:
-                    raise BrowserFailure("budget_exhausted")
-                if not allowed(url, source):
-                    raise BrowserFailure("no_entry")
-                if not within_quota(visit.policy, visit.host):
-                    raise BrowserFailure("skipped_cooldown")
-                raw = self._download(visit, url)
-                downloaded = True
+                raw = self.downloads.find(row)
+                if raw is None:
+                    if local_only:
+                        return material
+                    self.via = "wiley_tdm" if tdm else "weekly_chrome"
+                    host = "api.wiley.com" if tdm else host
+                    if self.remaining <= 0:
+                        raise BrowserFailure("budget_exhausted")
+                    if not allowed(url, source):
+                        raise BrowserFailure("no_entry")
+                    if not within_quota(http.source_policy, host):
+                        raise BrowserFailure("skipped_cooldown")
+                    raw = self._download(row, material, http.source_policy)
+                    downloaded = True
                 material = self._validated(row, material, raw)
                 reason = "available"
             except (BrowserFailure, UnusableDocument) as exc:
@@ -125,7 +135,18 @@ class WeeklyChrome:
             except Exception:
                 reason = "download_failed"
         self.remaining -= time.monotonic() - start
-        result = self.results[key] = dict(host=visit.host, reason=reason, downloaded=downloaded)
+        if local_only and reason != "available":
+            return material
+        result = self.results[key] = dict(host=host if self.via != "inbox" else "本地 PDF",
+                                          reason=reason, via=self.via, downloaded=downloaded)
+        if reason in MANUAL:
+            result["action"] = dict(title=row["title"], doi=doi, journal=row.get("source_name", ""),
+                reason=BROWSER_REASONS[reason], url=url.split("?")[0].split("#")[0] if allowed(url, source) else "")
+        self._record(row, result, material)
+        return material
+
+    def _record(self, row, result, material):
+        host, reason = result["host"], result["reason"]
         doi, title = row.get("doi") or "", row["title"]
         prior = _read_attempt(self.root, doi, title)
         if prior.get("reason_code") in BROWSER_REASONS and prior.get("status") == "unavailable":
@@ -141,8 +162,9 @@ class WeeklyChrome:
             result["diagnostic_write_failed"] = True
         run = active_run()
         if run:
-            counts = run.browser_by_host.setdefault(visit.host or "Chrome", Counter())
+            if "action" in result:
+                run.manual_pdfs.append(result["action"])
+            counts = run.browser_by_host.setdefault(host or "Chrome", Counter())
             counts[BROWSER_REASONS[reason]] += 1
             run.emit(operation="browser_result", status="completed" if reason == "available" else "skipped",
-                     reason_code=reason, browser_host=visit.host)
-        return material
+                     reason_code=reason, browser_host=host)
