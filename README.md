@@ -7,7 +7,7 @@ Space Physics 文献监测、单篇总结、深度解读与周报生成工具。
 - 输出目录：Obsidian 使用的周报、单篇总结、深读、索引、个人工作区
 - 当前公开默认输出位置：`out/`。如需在本机接入私人 Obsidian vault，请复制 [config/local.paths.example.json](config/local.paths.example.json) 为 `config/local.paths.json` 并修改其中的 `output_root`；该本地文件不会上传 GitHub。
 
-## v3.0.0 开发基线
+## v3.1.0 开发基线
 
 从 `main` 开始后续开发。运行 `./scripts/run_science_monitor.sh --version` 核对版本，升级后请重启操作面板。
 
@@ -108,13 +108,13 @@ PDF 命令行工具优先使用：
 维护者在 macOS 上构建：
 
 ```bash
-./scripts/build_macos_installer.sh --version 2.2.1
+./scripts/build_macos_installer.sh --version 3.1.0
 ```
 
 产物写到 `dist/`，且不会包含 `.git`、`.venv`、`data/`、`log/`、`tmp/`、`out/`、私人路径覆盖或本机生成的 applet。需要换默认模型时：
 
 ```bash
-SCIENCEMONITOR_INSTALL_MODEL=qwen3:4b ./scripts/build_macos_installer.sh --version 2.2.1
+SCIENCEMONITOR_INSTALL_MODEL=qwen3:4b ./scripts/build_macos_installer.sh --version 3.1.0
 ```
 
 首版覆盖 Apple Silicon 与 Intel Mac。Windows 安装包和 Linux 软件包尚未包含在本版。

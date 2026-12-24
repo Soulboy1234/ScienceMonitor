@@ -263,6 +263,6 @@ Provider 语义：
 
 真实周报运行优化：`html_extract.py` 和 `article_source_cache.py` 控制网页正文质量与版本；`report_batches.py` 按容量对各组进行一次选材，`report_evidence.py` 校验证据、栏目预算与跨栏回指，`reporting.py` 渲染逐篇条目。统计窗口、可用总结、未完成和分析覆盖须分别报告。
 
-## v3.0.0 开发边界
+## v3.1.0 开发边界
 
 保留 `local_ollama_only`。本机分析需核实模型和回环地址。程序检查、模型意见和人工核准应分开记录。真实案例基准更新和验收分开执行。不得将私有路径、论文原件、试验题库和评审记录加入公开仓库。
