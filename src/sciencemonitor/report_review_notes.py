@@ -2,15 +2,11 @@
 from __future__ import annotations
 
 from collections import Counter
-import json
-from pathlib import Path
 import re
 
 from .article_summary_meta import row_value
-from .config import data_root
 from .report_evidence import report_summary_link
-from .summary_coverage import pending_review
-from .utils import canonical_doi
+from .summary_coverage import manifest_for, pending_review
 
 
 def material_type(note):
@@ -18,27 +14,16 @@ def material_type(note):
 
 
 def _review_record(note, project):
-    coverage = getattr(note.analysis, "coverage", None)
-    if not coverage and note.analysis_manifest:
-        name = Path(note.analysis_manifest).name
-        folder = data_root(project) / "analysis_manifests"
-        path = folder / name
-        if not name.endswith(".json") or path.is_symlink():
-            return {}
-        try:
-            coverage = json.loads(path.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            return {}
-        doi = canonical_doi(row_value(note.row, "doi") or "")
-        if not isinstance(coverage, dict) or not doi or canonical_doi(str(coverage.get("paper_id") or "")) != doi:
-            return {}
+    coverage = getattr(getattr(note, "analysis", None), "coverage", None)
+    if not coverage and getattr(note, "analysis_manifest", ""):
+        coverage = manifest_for(project, note.analysis_manifest, row_value(note.row, "doi"), row_value(note.row, "fingerprint"))
     review = coverage.get("science_review") if isinstance(coverage, dict) else None
-    return review if isinstance(review, dict) and review.get("status") in ("needs_review", "conflict") else {}
+    return review if isinstance(review, dict) and review.get("status") in ("quotes_located", "needs_review", "conflict") else {}
 
 
 def review_reason(note, project):
     if not pending_review(note):
-        return "总结的模型来源不符或未核实。"
+        return "总结的模型、分析记录或终稿内容未通过一致性核验。"
     reasons = []
     if note.analysis_coverage == "incomplete":
         reasons.append("材料分析覆盖不完整")
@@ -67,7 +52,17 @@ def pending_section(notes, project):
     return lines
 
 
-def result_counts(notes, failed, missing):
+def has_quote_location(note, project):
+    # Count a recorded span, independently of the decision on all claims.
+    locations = _review_record(note, project).get("locations")
+    return isinstance(locations, list) and any(
+        isinstance(loc, dict) and type(loc.get("start")) is int and type(loc.get("end")) is int
+        and 0 <= loc["start"] < loc["end"] and isinstance(loc.get("quote"), str)
+        and loc["quote"].strip() and len(loc["quote"]) == loc["end"] - loc["start"] for loc in locations
+    )
+
+
+def result_counts(notes, failed, missing, project):
     sources = Counter(material_type(note) for note in notes)
     for item in failed:
         row = dict(item.row)
@@ -75,5 +70,6 @@ def result_counts(notes, failed, missing):
     if missing:
         sources["missing"] += len(missing)
     return dict(generated_count=len(notes), source_status=dict(sources),
+                quote_location_count=sum(has_quote_location(n, project) for n in notes),
                 science_status=dict(Counter(n.science_status for n in notes)),
                 analysis_coverage=dict(Counter(n.analysis_coverage for n in notes)))

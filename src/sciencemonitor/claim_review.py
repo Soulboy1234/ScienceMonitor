@@ -1,6 +1,7 @@
 """Local attribution checks. Never infer corrections from numbers alone."""
 import json
 from collections import Counter
+from copy import deepcopy
 import re
 
 from .evidence_units import quantities, whole_numbers
@@ -48,14 +49,14 @@ def unresolved_dates(source,text):
     return missing
 
 
-def risk_sentences(payload,source="", *, limit=7):
+def risk_sentences(payload,source="", *, limit=None):
     groups = []
     for field in ("key_results","body","how","one_sentence_overview","one_sentence","reproducibility",
                   "final_conclusion","contribution","recommendation","relation_to_my_work","supplement","limitations"):
         items = []
         for m in re.finditer(r"(?:[^。！？；\n]|；(?=\s*(?:但|而|不过|然而|仅|未|除|其中)))+", str(payload.get(field) or "")):
             text = re.sub(r"^\s*(?:\d+[.、]\s+)?(?:(?:硬结论|次级结论|合理推论|需进一步研究讨论的结论)[:：]\s*)?", "", m[0]).strip()
-            if 5 <= len(text) <= 360 and (RISK.search(text) or PRIORITY.search(text)) and not re.search(r"^[#>*]|^.{0,8}[:：]$",text):
+            if len(text) >= 5 and (RISK.search(text) or PRIORITY.search(text)) and not re.search(r"^[#>*]|^.{0,8}[:：]$",text):
                 items.append(dict(field=field,text=text,start=m.start()+m[0].index(text)))
         groups.append(sorted(items,key=lambda c:-len(RISK.findall(c["text"]))))
     chosen = [g[i] for i in range(max(map(len,groups))) for g in groups if i<len(g)]
@@ -168,6 +169,19 @@ def scope_evidence(source, claims, budget=12500, *, reserved=()):
     return {f"S{i}":chosen[k] for i,k in enumerate(sorted(chosen),1)}
 
 
+def _batches(claims):
+    """Keep the original and proposed edit in the same reverse review."""
+    group = {}
+    for key, item in claims.items():
+        size = 2 if key.startswith("C") and "R"+key[1:] in claims else 1
+        if len(group) + size > 7:
+            yield group
+            group = {}
+        group[key] = item
+    if group:
+        yield group
+
+
 def _evaluate(claims, passages, request, bind=False, repeat=False):
     string={"type":"string"}
     details=dict(role={**string,"enum":ROLES},span=string,quote=string) if bind else {}
@@ -177,12 +191,16 @@ def _evaluate(claims, passages, request, bind=False, repeat=False):
     prompt=mode+RULES+"\n原文\n"+json.dumps({k:v["text"] for k,v in passages.items()},ensure_ascii=False)
     prompt+="\n逐项核查\n"+json.dumps({k:v["text"] for k,v in claims.items()},ensure_ascii=False)
     result=request(prompt,structured_schema("claim_audit",dict.fromkeys(claims,row)))
-    if bind and not result and len(claims)>2:
+    if bind and not result and len(claims)>1:
         keys=list(claims)
         mid=len(keys)//2
-        return {k:v for group in (keys[:mid],keys[mid:]) for k,v in
-                _evaluate({i:claims[i] for i in group},passages,request,True,repeat).items()}
-    return result
+        # Do not split a dependent C/R pair even if the envelope is too small.
+        if keys[mid].startswith("R"):
+            mid = mid - 1 if mid > 1 else mid + 1
+        if mid < len(keys):
+            return {k:v for group in (keys[:mid],keys[mid:]) for k,v in
+                    _evaluate({i:claims[i] for i in group},passages,request,True,repeat).items()}
+    return {k:result[k] for k in claims if isinstance(result, dict) and isinstance(result.get(k), dict)}
 
 
 def _anchor(row,passages,text):
@@ -204,6 +222,8 @@ def _anchor(row,passages,text):
 
 
 def _replacement(row, original):
+    if not isinstance(row.get("revision"), str):
+        return ""
     span,sub=row["span"],row["revision"].strip()
     if not sub or len(sub)>len(span)*2+24 or len(sub)*2<len(span):
         return ""
@@ -253,20 +273,10 @@ def _verdict(row, passages, text, bind=False):
     return reconcile("事实",row.get("decision"),row.get("reason"))["decision"]
 
 
-def audit_claims(payload, source, request, bind=False):
-    candidates = risk_sentences(payload, source, limit=None)
-    claims = dict(list(candidates.items())[:7])
-    unselected = {k: v for k, v in candidates.items() if k not in claims}
-    if not claims:
-        return payload
-    slots=payload.get("writing_slots")
-    reserve=[tuple(r["source"]) for r in slots.values() if isinstance(r,dict) and r.get("span")
-             and isinstance(r.get("source"),list) and len(r["source"])==2
-             and all(type(i) is int for i in r["source"])] if isinstance(slots,dict) else []
-    passages=scope_evidence(source,claims,reserved=reserve) if reserve else scope_evidence(source,claims)
-    first=_evaluate(claims,passages,request,bind) if passages else {}
-    pending, issues, changes = {}, [], []
-    binding = {}
+def _audit_group(scope, claims, passages, request, bind, edits):
+    first = _evaluate(claims, passages, request, bind) if passages else {}
+    scope["first"].update(first)
+    pending, issues, binding = {}, scope["issues"], scope["binding"]
     for k,c in claims.items():
         row=first.get(k,{})
         grade=_verdict(row,passages,c["text"],bind)
@@ -275,6 +285,9 @@ def audit_claims(payload, source, request, bind=False):
         if grade=="支持":
             if bind and PRIORITY.search(c["text"]):
                 pending[k]=c
+            continue
+        if edits is None:
+            issues.append(k+" "+str(grade))
             continue
         new=str(row.get("revision") or "").strip().rstrip("。") if isinstance(row,dict) else ""
         if bind and grade in ("错误","缺限定"):
@@ -291,9 +304,11 @@ def audit_claims(payload, source, request, bind=False):
                 pending[k]=c
                 continue
         issues.append(k+" "+str(grade))
-    second=_evaluate(dict(reversed(list(pending.items()))),passages,request,bind,True) if pending else {}
-    result=dict(payload)
-    for k in sorted((k for k in pending if k.startswith("C")),key=lambda k:-claims[k]["start"]):
+    second = {}
+    for batch in _batches(dict(reversed(list(pending.items())))):
+        second.update(_evaluate(batch, passages, request, bind, True))
+    scope["second"].update(second)
+    for k in (key for key in pending if key.startswith("C")):
         alt="R"+k[1:]
         c=claims[k]
         vote=second.get(k,{})
@@ -312,14 +327,98 @@ def audit_claims(payload, source, request, bind=False):
                 bind and not _same_edit(first[k],vote,replacement)):
             issues.append(k+" 修订意见未获复核支持")
             continue
-        text,start=result[c["field"]],c["start"]
-        result[c["field"]]=text[:start]+pending[alt]["text"]+text[start+len(c["text"]):]
-        changes.append(k)
-    for date in unresolved_dates(source,"\n".join(str(v) for v in result.values() if isinstance(v,str))):
-        issues.append(date+" 未定位日期")
-    result["scope_review"]=dict(claims=claims,unselected=unselected,first=first,second=second,changes=changes,issues=issues,binding=binding,
-                                 offsets={k:[v["start"],v["end"]] for k,v in passages.items()})
+        edits[k] = pending[alt]["text"]
+
+
+def _audit_batches(payload, source, request, bind, scope, claims, edits):
+    slots = payload.get("writing_slots")
+    reserve=[tuple(r["source"]) for r in slots.values() if isinstance(r,dict) and r.get("span")
+             and isinstance(r.get("source"),list) and len(r["source"])==2
+             and all(type(i) is int for i in r["source"])] if isinstance(slots,dict) else []
+    ids = {tuple(pos): k for k, pos in scope["offsets"].items()}
+    # Never truncate a long claim or silently discard it before admission.
+    scope["unselected"].update({k: v for k,v in claims.items() if len(v["text"]) > 360})
+    for group in _batches({k: v for k,v in claims.items() if k not in scope["unselected"]}):
+        spans = scope_evidence(source, group, reserved=reserve) if reserve else scope_evidence(source, group)
+        passages = {}
+        for span in spans.values():
+            pos = (span["start"], span["end"])
+            key = ids.setdefault(pos, f"S{len(ids)+1}")
+            scope["offsets"][key] = list(pos)
+            passages[key] = span
+        # Only the current prompt's passages may support its verdicts.
+        _audit_group(scope, group, passages, request, bind, edits)
+
+
+def _date_issues(payload, source):
+    text = "\n".join(v for v in payload.values() if isinstance(v, str))
+    return [date+" 未定位日期" for date in unresolved_dates(source, text)]
+
+
+def audit_claims(payload, source, request, bind=False):
+    claims = risk_sentences(payload, source)
+    if not claims and not bind:
+        return payload
+    scope = dict(claims=claims, unselected={}, first={}, second={}, changes=[], issues=[], binding={}, offsets={})
+    result = dict(payload, scope_review=scope)
+    edits = {}
+    _audit_batches(payload, source, request, bind, scope, claims, edits)
+    # All groups use offsets in the same untouched draft.
+    for key in sorted(edits, key=lambda k: -claims[k]["start"]):
+        claim = claims[key]
+        field, start = claim["field"], claim["start"]
+        text = result[field]
+        result[field] = text[:start] + edits[key] + text[start+len(claim["text"]):]
+        claim["revised"] = edits[key]
+        scope["changes"].append(key)
+    scope["issues"].extend(_date_issues(result, source))
     return result
+
+
+def review_final_claims(payload, source, request, deep):
+    """Review new assertions without rewriting the independently checked final text."""
+    original = payload.get("scope_review")
+    if not original:
+        return
+    relation = payload["relation_audit"]
+    field = "relation_to_my_work" if deep else "recommendation"
+    value = payload.get(field, "")
+    replaced = relation["accepted"] and relation["previous"] != value
+    retired, checked = set(), Counter()
+    for key, item in original["claims"].items():
+        text = item["revised"] if key in original["changes"] else item["text"]
+        if replaced and item["field"] == field and text in relation["previous"] and text not in value:
+            retired.add(key)
+        else:
+            checked[item["field"], text] += 1
+    fresh = []
+    for item in risk_sentences(payload, source).values():
+        identity = item["field"], item["text"]
+        if checked[identity]:
+            checked[identity] -= 1
+        else:
+            fresh.append(item)
+    if retired and not any(c["field"] == field for c in fresh):
+        reason = relation["generation"]["reason"].strip().rstrip("。")
+        fresh.append(dict(field=field, text=reason, start=value.index(reason)))
+    if not fresh and not replaced:
+        return
+    scope = deepcopy(original)
+    if replaced:
+        relation["previous_scope"] = original
+    next_id = len(original["claims"]) + 1
+    for key in retired:
+        for name in ("claims", "binding", "first", "second", "unselected"):
+            scope[name].pop(key, None)
+        scope["second"].pop("R"+key[1:], None)
+    scope["changes"] = [k for k in scope["changes"] if k not in retired]
+    scope["issues"] = [s for s in scope["issues"] if s.split(" ", 1)[0] not in retired
+                       and not s.endswith(" 未定位日期")]
+    claims = {f"C{i}": item for i, item in enumerate(fresh, next_id)}
+    scope["claims"].update(claims)
+    _audit_batches(payload, source, request, True, scope, claims, edits=None)
+    scope["issues"].extend(_date_issues(payload, source))
+    payload["scope_review"] = scope
 
 
 def _same_edit(first,second,alt):

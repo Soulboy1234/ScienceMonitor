@@ -126,7 +126,7 @@ class ScienceMonitor:
         capped, details = [], []
 
         def publish(stage, index=0, **updates):
-            values = dict(stage=stage, source_total=len(sources), source_index=index, fetched_count=fetched_total, kept_count=len(kept))
+            values = dict(stage=stage, source_total=len(sources), source_index=index, source_completed=index, fetched_count=fetched_total, kept_count=len(kept))
             self._emit_progress(progress_callback, **{**values, **updates})
 
         publish("fetch_prepare", 0)
@@ -137,7 +137,7 @@ class ScienceMonitor:
             info = dict(source_id=source.id, journal=source.journal_title, limit=max_per_source,
                         received=0, parsed=0, retained=0, unique=0, capped=False, error="")
             details.append(info)
-            publish("fetching", index, current_source=source.id, current_journal=source.journal_title)
+            publish("fetching", index, source_completed=index-1, current_source=source.id, current_journal=source.journal_title)
             try:
                 with operation("fetch_source", source_id=source.id):
                     papers = self._fetch_recent_works(source, since_date, report_date, max_per_source)
@@ -190,8 +190,9 @@ class ScienceMonitor:
     ) -> tuple[Path, dict]:
         if not self.weekly_report_enabled():
             raise RuntimeError("Weekly report generation is disabled in config/runtime.json.")
-        if active_run():
-            active_run().replace_work("report", {"report_synthesis": 1, "index_sync": 1})
+        if run := active_run():
+            run.options.update(run_update=update_result is not None, window_days=window_days, report_date=report_date.isoformat())
+            run.replace_work("report", {"report_synthesis": 1, "index_sync": 1})
         self._emit_progress(progress_callback, stage="summary_generation", report_date=report_date.isoformat(), window_days=window_days)
         report_root = reports_root(self.root)
         report_path = report_root / f"{report_date.isoformat()} 周报.md"
@@ -232,13 +233,10 @@ class ScienceMonitor:
             write_report(report_root, report_date, markdown, project=self.root, changes=changes, originals=originals)
             markdown = report_path.read_text()
         cleanup_unused_report_tag_wordclouds(self.root)
-        self.storage.save_report(
-            report_date=report_date,
-            path=report_path,
-            markdown=markdown,
-            stats=stats,
-            created_at=datetime.utcnow().isoformat(timespec="seconds"),
-        )
+        if run:
+            stats.update(run_id=run.run_id, run_stats=run.snapshot(), run_options=dict(run.options))
+        self.storage.save_report(report_date=report_date, path=report_path, markdown=markdown, stats=stats,
+                                 created_at=datetime.utcnow().isoformat(timespec="seconds"))
         self._emit_progress(
             progress_callback,
             stage="sync_output",
@@ -249,9 +247,8 @@ class ScienceMonitor:
         )
         with operation("index_sync"):
             sync_out_library(self.root)
-        if active_run():
-            stats["run_id"] = active_run().run_id
-            stats["run_stats"] = active_run().snapshot()
+        if run:
+            stats["run_stats"] = run.snapshot()
         return report_path, stats
 
     def generate_article_summary_files(self, report_date: date, window_days: int = 7, **options) -> list[Path]:
@@ -370,22 +367,13 @@ class ScienceMonitor:
         reuse_existing_summaries: bool | None = None,
         upgrade_abstract_summaries: bool | None = None,
     ) -> tuple[UpdateResult, Path | None, dict]:
-        self._emit_progress(
-            progress_callback,
-            stage="starting",
-            report_date=report_date.isoformat(),
-            days_back=days_back,
-            max_per_source=max_per_source,
-            hydrate=hydrate,
-        )
-        update_result = self.update(
-            report_date=report_date,
-            days_back=days_back,
-            max_per_source=max_per_source,
-            hydrate=hydrate,
-            source_ids=source_ids,
-            progress_callback=progress_callback,
-        )
+        if run := active_run():
+            run.options.update(run_update=True, update_days_back=days_back, max_per_source=max_per_source,
+                               hydrate=hydrate, source_ids=sorted(source_ids or []))
+        self._emit_progress(progress_callback, stage="starting", report_date=report_date.isoformat(),
+                            days_back=days_back, max_per_source=max_per_source, hydrate=hydrate)
+        update_result = self.update(report_date=report_date, days_back=days_back, max_per_source=max_per_source,
+                                    hydrate=hydrate, source_ids=source_ids, progress_callback=progress_callback)
         if not self.weekly_report_enabled():
             self._emit_progress(
                 progress_callback,

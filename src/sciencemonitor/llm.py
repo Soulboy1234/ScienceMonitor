@@ -40,7 +40,7 @@ from .llm_contracts import (
 )
 from .models import ArticleSummaryResult
 from .tag_review import review_generated_tags
-from .model_diagnostics import api_call
+from .model_diagnostics import api_call, record_codex_usage
 from .analysis_capacity import (
     _atomic_json, complete_manifest, envelope_size, generation_guard, IncompleteAnalysis, ScientificConflict,
     prepare_source, reusable_analysis, selection_signature,
@@ -299,9 +299,20 @@ class AnalysisEngine:
         cached = self._read_json_cache("articles", cache_key)
         if cached and facts and not article_results.valid_cache(cached, source):
             cached = None
+        from .summary_coverage import article_fields_hash, body_hash, reviewed_article
         reusable = cached and reusable_analysis(cached, source=source, root=self.root)
+        if reusable:
+            record = cached["coverage"]
+            review = record.get("science_review")
+            reusable = (record.get("article_fields_hash") == article_fields_hash(cached)
+                        and record.get("model_route") == route_key(self)
+                        and isinstance(review, dict) and review.get("version") == REVIEW_VERSION
+                        and (review.get("status") == "needs_review" or reviewed_article(record)))
         if reusable and not check_article(cached):
-            if active_run(): active_run().set_work('model_analysis', 0)
+            if run := active_run():
+                run.set_work("model_analysis", 0)
+                run.actions["article_cache_hits"] += 1
+                run.emit(operation="article_cache", status="completed", science_status=review["status"])
             return self._article_from_payload(cached)
 
         def article_row(text):
@@ -342,6 +353,8 @@ class AnalysisEngine:
                     break
             payload = self._review_payload(payload, source, coverage, issues, deep=False, title=row["title"], facts=facts)
             result = self._article_from_payload({**payload, "coverage": coverage})
+        coverage.update(model_route=route_key(self), article_fields_hash=article_fields_hash(payload),
+                        reviewed_hash=body_hash(result.body, result.one_sentence, result.recommendation))
         result.coverage.update(complete_manifest(self, coverage))
         # Keep original tags so changes to the runtime taxonomy are applied on reuse.
         self._write_json_cache("articles", cache_key, {**payload, "coverage": result.coverage})
@@ -370,7 +383,7 @@ class AnalysisEngine:
     def _review_payload(self, payload, source, coverage, issues, *, deep, title="", facts=None):
         verified = bool(facts and not deep and article_results.enabled(self, source))
         alignment = None
-        if self.provider=="ollama_api" and not issues and payload.get("evidence_quotes") and len(source)>1000:
+        if self.provider=="ollama_api" and not issues and payload.get("evidence_quotes") and (not deep or len(source)>1000):
             def request(prompt,schema):
                 name = schema["name"] + "_" + coverage["source_hash"][:16]
                 try:
@@ -418,9 +431,6 @@ class AnalysisEngine:
         return ArticleAnalysis(tags=self._normalize_tags([str(item).strip() for item in payload.get("tags", []) if str(item).strip()]), coverage=payload.get("coverage", {}), **fields)
 
     def matches_route(self, summary):
-        if not summary.model_route:
-            return (summary.science_status == "unknown" and summary.analysis_coverage == "unknown"
-                    and not summary.note_contract and "<!-- sciencemonitor-analysis:" not in summary.rendered_markdown)
         self._ensure_supported_provider()
         return summary.model_route == route_key(self)
 
@@ -430,8 +440,9 @@ class AnalysisEngine:
             return None
         self._ensure_supported_provider()
 
-        if any(not self.matches_route(summary) for summary in summaries):
-            raise ValueError("总结与周报所选模型不一致或缺少来源证明。")
+        from .summary_coverage import pending_review
+        if any(pending_review(summary, self) for summary in summaries):
+            raise ValueError("单篇总结尚待复核、模型不一致或缺少来源证明。")
         selected_summaries = list(summaries)
         summary_signature = json.dumps([
             (str(s.row["doi"] or s.row["fingerprint"] or s.note_title), s.tags,
@@ -442,26 +453,44 @@ class AnalysisEngine:
                   else self._build_report_prompt)(report_date, selected_summaries)
         schema = self._report_schema(selected_summaries)
         cache_key = self._task_key("report", "selection-v2", signature_hash, prompt, schema)
-        cached = self._read_json_cache("reports", cache_key)
-        if cached and not any(i.get("fallback") for i in cached.get("batch_diagnostics", [])):
-            return self._report_from_payload(validate_evidence_payload(validate_report_topic_memberships(cached, selected_summaries), selected_summaries), selected_summaries)
+        def checked(data):
+            data = validate_report_topic_memberships(data, selected_summaries)
+            data = validate_evidence_payload(data, selected_summaries)
+            analysis = self._report_from_payload(data, selected_summaries)
+            reusable = "evidence_sections" in data and all(i.get("fallback") is False for i in analysis.batch_diagnostics)
+            return data, analysis, reusable
 
-        if self.provider not in {"codex_local", "chatgpt_web_manual"} and not envelope_size(self.config.get(self.provider, {}), prompt, schema)["fits"]:
-            from .report_batches import bounded_report_payload
-            payload = bounded_report_payload(self, report_date, selected_summaries, cache_key)
-        else:
-            payload = self._run_structured(
-                prompt,
-                schema,
-                f"report_{cache_key}",
-                reasoning_effort=self._analysis_reasoning_effort("report"),
-                manual_context=self._manual_context_for_report(report_date, selected_summaries),
-            )
-        payload = validate_report_topic_memberships(payload, selected_summaries)
-        payload = validate_evidence_payload(payload, selected_summaries)
-        if not any(i.get("fallback") for i in payload.get("batch_diagnostics", [])):
-            self._write_json_cache("reports", cache_key, payload)
-        return self._report_from_payload(payload, selected_summaries)
+        from .report_batches import bounded_report_payload
+        automatic = self.provider not in {"codex_local", "chatgpt_web_manual"}
+        for cached in (True, False):
+            if cached:
+                payload = self._read_json_cache("reports", cache_key)
+                if not payload or not isinstance(payload.get("evidence_sections"), list):
+                    continue
+            elif automatic and not envelope_size(self.config.get(self.provider, {}), prompt, schema)["fits"]:
+                payload = bounded_report_payload(self, report_date, selected_summaries, cache_key)
+            else:
+                payload = self._run_structured(prompt, schema, f"report_{cache_key}",
+                    reasoning_effort=self._analysis_reasoning_effort("report"),
+                    manual_context=self._manual_context_for_report(report_date, selected_summaries))
+            try:
+                payload, analysis, reusable = checked(payload)
+            except (AttributeError, TypeError, ValueError):
+                if cached:
+                    continue
+                raise
+            if cached and reusable:
+                return analysis
+            if not reusable:
+                repaired = automatic and "evidence_sections" in payload and bounded_report_payload(
+                    self, report_date, selected_summaries, cache_key, repair=(payload, analysis.batch_diagnostics))
+                if repaired:
+                    payload, analysis, reusable = checked(repaired)
+                elif cached:
+                    continue
+            if reusable:
+                self._write_json_cache("reports", cache_key, payload)
+            return analysis
 
     def analyze_deep_read(
         self,
@@ -1310,6 +1339,7 @@ class AnalysisEngine:
                     ) from exc
         finally:
             shutil.rmtree(exec_root, ignore_errors=True)
+            record_codex_usage(stderr_path)
         if not output_path.exists():
             stderr_text = stderr_path.read_text(encoding="utf-8") if stderr_path.exists() else ""
             raise RuntimeError(_summarize_codex_missing_output(stderr_text, stderr_path))

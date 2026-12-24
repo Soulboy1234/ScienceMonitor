@@ -4,12 +4,19 @@ import time
 from pathlib import Path
 from threading import Thread, Event
 from uuid import uuid4
-from .run_events import RunEvents, timestamp
+from .run_events import RunEvents, active_run, timestamp
 from typing import Any, Callable
 
 from .config_ui_runtime import read_config_ui_runtime_state, set_weekly_report_job_state
+from .config_ui_result_cards import report_operation_message
 from .llm import AnalysisProviderTimeout, AnalysisQuotaExceeded
 from .pipeline import ScienceMonitor
+
+
+def _run_options(params):
+    keys = ("run_update", "window_days", "update_days_back", "max_per_source", "hydrate",
+            "reuse_existing_summaries", "upgrade_abstract_summaries")
+    return {**{k: params[k] for k in keys if k in params}, "source_ids": sorted(params.get("source_ids") or [])}
 
 
 def start_report_action(project: Path, params: dict[str, Any]) -> dict[str, str]:
@@ -23,18 +30,16 @@ def start_report_action(project: Path, params: dict[str, Any]) -> dict[str, str]
     set_weekly_report_job_state(
         project,
         {
-            "status": "running",
-            "run_id": params["_run_id"],
-            "heartbeat_at": started_at,
-            "last_progress_at": started_at,
-            "job_type": "weekly_report", "pdf_request": None,
-            "started_at": started_at,
-            "step": "准备启动",
-            "message": "已接收周报任务，正在准备执行。",
+            "status": "running", "run_id": params["_run_id"], "run_options": _run_options(params),
+            "heartbeat_at": started_at, "last_progress_at": started_at, "started_at": started_at,
+            "job_type": "weekly_report", "pdf_request": None, "paper_id": "",
+            "step": "准备启动", "message": "已接收周报任务，正在准备执行。",
             "run_update": bool(params["run_update"]),
             "report_date": params["report_date"].isoformat(),
             "window_days": int(params["window_days"]),
-            **dict.fromkeys(("fetched_count kept_count paper_count journal_count source_index source_total summary_total summary_completed summary_current_index summary_token_samples summary_skipped").split(), 0),
+            **dict.fromkeys(("fetched_count kept_count paper_count journal_count source_index source_completed source_total "
+                             "summary_total summary_completed summary_current_index summary_token_samples summary_skipped "
+                             "fallback_reuse_count quote_location_count summary_token_total summary_request_samples summary_usage_unknown report_batch_fallbacks").split(), 0),
             **dict.fromkeys(("summary_current_title summary_provider summary_model summary_reasoning_effort").split(), ""),
             "summary_avg_tokens": None, "summary_current_journal": "", "review_pending_count": 0,
             "stage": "starting", "run_stats": {}, "source_details": [], "source_messages": [],
@@ -46,20 +51,10 @@ def start_report_action(project: Path, params: dict[str, Any]) -> dict[str, str]
         },
     )
 
-    worker = Thread(
-        target=_run_report_job_worker,
-        args=(project, params),
-        name="sciencemonitor-ui-weekly-report",
-        daemon=True,
-    )
-    worker.start()
-    return {
-        "kind": "ok",
-        "title": "周报任务已开始",
-        "message": "后台任务已启动，周报页面会实时刷新运行状态。",
-        "path": "",
-        "extra_path": "",
-    }
+    Thread(target=_run_report_job_worker, args=(project, params),
+           name="sciencemonitor-ui-weekly-report", daemon=True).start()
+    return dict(kind="ok", title="周报任务已开始", message="后台任务已启动，周报页面会实时刷新运行状态。",
+                path="", extra_path="")
 
 
 def execute_report_action(
@@ -69,20 +64,16 @@ def execute_report_action(
     progress_callback: Callable[[dict], None] | None = None,
 ) -> dict[str, str]:
     monitor = ScienceMonitor(project)
-    from .run_events import active_run
-    if active_run():
-        active_run().configure_engine(getattr(monitor, "analysis_engine", None))
     try:
+        if run := active_run():
+            run.configure_engine(getattr(monitor, "analysis_engine", None))
+        options = dict(report_date=params["report_date"], progress_callback=progress_callback,
+                       reuse_existing_summaries=params.get("reuse_existing_summaries"),
+                       upgrade_abstract_summaries=params.get("upgrade_abstract_summaries"))
         if params["run_update"]:
             update_result, report_path, stats = monitor.run_daily(
-                report_date=params["report_date"],
-                days_back=params["update_days_back"],
-                max_per_source=params["max_per_source"],
-                hydrate=params["hydrate"],
-                source_ids=params["source_ids"] or None,
-                progress_callback=progress_callback,
-                reuse_existing_summaries=params.get("reuse_existing_summaries"),
-                upgrade_abstract_summaries=params.get("upgrade_abstract_summaries"),
+                **options, days_back=params["update_days_back"], max_per_source=params["max_per_source"],
+                hydrate=params["hydrate"], source_ids=params["source_ids"] or None,
             )
             message = f"本次更新获取 {update_result.fetched_count} 条候选，保留 {update_result.kept_count} 篇。"
             details = getattr(update_result, "source_details", [])
@@ -92,19 +83,10 @@ def execute_report_action(
             if update_result.error_count > errors:
                 message += " 另有论文身份冲突，请核对入库记录。"
         else:
-            _emit_report_progress(
-                progress_callback,
-                stage="building_report",
-                report_date=params["report_date"].isoformat(),
-                window_days=params["window_days"],
-            )
-            report_path, stats = monitor.generate_windowed_report(
-                report_date=params["report_date"],
-                window_days=params["window_days"],
-                progress_callback=progress_callback,
-                reuse_existing_summaries=params.get("reuse_existing_summaries"),
-                upgrade_abstract_summaries=params.get("upgrade_abstract_summaries"),
-            )
+            if progress_callback:
+                progress_callback(dict(stage="building_report", report_date=params["report_date"].isoformat(),
+                                       window_days=params["window_days"]))
+            report_path, stats = monitor.generate_windowed_report(**options, window_days=params["window_days"])
             message = f"已基于当前数据库重建周报，窗口 {params['window_days']} 天。"
             if params["source_ids"]:
                 message += " 注意：未勾选“先更新再生成”时，限定期刊 source_ids 不生效。"
@@ -123,19 +105,10 @@ def execute_report_action(
             message += f" 周报证据选择有 {fallbacks} 处回退。"
         if limited:
             message += f" 有 {limited} 处证据选择达到条数上限。"
-        return {
-            "kind": "ok",
-            "title": title,
-            "summarized_count": str(available),
-            "review_pending_count": str(review),
-            "missing_source_count": str(missing),
-            "report_batch_fallbacks": str(fallbacks),
-            "message": message,
-            "path": str(report_path),
-            "paper_count": str(stats.get("paper_count", 0)),
-            "journal_count": str(stats.get("journal_count", 0)),
-            "skipped_summary_count": str(stats.get("skipped_summary_count", 0)),
-        }
+        return dict(kind="ok", title=title, message=message, path=str(report_path),
+                    summarized_count=str(available), review_pending_count=str(review), missing_source_count=str(missing),
+                    report_batch_fallbacks=str(fallbacks), paper_count=str(total), journal_count=str(stats.get("journal_count", 0)),
+                    skipped_summary_count=str(skipped))
     finally:
         monitor.close()
 
@@ -160,38 +133,19 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
         if event_status is not None:
             updates["operation_status"] = event_status
         elapsed_seconds = max(time.monotonic() - started_monotonic, 0.0)
-        existing_job = read_config_ui_runtime_state(project).get("report_job", {})
-        if not isinstance(existing_job, dict):
-            existing_job = {}
-        state_values = {**existing_job, **updates}
-        stage = str(state_values.get("stage", "") or "")
-        source_total = int(state_values.get("source_total") or 0)
-        source_index = int(state_values.get("source_index") or 0)
-        estimated_total = _estimate_total_seconds(elapsed_seconds, stage, source_index, source_total)
-        message = str(state_values.get("message", "") or "")
-        if "message" not in updates:
-            operation_label = {"inbox_match": "匹配下载目录中的 PDF", "browser_pdf": "补取并核验论文 PDF", "source_acquisition": "补取论文来源", "model_analysis": "模型分析", "cache_lookup": "查询分析缓存", "note_write": "校验并写入笔记", "report_synthesis": "综合周报", "index_sync": "同步索引"}.get(str(updates.get("operation", "")), _report_step_label(stage))
-            message = f"正在{operation_label}。" if updates.get("operation_status") == "started" else f"{operation_label}：{updates.get('operation_status', '处理中')}。"
-        current_source = str(state_values.get("current_source", "") or "")
+        stage = updates.get("stage") or read_config_ui_runtime_state(project).get("report_job", {}).get("stage")
+        step = _report_step_label(stage)
+        if updates.get("operation") != "paper_result":
+            updates.update(admission="", result="", fallback_reuse=False, quote_located=False, paper_tokens=None)
         if stage != "summary_generation":
             updates.update(summary_current_title="", summary_current_journal="")
         if stage != "fetching":
-            current_source = updates["current_journal"] = ""
-        guarded_state(
-            project,
-            {
-                **updates,
-                "step": _report_step_label(stage),
-                "message": message,
-                "elapsed_seconds": round(elapsed_seconds, 1),
-                "estimated_total_seconds": round(estimated_total, 1) if estimated_total is not None else None,
-                "current_source": current_source,
-                "fetched_count": int(state_values.get("fetched_count") or 0),
-                "kept_count": int(state_values.get("kept_count") or 0),
-                "source_index": source_index,
-                "source_total": source_total,
-            },
-        )
+            updates.update(current_source="", current_journal="")
+        if "source_index" in updates:
+            updates.setdefault("source_completed", updates["source_index"])
+        updates.update(step=step, message=updates.get("message") or report_operation_message(updates, step),
+                       elapsed_seconds=round(elapsed_seconds, 1), estimated_total_seconds=None)
+        guarded_state(project, updates)
 
     try:
         result = _execute_with_heartbeat(project, params, run_id, _update_status)
@@ -247,12 +201,6 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
     )
 
 
-def _emit_report_progress(callback: Callable[[dict], None] | None, **payload: Any) -> None:
-    if callback is None:
-        return
-    callback(payload)
-
-
 def _report_step_label(stage: object) -> str:
     labels = {
         "starting": "准备启动",
@@ -284,7 +232,7 @@ def _execute_with_heartbeat(project, params, run_id, callback):
     thread = Thread(target=heartbeat, name="weekly-report-heartbeat", daemon=True)
     thread.start()
     try:
-        with RunEvents(project, callback, run_id=run_id) as run:
+        with RunEvents(project, callback, run_id=run_id, options=_run_options(params)) as run:
             run.pdf_helper = params.get("pdf_helper", "")
             return execute_report_action(project, params, progress_callback=callback)
     finally:

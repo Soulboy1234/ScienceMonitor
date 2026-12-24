@@ -6,7 +6,7 @@ import time
 from .analysis_capacity import envelope_size
 from .config import logs_root
 from .run_events import active_run, timestamp
-from .token_monitor import record_api_usage
+from .token_monitor import record_api_usage, parse_codex_total_tokens
 from .task_model import identity, pin
 
 
@@ -21,7 +21,7 @@ def record_response(engine, settings, prompt, schema, name, *, usage=None, metad
                 response_metadata=metadata,status=status,error=error)
     record.update(identity(engine), reported_model=metadata.get("model") or "")
     run=active_run()
-    if run:record['run_id']=run.run_id
+    if run: record.update(run_id=run.run_id, paper_id=run.paper_id, stage=run.stage)
     path=logs_root(engine.root)/'model_diagnostics'/'responses.jsonl'
     path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('a') as stream:stream.write(json.dumps(record,ensure_ascii=False)+'\n')
@@ -40,3 +40,13 @@ def api_call(engine, provider, settings, prompt, schema, name, call):
         raise
     record_response(engine,settings,prompt,schema,name,usage=result.usage,metadata=getattr(result,'metadata',{}))
     return result
+
+
+def record_codex_usage(stderr_path):
+    if run := active_run():
+        run.actions["model_requests"] += 1
+        try:
+            tokens = parse_codex_total_tokens(stderr_path)
+        except OSError:
+            tokens = None
+        run.record_usage(tokens)

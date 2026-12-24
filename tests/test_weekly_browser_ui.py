@@ -68,7 +68,14 @@ def test_progress_across_real_ui_polls(tmp_path):
         assert not page.locator(".status-current-paper").count()
         refresh(status="error", message="已中断")
         assert not page.locator(".status-current-paper").count()
-        refresh(stage="fetching", current_source="jgr", current_journal="JGR", run_stats={}, source_messages=[])
+        refresh(summary_total=3, summarized_count=1, review_pending_count=1, fallback_reuse_count=1,
+                summary_token_total=42, summary_token_samples=2, summary_request_samples=4, summary_avg_tokens=21,
+                run_stats=dict(results=dict(reused=1, created=1, pending=1)))
+        metrics = page.locator("[data-weekly-report-status-body]")
+        assert all(label in metrics.inner_text() for label in ("可参与综合", "已生成待复核", "回退复用", "已计量 4 次请求"))
+        refresh(stage="fetching", current_source="jgr", current_journal="JGR", run_stats={}, source_messages=[],
+                source_index=1, source_total=2, source_completed=0)
+        assert "0/2" in metrics.inner_text()
         assert todo.is_hidden()
         assert panel.is_hidden() and "JGR" in page.locator(".status-operation-source").inner_text()
         page.evaluate("""() => {

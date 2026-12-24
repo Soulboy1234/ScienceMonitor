@@ -55,6 +55,34 @@ def result_file_revision(path_value: str) -> str:
     return f"{stat.st_mtime_ns}:{stat.st_size}"
 
 
+SOURCE_LABELS = {
+    "rate_limited": "限流", "access_denied": "访问被拒绝", "skipped_cooldown": "冷却跳过",
+    "timeout": "超时", "no_open_copy": "无公开副本", "invalid_document": "文档不匹配",
+    "budget_exhausted": "预算耗尽", "http_error": "网络错误",
+}
+
+
+def report_operation_message(event, stage):
+    operation, status = event.get("operation"), event.get("operation_status")
+    if operation == "source_request":
+        reason = SOURCE_LABELS.get(event.get("reason_code"), "请求异常")
+        if status in ("failed", "skipped"):
+            return f"单次来源请求{reason}，仍在处理本篇。"
+        return "已收到来源响应，正在核验材料。"
+    if operation == "paper_result":
+        if event.get("fallback_reuse"):
+            return "本篇分析未完成，已回退复用原笔记。"
+        return {"pending_review": "本篇已生成，待复核。", "failed": "本篇分析未完成。",
+                "eligible": "本篇可参与综合。"}.get(event.get("admission"), "本篇处理结束。")
+    label = {"inbox_match": "匹配下载目录中的 PDF", "browser_pdf": "补取并核验论文 PDF",
+             "source_resolution": "确认论文材料", "full_text_search": "检索全文", "source_acquisition": "补取论文来源",
+             "model_analysis": "调用模型分析", "cache_lookup": "查询分析缓存", "note_write": "校验并写入笔记",
+             "report_synthesis": "综合周报", "report_write": "写入周报", "index_sync": "同步索引"}.get(operation, stage)
+    if status == "failed":
+        return f"子任务中断（{label}），正在处理异常。"
+    return f"正在{label}。" if status == "started" else f"{stage}。"
+
+
 def render_weekly_report_status_card(report_job: object) -> str:
     if not isinstance(report_job, dict) or not report_job:
         body = '<div class="status-check-item" data-weekly-report-status-body><strong>未运行</strong><p>当前没有正在执行的周报任务。</p></div>'
@@ -179,7 +207,7 @@ def _task_metrics(report_job: dict) -> list[tuple[str, str, str]]:
         _append_metric(metrics, "暂停原因", "本地模型超时", "单次模型调用超过配置时限，可调大超时后继续。")
     source_total = int(report_job.get("source_total", 0) or 0)
     if source_total:
-        _append_metric(metrics, "来源进度", f"{int(report_job.get('source_index', 0) or 0)}/{source_total}", "已处理的期刊来源数 / 本轮计划处理的来源总数，不是论文数量。")
+        _append_metric(metrics, "来源进度", f"{int(report_job.get('source_completed', report_job.get('source_index', 0)) or 0)}/{source_total}", "已处理的期刊来源数 / 本轮计划处理的来源总数，不是论文数量。")
     run_id = str(report_job.get("run_id", "") or "")
     if run_id:
         _append_metric(metrics, "运行 ID", run_id[:12], "本次任务的唯一标识，用于在运行事件日志中定位问题。")
@@ -207,7 +235,7 @@ def _summary_metrics(report_job: dict, results: dict) -> tuple[list[tuple[str, s
         reused, created, updated, failed, pending = (
             int(results.get(k) or 0) for k in ('reused', 'created', 'updated', 'failed', 'pending'))
         _append_metric(success, "成功完成", reused + created + updated, "互斥结果中复用、新建和更新的总和。")
-        _append_metric(success, "其中：复用", reused, "直接使用已有且仍有效的单篇总结，没有重新调用模型。")
+        _append_metric(success, "其中：复用", reused, "沿用已有的单篇总结，含本轮尝试分析后回退的笔记。")
         _append_metric(success, "其中：新建", created, "本轮首次生成并写入单篇总结的论文数量。")
         _append_metric(success, "其中：更新", updated, "已有总结因材料升级等原因被本轮重写的论文数量。")
         _append_metric(problem, "未成功", failed + pending, "失败与尚未处理完成的论文总和。")
@@ -218,6 +246,12 @@ def _summary_metrics(report_job: dict, results: dict) -> tuple[list[tuple[str, s
         completed = int(report_job.get("summary_completed", 0) or 0)
         if total:
             _append_metric(problem, "待处理", max(0, total - completed), "尚未到达最终处理结果的论文数量。")
+    if "summarized_count" in report_job and (report_job.get("summary_total") or results):
+        _append_metric(success, "其中：可参与综合", report_job["summarized_count"], "已通过本轮周报准入检查的笔记数。")
+    if located := report_job.get("quote_location_count"):
+        _append_metric(success, "有引文定位记录", located, "至少一处原文定位，仍可能有其他主张待核。")
+    if fallback := report_job.get("fallback_reuse_count"):
+        _append_metric(success, "复用中：回退复用", fallback, "本次分析未完成，保留先前笔记。是否可参与综合另行判断。")
     if review := int(report_job.get("review_pending_count", 0) or 0):
         _append_metric(success, "其中：已生成待复核", review, "已写成笔记并单独列出，暂不参与综合。")
     skipped = int(report_job.get("summary_skipped", 0) or 0)
@@ -234,7 +268,7 @@ def _material_metrics(sources: dict, coverage: dict) -> tuple[list[tuple[str, st
             int(sources.get(k) or 0) for k in ('full_text', 'abstract', 'missing', 'unknown'))
         _append_metric(success, "材料可用", full_text + abstract, "全文和仅摘要的总和；两者是材料来源的互斥分项。")
         _append_metric(success, "其中：全文", full_text, "找到并使用了通过正文质量检查的全文材料。")
-        _append_metric(success, "其中：仅摘要", abstract, "没有可用全文，本轮只依据摘要生成或复用总结。")
+        _append_metric(success, "其中：仅摘要", abstract, "本轮采用摘要级笔记，可能已取得全文但分析尚未完成。")
         _append_metric(problem, "材料异常", missing + unknown_source, "缺材料和来源未知的总和。")
         _append_metric(problem, "其中：缺材料", missing, "既没有可用全文，也没有足以分析的摘要。")
         _append_metric(problem, "其中：来源未知", unknown_source, "旧记录或异常路径未能明确标注材料来源。")
@@ -266,11 +300,19 @@ def _model_metrics(report_job: dict, actions: dict) -> list[tuple[str, str, str]
     if provider == "codex_local" and reasoning:
         _append_metric(metrics, "推理强度", reasoning, "仅 Codex 本地 provider 使用的推理强度设置。")
     if average_tokens:
-        _append_metric(metrics, "平均单篇 token", average_tokens, "本轮新发生的单篇模型请求中，有 token 记录样本的平均总 token。")
-    elif report_job.get("summary_total") and provider in {"codex_local", "openai_api", "openrouter_api", "ollama_api"} and not report_job.get("summary_token_samples"):
+        help_text = ("单篇阶段已记录的 token 总数除以有用量记录的论文数，含分块、核查和重试。"
+                     if "summary_request_samples" in report_job else "旧版按部分单篇请求统计的平均用量。")
+        _append_metric(metrics, "平均单篇 token", average_tokens, help_text)
+    elif report_job.get("summary_total") and provider in {"codex_local", "openai_api", "openrouter_api", "ollama_api"}:
         _append_metric(metrics, "平均单篇 token", "暂无可用统计", "本轮没有新的可计量单篇模型请求，或 provider 未返回 token 用量。")
+    if samples := report_job.get("summary_request_samples"):
+        _append_metric(metrics, "单篇阶段 token", report_job.get("summary_token_total"), f"已计量 {samples} 次请求，涉及 {report_job.get('summary_token_samples', 0)} 篇，未计入周报综合。")
+    if unknown := report_job.get("summary_usage_unknown"):
+        _append_metric(metrics, "用量未知请求", unknown, "这些单篇请求没有可用的 token 记录，未纳入统计。")
     if actions:
         _append_metric(metrics, "模型请求", actions.get("model_requests", 0), "实际发给模型的请求次数；分块、重试和周报综合会使它高于论文数。")
+        if hits := actions.get("article_cache_hits"):
+            _append_metric(metrics, "单篇分析缓存命中", hits, "沿用已有分析重建笔记，原有待核项仍然有效。")
         _append_metric(metrics, "格式修复", actions.get("model_repairs", 0), "模型结构化输出不合规后触发的修复或重试次数。")
         _append_metric(metrics, "全文搜索", actions.get("full_text_search", 0), "为论文寻找可用全文或公开副本的搜索次数。")
         _append_metric(metrics, "摘要升级", actions.get("full_text_upgrades", 0), "已有摘要级总结成功升级为全文级总结的次数。")
@@ -343,16 +385,11 @@ def _split_group(title, description, left, right):
 def _render_source_failure_host_details(report_job: dict) -> str:
     run_stats = report_job.get("run_stats") if isinstance(report_job.get("run_stats"), dict) else {}
     hosts = run_stats.get("source_failures_by_host") if isinstance(run_stats.get("source_failures_by_host"), dict) else {}
-    labels = {
-        "rate_limited": "限流", "access_denied": "访问被拒绝", "skipped_cooldown": "冷却跳过",
-        "timeout": "超时", "no_open_copy": "无公开副本", "invalid_document": "文档不匹配",
-        "budget_exhausted": "预算耗尽", "http_error": "网络错误",
-    }
     items: list[str] = []
     for host, reasons in hosts.items():
         if not isinstance(reasons, dict):
             continue
-        detail = " / ".join(f'{labels.get(str(key), str(key))} {value}' for key, value in reasons.items())
+        detail = " / ".join(f'{SOURCE_LABELS.get(str(key), str(key))} {value}' for key, value in reasons.items())
         affected = run_stats.get("affected_by_host", {}).get(host)
         suffix = f" · 涉及 {int(affected)} 篇" if affected else ""
         items.append(f'<li><span class="mono">{html.escape(str(host))}</span>：{html.escape(detail)}{suffix}</li>')

@@ -141,11 +141,12 @@ def generate_article_summary_results(
     crossref = CrossrefClient(http) if http is not None else None
     pending_manual_requests = []
     summary_progress = build_summary_progress_tracker(analysis_engine, total=len(rows))
-    emit_summary_progress(progress_callback, summary_progress)
-
     run = active_run()
     if run:
         run.total = len(rows)
+        run.options.update(reuse_existing_summaries=reuse_existing_summaries, upgrade_abstract_summaries=upgrade_abstract_summaries)
+    emit_summary_progress(progress_callback, summary_progress)
+    if run:
         for row in rows:
             path = _existing_summary_output_path(existing_files, row)
             run.replace_work(str(row_value(row, "doi") or row_value(row, "fingerprint") or display_title(row)),
@@ -167,9 +168,9 @@ def generate_article_summary_results(
             lambda: _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)[1],
             allow_browser=current_browser() is not None)):
             results.append(existing)
-            finish_summary(row, "reused", existing)
+            finish_summary(row, "reused", existing, engine=analysis_engine)
             used_paths.add(existing.output_path)
-            mark_summary_progress_completed(summary_progress, analysis_engine)
+            mark_summary_progress_completed(summary_progress)
             emit_summary_progress(progress_callback, summary_progress)
             continue
 
@@ -188,54 +189,38 @@ def generate_article_summary_results(
                 results.append(summary_result)
                 if run and existing is not None and ABSTRACT_ONLY_TAG in existing.tags and summary_result.source_status == "full_text":
                     run.actions["full_text_upgrades"] += 1
-                finish_summary(row, "updated" if _existing_summary_output_path(existing_files, row) else "created", summary_result)
+                finish_summary(row, "updated" if _existing_summary_output_path(existing_files, row) else "created", summary_result, engine=analysis_engine)
                 existing_files[summary_key(row)] = existing_files[summary_key(effective_row)] = summary_result.output_path
             else:
                 finish_summary(effective_row, "failed")
-        except IncompleteAnalysis as exc:
+        except ManualResponsePending as exc:
+            pending_manual_requests.append(exc.bundle)
+            finish_summary(effective_row, "failed", reason=type(exc).__name__)
+        except (IncompleteAnalysis, AnalysisProviderTimeout, AnalysisProviderInvalidOutput) as exc:
+            if not isinstance(exc, IncompleteAnalysis) and (skipped_summary_results is None or exc.provider != "ollama_api"):
+                raise
             conflict = isinstance(exc, ScientificConflict)
             old = None if conflict else _recover_current(existing_files, row, template_text, project, analysis_engine)
             if old is not None:
                 results.append(old)
-                finish_summary(row, "reused", old)
+                finish_summary(row, "reused", old, engine=analysis_engine, reason=type(exc).__name__)
             elif skipped_summary_results is not None:
+                if isinstance(exc, IncompleteAnalysis):
+                    reason = "科学事实冲突，需人工复核。" if conflict else "全文分块分析未完成，可重试尚未完成的分块。"
+                else:
+                    reason = (f"单篇分析超时（{exc.timeout_seconds} 秒），可重试该篇。"
+                              if isinstance(exc, AnalysisProviderTimeout) else exc.ui_message())
                 skipped_summary_results.append(SkippedArticleSummary(
-                    row=dict(effective_row),
-                    reason="科学事实冲突，需人工复核。" if conflict else "全文分块分析未完成，可重试尚未完成的分块。",
-                    error=str(exc),
+                    row=dict(effective_row), reason=reason, provider=getattr(exc, "provider", ""),
+                    request_name=getattr(exc, "request_name", ""), error=str(exc),
                 ))
-                finish_summary(effective_row, "failed")
-            else:
-                raise
-            (mark_summary_progress_completed(summary_progress, analysis_engine) if old is not None else mark_summary_progress_skipped(summary_progress))
-            emit_summary_progress(progress_callback, summary_progress)
-            continue
-        except ManualResponsePending as exc:
-            pending_manual_requests.append(exc.bundle)
-            finish_summary(effective_row, "failed")
-            mark_summary_progress_completed(summary_progress, analysis_engine)
-            emit_summary_progress(progress_callback, summary_progress)
-            continue
-        except (AnalysisProviderTimeout, AnalysisProviderInvalidOutput) as exc:
-            if skipped_summary_results is None or exc.provider != "ollama_api":
-                raise
-            old = _recover_current(existing_files, row, template_text, project, analysis_engine)
-            if old is not None:
-                results.append(old)
-                finish_summary(row, "reused", old)
-                mark_summary_progress_completed(summary_progress, analysis_engine)
-            else:
-                reason = (f"单篇分析超时（{exc.timeout_seconds} 秒），可重试该篇。"
-                          if isinstance(exc, AnalysisProviderTimeout) else exc.ui_message())
-                skipped_summary_results.append(SkippedArticleSummary(
-                    row=dict(effective_row), reason=reason, provider=exc.provider,
-                    request_name=exc.request_name, error=str(exc),
-                ))
-                finish_summary(effective_row, "failed")
+                finish_summary(effective_row, "failed", reason=type(exc).__name__)
                 mark_summary_progress_skipped(summary_progress)
-            emit_summary_progress(progress_callback, summary_progress)
-            continue
-        mark_summary_progress_completed(summary_progress, analysis_engine)
+                emit_summary_progress(progress_callback, summary_progress)
+                continue
+            else:
+                raise
+        mark_summary_progress_completed(summary_progress)
         emit_summary_progress(progress_callback, summary_progress)
 
     if pending_manual_requests: raise RuntimeError(render_manual_pending_message(pending_manual_requests))

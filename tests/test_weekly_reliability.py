@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from tests.test_weekly_admission import reviewed_notes
 
 from tests.test_report_quality_regressions import summaries_for_groups
 from sciencemonitor.reporting_support import report_topic_memberships, validate_report_topic_memberships
@@ -43,9 +44,10 @@ def test_engine_cache_revalidates_explicit_body(tmp_path):
     from datetime import date
     engine = engine_for_batch(tmp_path)
     data = json.loads((FIXTURES / 'observed_topics.json').read_text())
-    with patch.object(engine, '_read_json_cache', return_value=data), patch.object(engine, '_run_structured') as run:
-        assert engine.analyze_report(date(2026, 11, 16), observed_summaries()).topic_insights == []
-    run.assert_not_called()
+    with patch.object(engine, '_read_json_cache', return_value=data), \
+         patch.object(engine, '_run_structured', return_value=dict(claims=[], work_implication=[])) as run:
+        assert engine.analyze_report(date(2026, 11, 16), reviewed_notes(engine, observed_summaries())).topic_insights == []
+    assert run.called and all(call.args[1]['name'] == 'report_section_claims' for call in run.call_args_list)
 
 
 def test_direct_render_does_not_bypass_reference_guard():

@@ -386,7 +386,7 @@
     if (elapsed) taskMetrics.push(statusMetric("运行时长", elapsed, "从本次任务启动到当前状态累计经过的时间。"));
     if (reportJob.status === "paused_quota") taskMetrics.push(statusMetric("暂停原因", "等待额度恢复", "模型额度不足；已完成结果会保留，恢复后可继续。"));
     if (reportJob.status === "paused_timeout") taskMetrics.push(statusMetric("暂停原因", "本地模型超时", "单次模型调用超过配置时限，可调大超时后继续。"));
-    if (Number(reportJob.source_total || 0) > 0) taskMetrics.push(statusMetric("来源进度", `${reportJob.source_index || 0}/${reportJob.source_total}`, "已处理的期刊来源数 / 本轮计划处理的来源总数，不是论文数量。"));
+    if (Number(reportJob.source_total || 0) > 0) taskMetrics.push(statusMetric("来源进度", `${reportJob.source_completed ?? reportJob.source_index ?? 0}/${reportJob.source_total}`, "已处理的期刊来源数 / 本轮计划处理的来源总数，不是论文数量。"));
     if (reportJob.run_id) taskMetrics.push(statusMetric("运行 ID", reportJob.run_id.slice(0, 12), "本次任务的唯一标识，用于在运行事件日志中定位问题。"));
     if (reportJob.heartbeat_at) taskMetrics.push(statusMetric("最后心跳", formatLocalTimestamp(reportJob.heartbeat_at), "后台任务最后一次确认仍在工作的本地时间。"));
 
@@ -405,7 +405,7 @@
       const failed = Number(counts.results.failed || 0);
       const pending = Number(counts.results.pending || 0);
       summarySuccessMetrics.push(statusMetric("成功完成", reused + created + updated, "互斥结果中复用、新建和更新的总和。"));
-      summarySuccessMetrics.push(statusMetric("其中：复用", reused, "直接使用已有且仍有效的单篇总结，没有重新调用模型。"));
+      summarySuccessMetrics.push(statusMetric("其中：复用", reused, "沿用已有的单篇总结，含本轮尝试分析后回退的笔记。"));
       summarySuccessMetrics.push(statusMetric("其中：新建", created, "本轮首次生成并写入单篇总结的论文数量。"));
       summarySuccessMetrics.push(statusMetric("其中：更新", updated, "已有总结因材料升级等原因被本轮重写的论文数量。"));
       summaryProblemMetrics.push(statusMetric("未成功", failed + pending, "失败与尚未处理完成的论文总和。"));
@@ -414,6 +414,8 @@
     } else if (Number(reportJob.summary_total || 0) > 0) {
       summaryProblemMetrics.push(statusMetric("待处理", Math.max(0, Number(reportJob.summary_total || 0) - Number(reportJob.summary_completed || 0)), "尚未到达最终处理结果的论文数量。"));
     }
+    if (reportJob.summarized_count != null && (reportJob.summary_total || counts.results)) summarySuccessMetrics.push(statusMetric("其中：可参与综合", reportJob.summarized_count, "已通过本轮周报准入检查的笔记数。"));
+    if (Number(reportJob.fallback_reuse_count || 0) > 0) summarySuccessMetrics.push(statusMetric("复用中：回退复用", reportJob.fallback_reuse_count, "本次分析未完成，保留先前笔记。是否可参与综合另行判断。"));
     if (Number(reportJob.review_pending_count || 0) > 0) summarySuccessMetrics.push(statusMetric("其中：已生成待复核", reportJob.review_pending_count, "已写成笔记并单独列出，暂不参与综合。"));
     if (Number(reportJob.summary_skipped || 0) > 0) summaryProblemMetrics.push(statusMetric("失败中：分析未完成", reportJob.summary_skipped, "已有可分析材料，但单篇模型分析或校验未成功完成；它是“失败”的子集。"));
 
@@ -426,7 +428,7 @@
       const unknownSource = Number(counts.sources.unknown || 0);
       materialSuccessMetrics.push(statusMetric("材料可用", fullText + abstract, "全文和仅摘要的总和；两者是材料来源的互斥分项。"));
       materialSuccessMetrics.push(statusMetric("其中：全文", fullText, "找到并使用了通过正文质量检查的全文材料。"));
-      materialSuccessMetrics.push(statusMetric("其中：仅摘要", abstract, "没有可用全文，本轮只依据摘要生成或复用总结。"));
+      materialSuccessMetrics.push(statusMetric("其中：仅摘要", abstract, "本轮采用摘要级笔记，可能已取得全文但分析尚未完成。"));
       materialProblemMetrics.push(statusMetric("材料异常", missing + unknownSource, "缺材料和来源未知的总和。"));
       materialProblemMetrics.push(statusMetric("其中：缺材料", missing, "既没有可用全文，也没有足以分析的摘要。"));
       materialProblemMetrics.push(statusMetric("其中：来源未知", unknownSource, "旧记录或异常路径未能明确标注材料来源。"));
@@ -449,8 +451,11 @@
     if (reportJob.summary_model) modelMetrics.push(statusMetric("模型", reportJob.summary_model, "本轮单篇总结使用的模型名称。"));
     else if (reportJob.summary_provider) modelMetrics.push(statusMetric("分析后端", reportJob.summary_provider, "负责单篇总结和周报分析的 provider。"));
     if (reportJob.summary_provider === "codex_local" && reportJob.summary_reasoning_effort) modelMetrics.push(statusMetric("推理强度", reportJob.summary_reasoning_effort, "仅 Codex 本地 provider 使用的推理强度设置。"));
-    if (Number(reportJob.summary_avg_tokens || 0) > 0) modelMetrics.push(statusMetric("平均单篇 token", reportJob.summary_avg_tokens, "本轮新发生的单篇模型请求中，有 token 记录样本的平均总 token。"));
+    if (Number(reportJob.summary_avg_tokens || 0) > 0) modelMetrics.push(statusMetric("平均单篇 token", reportJob.summary_avg_tokens,
+      "summary_request_samples" in reportJob ? "单篇阶段已记录的 token 总数除以有用量记录的论文数，含分块、核查和重试。" : "旧版按部分单篇请求统计的平均用量。"));
     else if (["codex_local", "openai_api", "openrouter_api", "ollama_api"].includes(reportJob.summary_provider) && Number(reportJob.summary_total || 0) > 0 && Number(reportJob.summary_token_samples || 0) === 0) modelMetrics.push(statusMetric("平均单篇 token", "暂无可用统计", "本轮没有新的可计量单篇模型请求，或 provider 未返回 token 用量。"));
+    if (reportJob.summary_request_samples) modelMetrics.push(statusMetric("单篇阶段 token", reportJob.summary_token_total, `已计量 ${reportJob.summary_request_samples} 次请求，涉及 ${reportJob.summary_token_samples || 0} 篇，未计入周报综合。`));
+    if (reportJob.summary_usage_unknown) modelMetrics.push(statusMetric("用量未知请求", reportJob.summary_usage_unknown, "这些单篇请求没有可用的 token 记录，未纳入统计。"));
     if (counts.actions) {
       modelMetrics.push(statusMetric("模型请求", counts.actions.model_requests || 0, "实际发给模型的请求次数；分块、重试和周报综合会使它高于论文数。"));
       modelMetrics.push(statusMetric("格式修复", counts.actions.model_repairs || 0, "模型结构化输出不合规后触发的修复或重试次数。"));

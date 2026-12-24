@@ -175,7 +175,8 @@ def run_ollama_structured(
     elif schema.get("name")=="claim_audit":
         payload["format"] = schema["schema"]
         payload["options"].update(seed=31, temperature=0)
-    if schema.get("name") == "report_section_claims" and request_name.startswith("report_part_"):
+    if (schema.get("name") == "report_section_claims" and request_name.startswith("report_part_")) or (
+            schema.get("name") == "report_analysis" and request_name.startswith("report_")):
         # A textual hint alone can cause a model to paraphrase a result or drop its qualifiers.
         payload["format"] = schema["schema"]
     keep_alive = _ollama_keep_alive_value(settings)
@@ -472,6 +473,8 @@ def _schema_value_hint(spec: object) -> str:
         return '""'
     value_type = spec.get("type")
     if value_type == "array":
+        if spec.get("maxItems") == 0:
+            return "[]"
         item_spec = spec.get("items", {})
         return f"[{_schema_value_hint(item_spec)}]"
     if value_type == "object":

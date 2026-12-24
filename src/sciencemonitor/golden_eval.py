@@ -133,17 +133,16 @@ def _build_article_summary_golden(project: Path) -> str:
 
 
 def _build_daily_report_golden(project: Path) -> str:
-    analysis_engine = AnalysisEngine(project)
-    with mock.patch(
-        "sciencemonitor.llm.AnalysisEngine.analyze_report",
-        return_value=ReportAnalysis(
-            overview_bullets=["今天的论文重点落在磁暴背景下的电离层 TEC 与热层密度响应。", "当前样例更偏向风暴响应类研究。"],
-            daily_suggestions=["优先核对全文中的磁暴分阶段描述。", "关注 GNSS 观测与热层参数之间的耦合解释。"],
-            topic_insights=[],
-            journal_insights=[],
-        ),
-    ):
-        markdown, _ = build_report(date(2026, 3, 14), [_sample_summary_result(project)], root=project, analysis_engine=analysis_engine)
+    # The archived layout has no analysis record. Render its supplied analysis entirely offline.
+    preview = mock.Mock(user_preferences=AnalysisEngine(project).user_preferences)
+    preview.report_enabled.return_value = True
+    preview.analyze_report.return_value = ReportAnalysis(
+        overview_bullets=["今天的论文重点落在磁暴背景下的电离层 TEC 与热层密度响应。", "当前样例更偏向风暴响应类研究。"],
+        daily_suggestions=["优先核对全文中的磁暴分阶段描述。", "关注 GNSS 观测与热层参数之间的耦合解释。"],
+        topic_insights=[], journal_insights=[],
+    )
+    markdown, _ = build_report(date(2026, 3, 14), [_sample_summary_result(project)], root=project, analysis_engine=preview)
+    preview.analyze_report.assert_called_once()
     return _normalize_markdown(markdown)
 
 

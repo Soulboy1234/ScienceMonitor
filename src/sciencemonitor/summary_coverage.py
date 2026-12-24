@@ -1,5 +1,6 @@
 """Backward-compatible coverage metadata for generated notes; old notes remain unknown."""
 import json
+from pathlib import Path
 import re
 
 MARKER=re.compile(r'<!-- sciencemonitor-analysis:(\{[^\n]*\}) -->')
@@ -31,7 +32,6 @@ def preserve_coverage_marker(text, metadata):
 
 
 def attach_analysis_metadata(rendered, analysis, source_material, tags, body, one_sentence, recommendation):
-    from pathlib import Path
     coverage = getattr(analysis, "coverage", {}) or {}
     metadata = dict(source_status="abstract" if "信息来源/仅摘要" in tags else "full_text" if source_material and source_material.scientific_text else "unknown",
                     note_contract=coverage.get("note_contract", ""), model_route=coverage.get("model_route", ""),
@@ -39,24 +39,33 @@ def attach_analysis_metadata(rendered, analysis, source_material, tags, body, on
                     analysis_coverage=coverage.get("analysis_coverage", "unknown"),
                     analysis_manifest=Path(coverage["manifest_path"]).name if coverage.get("manifest_path") else "")
     rendered = preserve_coverage_marker(rendered, metadata) if coverage else rendered
-    fields = dict(body_hash=body_hash(body), one_sentence=one_sentence, recommendation=recommendation) if analysis else {}
+    fields = dict(body_hash=body_hash(body, one_sentence, recommendation) if coverage else body_hash(body), one_sentence=one_sentence, recommendation=recommendation) if analysis else {}
+    if metadata["science_status"] == "quotes_located" and coverage.get("reviewed_hash") != fields.get("body_hash"):
+        metadata["science_status"] = "needs_review"
+        rendered = preserve_coverage_marker(rendered, metadata)
     return preserve_summary_fields(rendered, fields), metadata
 
 
 FIELDS=re.compile(r'<!-- sciencemonitor-summary:(\{[^\n]*\}) -->')
 
 
-def body_hash(body):
+def body_hash(body, one_sentence=None, recommendation=None):
     from hashlib import sha256
-    return sha256(re.sub(r'\s+','',body).encode()).hexdigest()
+    if one_sentence is None and recommendation is None:
+        return sha256(re.sub(r'\s+','',body).encode()).hexdigest()
+    values = [re.sub(r'\s+', ' ', body).strip(), one_sentence, recommendation]
+    return sha256(json.dumps(values,ensure_ascii=False).encode()).hexdigest()
 
 
 def read_summary_fields(text, body):
     match=FIELDS.search(text)
     try:
         data=json.loads(match.group(1)) if match else {}
-        return data if data.get('body_hash')==body_hash(body) and all(isinstance(data.get(k),str) for k in ('one_sentence','recommendation')) else {}
-    except (ValueError,AttributeError,TypeError):
+        if not all(isinstance(data.get(k), str) for k in ("one_sentence", "recommendation")):
+            return {}
+        expected = body_hash(body, data["one_sentence"], data["recommendation"]) if MARKER.search(text) else body_hash(body)
+        return data if data.get("body_hash") == expected else {}
+    except (ValueError,KeyError,AttributeError,TypeError):
         return {}
 
 
@@ -70,52 +79,119 @@ def restore_note_metadata(repaired, original, body):
     return preserve_summary_fields(preserve_coverage_marker(repaired,metadata),read_summary_fields(original,body)),metadata
 
 
-def note_needs_reanalysis(path, root, *, doi="", title="", row=None, engine=None):
-    from .analysis_capacity import reusable_analysis
+def manifest_for(root, name, doi="", fingerprint=""):
     from .config import data_root
-    from .article_source_cache import obsolete_html_source
-    marker = read_coverage_marker(path.read_text())
-    if marker.get("analysis_coverage") == "incomplete" or marker.get("science_status") in ("conflict", "needs_review"):
-        return True
-    if marker.get("science_status") == "quotes_located" and engine is not None and hasattr(engine, "_article_cache_key"):
-        from .task_model import route_key
-        if not marker.get("note_contract") or marker.get("model_route") != route_key(engine):
-            return True
-    if marker.get("note_contract") and row is not None and hasattr(engine, "_article_cache_key"):
-        if marker["note_contract"] != engine._article_cache_key(row):
-            return True
-    name = marker.get('analysis_manifest')
-    if not name or marker.get('analysis_coverage') != 'complete':
-        return False
-    try:
-        coverage = json.loads((data_root(root)/'analysis_manifests'/name).read_text())
-    except (OSError, ValueError):
-        return True
-    if not isinstance(coverage, dict) or not reusable_analysis(dict(coverage=coverage)):
-        return True
     from .utils import canonical_doi
-    identity = coverage.get("paper_id")
-    if doi and identity and canonical_doi(doi) != canonical_doi(identity):
+    if not name or not name.endswith(".json") or name != Path(name).name:
+        return {}
+    path = data_root(root)/"analysis_manifests"/name
+    try:
+        record = json.loads(path.read_text()) if not path.is_symlink() else {}
+    except (OSError, ValueError):
+        return {}
+    identity = record.get("paper_id") if isinstance(record, dict) else None
+    if not isinstance(identity, str) or not identity:
+        return {}
+    if doi:
+        return record if canonical_doi(identity) == canonical_doi(doi) else {}
+    return record if fingerprint and fingerprint == identity else {}
+
+
+def article_fields_hash(payload):
+    from .analysis_capacity import content_hash
+    fields = ("chinese_title", "tags", "body", "supplement", "one_sentence", "recommendation", "evidence_quotes")
+    return content_hash(json.dumps([payload.get(k) for k in fields], sort_keys=True, ensure_ascii=False))
+
+
+def reviewed_article(record):
+    from .analysis_capacity import VERSION, reusable_analysis
+    from .science_review import REVIEW_VERSION
+    if not isinstance(record, dict) or record.get("version") != VERSION or record.get("analysis_kind") != "article":
+        return False
+    review = record.get("science_review")
+    if not isinstance(review, dict) or review.get("version") != REVIEW_VERSION or review.get("status") != "quotes_located":
+        return False
+    size, spans = record.get("source_characters"), review.get("locations")
+    if not (type(size) is int and size > 0 and record.get("source_hash") and isinstance(spans, list) and 1 <= len(spans) <= 6):
+        return False
+    if not record.get("reviewed_hash") or not reusable_analysis(dict(coverage=record)):
+        return False
+    chunks = record.get("chunks", [])
+    if record.get("strategy") == "direct" and chunks != []:
+        return False
+    starts = set()
+    for span in spans:
+        if not isinstance(span, dict):
+            return False
+        start, end, quote = span.get("start"), span.get("end"), span.get("quote")
+        if not (type(start) is int and type(end) is int and 0 <= start < end <= size and start not in starts
+                and isinstance(quote, str) and quote.strip() and len(quote) == end - start):
+            return False
+        if record.get("strategy") == "chunked" and any(
+                c["evidence_status"] == "references_only" and start < c["end"] and end > c["start"] for c in chunks):
+            return False
+        starts.add(start)
+    inventory = record.get("fact_inventory", {})
+    results = record.get("result_review", {})
+    if not isinstance(inventory, dict) or any(not isinstance(v, dict) or v.get("after") is None for v in inventory.values()):
+        return False
+    if not isinstance(results, dict) or results.get("issues"):
+        return False
+    if any(type(review.get(k)) is not int for k in ("selected_claims", "checked_claims", "unselected_claims")):
+        return False
+    count = review["selected_claims"]
+    return (review.get("issues") == [] and not review.get("fact_gaps") and review.get("unselected_claims") == 0
+            and count >= 0 and count == review["checked_claims"]
+            and record.get("provider") in ("ollama_api", "openai_api", "openrouter_api")
+            and (record["provider"] != "ollama_api" or review.get("relation_status") == "matched")
+            and record.get("strategy") in ("direct", "chunked") and record.get("analysis_coverage") == "complete"
+            and record.get("covered_characters") == size)
+
+
+def note_needs_reanalysis(path, root, *, doi="", title="", row=None, engine=None):
+    from .article_source_cache import obsolete_html_source
+    from .article_summary_markdown import extract_summary_body
+    from .task_model import route_key
+    text = path.read_text()
+    marker = read_coverage_marker(text)
+    status = marker.get("science_status")
+    if marker.get("analysis_coverage") == "incomplete" or status in ("conflict", "needs_review"):
         return True
-    if marker.get("science_status") == "quotes_located":
-        from .article_summary_markdown import extract_summary_body
-        text = path.read_text()
-        if not read_summary_fields(text, extract_summary_body(text)):
+    if hasattr(engine, "_article_cache_key"):
+        if status == "quotes_located" and (not marker.get("note_contract") or marker.get("model_route") != route_key(engine)):
             return True
-        if coverage.get("science_review", {}).get("status") != "quotes_located":
+        if marker.get("note_contract") and row is not None and marker["note_contract"] != engine._article_cache_key(row):
             return True
-    source_hash = coverage.get('source_hash')
-    return bool(source_hash and (doi or title) and obsolete_html_source(root, doi, title, source_hash))
+    if status != "quotes_located" and not marker.get("analysis_manifest"):
+        return False
+    record = manifest_for(root, marker.get("analysis_manifest"), doi, dict(row).get("fingerprint") if row is not None else "")
+    if marker.get("analysis_coverage") != "complete" or not reviewed_article(record):
+        return True
+    fields = read_summary_fields(text, extract_summary_body(text))
+    if record.get("model_route") != marker.get("model_route") or fields.get("body_hash") != record["reviewed_hash"]:
+        return True
+    return bool((doi or title) and obsolete_html_source(root, doi, title, record["source_hash"]))
 
 
 def pending_review(summary, engine=None):
-    # Persisted legacy notes are marked needs_review on load. In-memory fixtures may omit both fields.
     from .llm import AnalysisEngine
     coverage = getattr(summary, "analysis_coverage", "unknown")
     status = getattr(summary, "science_status", "unknown")
-    if coverage == "incomplete" or (status != "quotes_located" and (coverage, status) != ("unknown", "unknown")):
+    if (coverage, status) == ("unknown", "unknown"):
+        # A manually supplied preview may lack metadata. Never dispatch it to a provider.
+        return isinstance(engine, AnalysisEngine) or bool(getattr(summary, "analysis_manifest", ""))
+    if (coverage, status) != ("complete", "quotes_located"):
         return True
-    return isinstance(engine, AnalysisEngine) and not engine.matches_route(summary)
+    if not isinstance(engine, AnalysisEngine):
+        return False
+    if not summary.note_contract or not engine.matches_route(summary):
+        return True
+    row = dict(summary.row)
+    record = manifest_for(engine.root, summary.analysis_manifest, row.get("doi"), row.get("fingerprint"))
+    fields = read_summary_fields(summary.rendered_markdown, summary.body)
+    return (not reviewed_article(record) or record["provider"] != engine.provider or record.get("model_route") != summary.model_route
+            or fields.get("body_hash") != record["reviewed_hash"]
+            or fields.get("one_sentence") != summary.one_sentence or fields.get("recommendation") != summary.recommendation)
 
 
 def partition_summaries(items, engine):

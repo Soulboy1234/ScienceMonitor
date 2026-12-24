@@ -40,7 +40,8 @@ def test_real_weekly_selection_is_bounded_and_conclusions_render_once(tmp_path):
     from dataclasses import replace
     from datetime import date
 
-    from sciencemonitor.llm import AnalysisEngine
+    from tests.test_report_quality_regressions import engine_for_batch
+    from tests.test_weekly_admission import reviewed_notes
     from sciencemonitor.report_batches import checked_batch_claims
     from sciencemonitor.report_evidence import evidence_catalog, validate_evidence_payload
     from sciencemonitor.reporting import build_report
@@ -68,7 +69,8 @@ def test_real_weekly_selection_is_bounded_and_conclusions_render_once(tmp_path):
     assert [len(item["claims"]) for item in checked["evidence_sections"]] == [8, 4]
     assert len(checked["evidence_validation"]["issues"]) == 2
 
-    engine = AnalysisEngine(tmp_path)
+    engine = engine_for_batch(tmp_path)
+    summaries = reviewed_notes(engine, summaries)
     analysis = engine._report_from_payload(checked, summaries)
     engine.analyze_report = lambda *_: analysis
     markdown, stats = build_report(date(2026, 11, 20), summaries, root=tmp_path, analysis_engine=engine)

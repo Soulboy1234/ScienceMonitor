@@ -186,6 +186,11 @@ def _prepare_chunks(engine,text,kind,prompt_builder,schema,manifest):
             record['error']=type(exc).__name__+': '+str(exc)
             manifest['analysis_coverage']='incomplete'
             _save_manifest(manifest_path,manifest)
+            if run:
+                run.emit(operation="analysis_coverage", status="failed", failed_chunk=record["chunk_id"],
+                         reason_code=getattr(exc, "selection_error", type(exc).__name__),
+                         selection_attempts=getattr(exc, "selection_attempts", None),
+                         analysis_manifest=dict(analysis_coverage="incomplete",coverage_states=manifest["coverage_states"]))
             raise IncompleteAnalysis(f'Incomplete source analysis; resumable manifest: {manifest_path}') from exc
         _save_manifest(manifest_path,manifest)
     with generation_guard(engine, manifest):
@@ -355,7 +360,10 @@ def _request_selections(engine, header, fragments, name, material=None):
         _atomic_json(path,payload)
         reason = 'empty evidence' if facts == [] else 'invalid selection'
         prompt += f'\nThe previous IDs could not be used ({reason}). Choose 1–6 listed IDs from 1 to {len(catalog)}, as strings. Use context for background.'
-    raise IncompleteAnalysis(f'Chunk selections remain invalid after one repair ({reason}); rejected payload retained')
+    error = IncompleteAnalysis(f'Chunk selections remain invalid after one repair ({reason}); rejected payload retained')
+    error.selection_error = reason.replace(" ", "_")
+    error.selection_attempts = attempt + 1
+    raise error
 
 
 def valid_chunk_coverage(manifest):
@@ -363,13 +371,15 @@ def valid_chunk_coverage(manifest):
         return False
     end = 0
     for chunk in manifest['chunks']:
-        if not isinstance(chunk,dict) or chunk.get('start') != end or not isinstance(chunk.get('end'),int) or chunk['end'] <= end:
+        if not isinstance(chunk,dict) or any(type(chunk.get(k)) is not int for k in ('start','end')):
             return False
-        if chunk.get('status') != 'completed' or chunk.get('evidence_status') not in {'scientific_evidence','references_only'}:
+        if chunk['start'] != end or chunk['end'] <= end:
+            return False
+        if chunk.get('status') != 'completed' or chunk.get('evidence_status') not in ('scientific_evidence','references_only'):
             return False
         if chunk['evidence_status'] == 'references_only' and chunk.get('material_type') != 'references':
             return False
-        if not chunk.get('section_hash') or not chunk.get('section_rule'):
+        if not chunk.get('section_hash') or chunk.get('section_rule') != RULE_VERSION:
             return False
         end = chunk['end']
     return end == manifest.get('source_characters') == manifest.get('covered_characters')
@@ -380,12 +390,12 @@ def reusable_analysis(payload, field='coverage', source=None, *, root=None):
     if not isinstance(coverage,dict): return False
     if source is not None:
         if coverage.get('source_hash') != content_hash(source): return False
-        if coverage.get('analysis_coverage') not in {'complete','manual_material','provider_compressed'}: return False
+        if coverage.get('analysis_coverage') not in ('complete','manual_material','provider_compressed'): return False
         if root is not None and coverage.get("analysis_coverage") == "complete":
             name = Path(str(coverage.get("manifest_path", ""))).name
             if not name or _manifest_record(data_root(root)/"analysis_manifests"/name) != coverage:
                 return False
-    if coverage.get('strategy') == 'direct' and coverage.get('analysis_coverage') in {'incomplete','pending'}:
+    if coverage.get('strategy') == 'direct' and coverage.get('analysis_coverage') in ('incomplete','pending'):
         return False
     return (coverage.get('strategy') != 'chunked' or
             coverage.get('analysis_coverage') == 'complete' and valid_chunk_coverage(coverage))

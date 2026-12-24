@@ -212,7 +212,9 @@ analysis_capacity 在容量允许时直接使用全部可用正文，超预算�
 
 机器缺省值移至 config/defaults，静态配置说明与提示词移至 config/templates，动态控制、schema 和校验仍在 Python。summary_sources 负责来源转交；summary_coverage 保存正文哈希绑定字段和覆盖状态，回链更新不得删除笔记尾部。
 
-侧栏、总览、运行检查和周报/深读/人工中转/模型设置的静态布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
+周报准入由 `summary_coverage.py` 统一判定。逐篇结束、周报分组和直接调用分析引擎均检查复核版本、模型来源、关联清单、覆盖和终稿。程序审核或模型判读与人工核准分开记录。标签和引用可追溯性独立于综合资格。无合格输入时清除综合任务预留，仍写入待核清单并同步索引。
+
+侧栏、总览、运行检查和周报、深读、人工中转、模型、路径与标签设置的静态布局在 `config/templates/render_*.html`，`prompt_assets.render_inline_asset` 负责展开；Python 仍提供已转义的字段和动作。
 
 2026-11-19 后续复核修订：自动准入要求 scope=include，弱词 uncertain 不进入总结/周报，缺摘要可在更新补取后复判。report_evidence 对完整字段及每条引用执行等值校验；本地回退保留父字段。source_sections 提供保守区段和完整引用条目判定，analysis_capacity 分列科学证据/参考材料/失败覆盖并拒绝旧错误成功缓存。summary_work 只做本地规划，run_events 逐论文结清、匹配实际分桶历史，嵌套综合阶段不重复估时。
 

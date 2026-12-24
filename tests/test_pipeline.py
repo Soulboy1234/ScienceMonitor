@@ -52,6 +52,17 @@ def _fake_article_analysis(*args, **kwargs) -> ArticleAnalysis:
     )
 
 
+def _reviewed_article(engine, row):
+    from dataclasses import replace
+    from tests.test_reporting import _sample_summary
+    from tests.test_weekly_admission import reviewed_notes
+    analysis = _fake_article_analysis()
+    sample = replace(_sample_summary(), row=row, body=analysis.body, recommendation=analysis.recommendation,
+                     one_sentence=analysis.one_sentence)
+    [note] = reviewed_notes(engine, [sample])
+    return replace(analysis, coverage=note.analysis.coverage)
+
+
 def _fake_report_analysis(*args, **kwargs) -> ReportAnalysis:
     return ReportAnalysis(
         overview_bullets=["今天的论文集中在电离层 TEC 和热层密度。"],
@@ -275,9 +286,11 @@ class PipelineTest(unittest.TestCase):
                         timeout_seconds=900,
                         request_name="article_timeout",
                     )
-                return _fake_article_analysis(row=row, index=index)
+                return _reviewed_article(monitor.analysis_engine, row)
 
+            from tests.test_report_quality_regressions import engine_for_batch
             monitor = ScienceMonitor(root=root, crossref_client=TwoPaperCrossrefClient())
+            monitor.analysis_engine = engine_for_batch(root)
             progress_events: list[dict] = []
             try:
                 with mock.patch("sciencemonitor.pipeline.resolve_summary_source_material", side_effect=_stable_summary_material), mock.patch(
@@ -346,9 +359,11 @@ class PipelineTest(unittest.TestCase):
                         request_name="article_invalid_json",
                         detail="Unterminated string starting at: line 2 column 539 (char 585)",
                     )
-                return _fake_article_analysis(row=row, index=index)
+                return _reviewed_article(monitor.analysis_engine, row)
 
+            from tests.test_report_quality_regressions import engine_for_batch
             monitor = ScienceMonitor(root=root, crossref_client=TwoPaperCrossrefClient())
+            monitor.analysis_engine = engine_for_batch(root)
             progress_events: list[dict] = []
             try:
                 with mock.patch("sciencemonitor.pipeline.resolve_summary_source_material", side_effect=_stable_summary_material), mock.patch(

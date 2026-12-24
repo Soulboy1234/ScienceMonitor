@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from tests.test_weekly_admission import reviewed_notes
 
 from tests.test_reporting import _sample_summary, _write_minimal_report_project
 from sciencemonitor.config import UserPreferenceProfile, load_sources, load_topics
@@ -166,10 +167,16 @@ def test_release_failure_does_not_replace_original_error(tmp_path, caplog):
 
 def test_engine_discards_foreign_topic_indices_before_caching(tmp_path):
     engine = engine_for_batch(tmp_path)
-    summaries = summaries_for_groups()
+    summaries = reviewed_notes(engine, summaries_for_groups())
     label = next(iter(report_topic_memberships(summaries)))
     payload = {'topic_insights': [{'label': label, 'summary': 'foreign evidence', 'paper_indices': [99]}]}
-    with patch.object(engine, '_run_structured', return_value=payload) as generate:
-        assert engine.analyze_report(date(2026, 11, 11), summaries).topic_insights == []
-        assert engine.analyze_report(date(2026, 11, 11), summaries).topic_insights == []
-        assert generate.call_count == 1
+    clean = dict(topic_insights=[], evidence_sections=[])
+    with patch.object(engine, '_run_structured', side_effect=[payload, clean]) as generate, \
+         patch.object(engine, '_write_json_cache', wraps=engine._write_json_cache) as save:
+        rejected = engine.analyze_report(date(2026, 11, 11), summaries)
+        assert rejected.topic_insights == [] and rejected.batch_diagnostics[0]['fallback']
+        save.assert_not_called()
+        assert not engine.analyze_report(date(2026, 11, 11), summaries).batch_diagnostics
+        assert not engine.analyze_report(date(2026, 11, 11), summaries).batch_diagnostics
+        assert generate.call_count == 2
+        save.assert_called_once()

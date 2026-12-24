@@ -138,3 +138,11 @@ def test_direct_relevance_does_not_require_a_deployed_service(monkeypatch):
                            reading=dict(level="直接相关", scope="仅述本研究"))
     assert out["relation_to_my_work"] == "直接相关。" + rationale
     assert review["relation_status"] == "matched"
+
+
+@pytest.mark.parametrize("reading,expected", [({}, "quotes_located"), ({"scope":"缺少限定"}, "needs_review")])
+def test_short_article_gets_independent_alignment(monkeypatch, reading, expected):
+    out, review, calls = audit(monkeypatch, deep=False, source=SOURCE_QUOTE, reading=reading)
+    assert calls == ["relation_alignment", "relation_reading"]
+    assert review["status"] == expected
+    assert out["recommendation"] == (REASON if not reading else PRIOR)

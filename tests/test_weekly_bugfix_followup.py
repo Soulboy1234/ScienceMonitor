@@ -4,6 +4,7 @@ from datetime import date
 from unittest.mock import patch
 
 import pytest
+from tests.test_weekly_admission import reviewed_notes
 
 from tests.test_report_evidence import materials, claim_for
 from sciencemonitor.report_evidence import evidence_catalog, validate_claims, render_claims
@@ -99,9 +100,11 @@ def test_b1_cache_manual_and_direct_markdown_use_same_guard(tmp_path):
     wrong = {**claim_for(summary), 'text': '热层密度增加30%。'}
     payload = dict(topic_insights=[], evidence_sections=[dict(section='overview', claims=[wrong])])
     engine = engine_for_batch(tmp_path)
-    with patch.object(engine, '_read_json_cache', return_value=payload), patch.object(engine, '_run_structured') as model:
+    [summary] = reviewed_notes(engine, [summary])
+    with patch.object(engine, '_read_json_cache', return_value=payload), \
+         patch.object(engine, '_run_structured', return_value=dict(topic_insights=[], evidence_sections=[])) as model:
         assert not engine.analyze_report(date(2026,11,16), [summary]).evidence_sections
-    model.assert_not_called()
+    model.assert_called_once()
     assert validate_imported_evidence(payload, import_context([summary]))
     context = import_context([summary])
     context['overview']['version'] = 'report-evidence-v1-extractive'
@@ -427,21 +430,48 @@ def test_r6_daily_nested_plan_has_one_synthesis_and_no_false_work(tmp_path, monk
     monkeypatch.setattr("sciencemonitor.task_model.installed_digest", lambda *args: "offline")
     from pathlib import Path
     import shutil
-    from tests.test_pipeline import FakeCrossrefClient, _stable_summary_material, _fake_article_analysis
-    from dataclasses import asdict
+    import json
+    from tests.test_pipeline import FakeCrossrefClient, _stable_summary_material
     from sciencemonitor.pipeline import ScienceMonitor
     from sciencemonitor.run_events import RunEvents
     root=Path(__file__).resolve().parents[1]
     monkeypatch.setenv('SCIENCEMONITOR_STATE_ROOT',str(tmp_path/'state'))
     monkeypatch.setenv('SCIENCEMONITOR_OUTPUT_ROOT',str(tmp_path/'out'))
     shutil.copytree(root/'config',tmp_path/'config',ignore=shutil.ignore_patterns('local.paths.json'))
-    monitor=ScienceMonitor(tmp_path,crossref_client=FakeCrossrefClient())
-    monitor.analysis_engine.provider='ollama_api'
-    def model(prompt,schema,name):
-        return asdict(_fake_article_analysis()) if schema['name']=='article_analysis' else dict(topic_insights=[],evidence_sections=[])
+    quote = "Satellite observations show a 30% increase in thermospheric density after solar wind forcing."
+
+    class Client(FakeCrossrefClient):
+        def fetch_recent_works(self, *args, **kwargs):
+            return [replace(paper, abstract=quote, title="Thermospheric density after solar wind forcing")
+                    for paper in super().fetch_recent_works(*args, **kwargs)]
+
+    monitor = ScienceMonitor(tmp_path, crossref_client=Client())
+    monitor.analysis_engine.provider = "ollama_api"
+    monkeypatch.setattr("sciencemonitor.weekly_chrome.WeeklyChrome.upgrade", lambda self,row,material,*a,**k: material)
+    reason = "卫星观测为核对太阳风驱动后的热层密度响应提供了依据。"
+
+    def model(prompt, schema, name):
+        if schema["name"] == "article_analysis":
+            assert quote in prompt
+            return dict(evidence_quotes=[quote], chinese_title="太阳风驱动后热层密度的卫星观测",
+                        tags=["对象/热层/密度"], body="卫星观测显示太阳风驱动后热层密度增加30%。",
+                        one_sentence="太阳风驱动后的热层密度增加30%。", recommendation=reason,
+                        supplement="总结依据论文摘要。")
+        if schema["name"] == "claim_audit":
+            claims = json.loads(prompt.rsplit("\n逐项核查\n", 1)[1])
+            assert quote in prompt
+            return {k: dict(role="其他", span=v, quote=quote, refs=["S1"], reason="原句给出密度变化幅度",
+                            decision="支持", revision="") for k, v in claims.items()}
+        if schema["name"] == "relation_alignment":
+            return dict(level="直接相关", reference="1", reason=reason)
+        if schema["name"] == "relation_reading":
+            return dict(level="直接相关", scope="仅述本研究")
+        return dict(topic_insights=[], evidence_sections=[])
+
     try:
         with RunEvents(tmp_path) as run, patch('sciencemonitor.article_summaries.resolve_summary_source_material',side_effect=_stable_summary_material), patch.object(monitor.analysis_engine,'_run_ollama_structured',side_effect=model):
-            monitor.run_daily(date(2026,3,14),hydrate=False,source_ids={'jgr_space_physics'})
+            _, _, stats = monitor.run_daily(date(2026,3,14),hydrate=False,source_ids={'jgr_space_physics'})
+            assert stats['summarized_count'] == 1 and not stats['review_pending_count']
             assert run.actions['report_synthesis']==1 and run.actions['index_sync']==1
             assert not any(run.remaining.values())
     finally:monitor.close()

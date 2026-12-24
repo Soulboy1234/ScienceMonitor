@@ -27,11 +27,13 @@ def active_run():
 
 
 class RunEvents:
-    def __init__(self, root: Path, callback=None, *, total: int = 0, run_id: str | None = None, profile: str = ''):
+    def __init__(self, root: Path, callback=None, *, total: int = 0, run_id: str | None = None, profile: str = '', options=None):
         self.root, self.callback = root, callback
         self.run_id, self.seq = run_id or uuid4().hex, 0
         self.path = logs_root(root) / 'run_events' / f'{self.run_id}.jsonl'
         self.total, self.results = total, {}
+        self.options = dict(options or {})
+        self.tokens, self.measured, self.unknown_usage = Counter(), 0, 0
         self.actions, self.remaining, self.source_failures = Counter(), Counter(), Counter()
         self.source_failures_by_host = {}
         self.browser_by_host, self.affected_by_host, self.manual_pdfs = {}, {}, []
@@ -62,6 +64,7 @@ class RunEvents:
 
     def __exit__(self, kind, value, tb):
         try:
+            self.paper_id = ''
             self.remaining.clear()
             self.work.clear()
             self.inflight.clear()
@@ -124,6 +127,25 @@ class RunEvents:
                 'confidence':'low' if min(map(len,samples.values()))<5 else 'medium',
                 'sample_count':sum(map(len,samples.values()))}
 
+    def record_usage(self, tokens):
+        if self.stage == "summary_generation" and self.paper_id:
+            if tokens:
+                self.tokens[self.paper_id] += tokens
+                self.measured += 1
+            else:
+                self.unknown_usage += 1
+
+    def summary_metrics(self):
+        if not (self.total or self.results or self.tokens or self.unknown_usage):
+            return {}
+        total, papers = sum(self.tokens.values()), len(self.tokens)
+        admissions = Counter(outcome[3] for outcome in self.results.values())
+        return dict(summarized_count=admissions["eligible"], review_pending_count=admissions["pending_review"],
+                    quote_location_count=sum(item[5] for item in self.results.values()),
+                    fallback_reuse_count=sum(item[4] for item in self.results.values()),
+                    summary_token_total=total, summary_token_samples=papers, summary_request_samples=self.measured,
+                    summary_usage_unknown=self.unknown_usage, summary_avg_tokens=round(total/papers) if papers else None)
+
     def snapshot(self):
         outcomes = Counter(v[0] for v in self.results.values())
         sources = Counter(v[1] for v in self.results.values())
@@ -142,7 +164,7 @@ class RunEvents:
         event = dict(run_id=self.run_id, event_seq=self.seq, stage=self.stage, paper_id=self.paper_id,
                      operation='progress', status='progress', started_at=timestamp(), duration_ms=None,
                      reason_code='', profile=self.profile, last_progress_at=self.last_progress_at,
-                     run_stats=self.snapshot(), eta=self.eta())
+                     run_stats=self.snapshot(), eta=self.eta(), run_options=dict(self.options), **self.summary_metrics())
         event.update(values)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open('a') as stream:
@@ -173,14 +195,18 @@ class RunEvents:
             self.emit(operation=operation, status=status, started_at=started_at,
                       duration_ms=round(duration*1000, 2), reason_code=reason, **values)
 
-    def finish_paper(self, paper_id, result, source='unknown', coverage='unknown'):
+    def finish_paper(self, paper_id, result, source='unknown', coverage='unknown', *, admission='', reason='', located=False):
         if result not in RESULTS or source not in SOURCES:
             raise ValueError('Invalid paper outcome/source')
         if paper_id not in self.results and result == "reused":
             self.actions["note_reuse"] += 1
         self.replace_work(paper_id, {})
-        self.results[paper_id] = (result, source, coverage)
-        self.emit(operation='paper_result', status='completed', paper_id=paper_id, result=result, source=source, coverage=coverage)
+        fallback = result == 'reused' and bool(reason)
+        self.results[paper_id] = (result, source, coverage, admission, fallback, located)
+        self.paper_id = ''
+        self.emit(operation='paper_result', status='failed' if result == 'failed' else 'completed',
+                  paper_id=paper_id, paper_tokens=self.tokens.get(paper_id), result=result, source=source,
+                  coverage=coverage, admission=admission, quote_located=located, reason_code=reason, fallback_reuse=fallback)
 
 
 @contextmanager
@@ -222,7 +248,7 @@ def with_run_events(fn):
     return wrapped
 
 
-def finish_summary(row, result, summary=None):
+def finish_summary(row, result, summary=None, *, engine=None, reason=""):
     run = active_run()
     if not run:
         return
@@ -238,4 +264,8 @@ def finish_summary(row, result, summary=None):
             source = 'abstract'
         elif effective.get('summary_source_kind'):
             source = 'missing'
-    run.finish_paper(run.paper_id, result, source, coverage)
+    from .summary_coverage import pending_review
+    from .report_review_notes import has_quote_location
+    admission = "failed" if summary is None else "pending_review" if pending_review(summary, engine) else "eligible"
+    run.finish_paper(run.paper_id, result, source, coverage, admission=admission, reason=reason,
+                     located=bool(summary and has_quote_location(summary,run.root)))

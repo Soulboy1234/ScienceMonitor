@@ -152,7 +152,7 @@ def section_members(summaries):
 
 def _checked_items(payload, context):
     for field in ('topic_insights', 'evidence_sections'):
-        items = payload.get(field) or []
+        items = payload.get(field, [])
         for item in (items if isinstance(items,list) else [None]):
             item = item if isinstance(item,dict) else {}
             key = item.get('topic_id' if field == 'topic_insights' else 'section')
@@ -177,7 +177,9 @@ def validate_evidence_payload(payload, summaries):
     for field,item,key,claims,errors in _checked_items(payload,import_context(summaries)):
         invalid_group = bool(set(errors) & {'invalid_topic_identity_or_members', 'unknown_section'})
         if errors:
-            issues.append(dict(section=key, reasons=errors, fallback=invalid_group or not claims))
+            # The report's approved label and membership determine the group, never a conflicting model ID.
+            affected = topic_id(str(item.get('label', ''))) if field == 'topic_insights' else key
+            issues.append(dict(section=affected, reasons=errors, fallback=invalid_group or not claims))
         if claims and not invalid_group:
             _, accumulated = grouped.setdefault((field, key), (item, []))
             accumulated.extend(claims)
@@ -247,6 +249,7 @@ def evidence_prompt_lines(summaries):
             'evidence_sections 对应概览/建议/偏好/启发/期刊；无支持时留空，代码回退。不写 Paper N、外部链接或自造引文。',
             '栏目职责与最多条数：'+json.dumps({key: [intent, section_budget(key)] for key, intent in SECTION_INTENTS.items()}, ensure_ascii=False),
             '期刊和主题作为索引，避免在多个栏目复述同一论文结论；优先完整 one_sentence，过长原文请只保留该论文入口。',
+            '期刊栏目 section 必须逐字使用允许成员中的 journal: 键，只引用该期刊的成员。没有有效证据时省略该栏目。',
             '允许成员：'+json.dumps(groups, ensure_ascii=False), '可引用的原始片段（source_boundary 说明证据边界）：'+json.dumps(cat, ensure_ascii=False)]
 
 

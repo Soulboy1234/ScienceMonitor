@@ -77,8 +77,15 @@ def test_manual_import_rejects_wrong_evidence_without_losing_original_response(t
                  preference_paper_indices=[],work_implication_paper_indices=[],journal_insights=[],evidence_sections=[],
                  topic_insights=[dict(label=label,topic_id=topic_id(label),member_ids=list(evidence_catalog(group)['papers']),
                      paper_indices=indices,summary='可追踪片段',claims=[claim_for(group[0])])])
+    day=date(2026,11,16)
+    with pytest.raises(ValueError, match="复核"):
+        engine.analyze_report(day,summaries)
+    # Exercise the manual import protocol independently of the automatic admission gate.
+    def manual_request():
+        return engine._run_structured(engine._build_manual_report_prompt(day,summaries),engine._report_schema(summaries),
+                                      "report_synthetic",manual_context=engine._manual_context_for_report(day,summaries))
     with pytest.raises(ManualResponsePending) as pending:
-        engine.analyze_report(date(2026,11,16),summaries)
+        manual_request()
     bundle=pending.value.bundle
     result=import_manual_response(tmp_path,request_id=bundle.request_id,response_text=json.dumps(payload,ensure_ascii=False))
     previous=result.response_json_path.read_text()
@@ -86,7 +93,7 @@ def test_manual_import_rejects_wrong_evidence_without_losing_original_response(t
     with pytest.raises(ValueError,match='证据校验失败'):
         import_manual_response(tmp_path,request_id=bundle.request_id,response_text=json.dumps(payload,ensure_ascii=False))
     assert result.response_json_path.read_text()==previous
-    analysis=engine.analyze_report(date(2026,11,16),summaries)
+    analysis=engine._report_from_payload(validate_evidence_payload(manual_request(),summaries),summaries)
     assert analysis.topic_insights[0].claims
 
 

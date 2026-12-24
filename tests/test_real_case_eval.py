@@ -96,7 +96,9 @@ class RealCaseEvalTest(unittest.TestCase):
                 "provider": "codex_local", "codex_local": {"model": "fixture-model"}
             }))
             analysis = _article_analysis()
+            from sciencemonitor.summary_coverage import body_hash
             analysis.coverage["science_review"] = {"status": "quotes_located"}
+            analysis.coverage["reviewed_hash"] = body_hash(analysis.body, analysis.one_sentence, analysis.recommendation)
             with mock.patch(
                 "sciencemonitor.article_summaries.resolve_summary_source_material",
                 return_value=_summary_source(),

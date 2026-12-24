@@ -7,7 +7,8 @@ from datetime import date
 
 
 WHITESPACE_RE = re.compile(r"\s+")
-TAG_RE = re.compile(r"<[^>]+>")
+# A numeric inequality such as x < 3 and y > 5 is scientific content.
+TAG_RE = re.compile(r"<!--.*?-->|</?[a-zA-Z][\w:.-]*(?:\s+[\w:.-]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s<>]+))*\s*/?>", re.S)
 MATH_RE = re.compile(r"\${1,2}.*?\${1,2}")
 LATEX_COMMAND_RE = re.compile(r"\\[A-Za-z]+")
 GRAPHICAL_ABSTRACT_RE = re.compile(r"\bGraphical Abstract\b.*$", re.IGNORECASE)

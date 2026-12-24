@@ -116,7 +116,7 @@ def build_report_prompt(
     user_preferences: UserPreferenceProfile,
 ) -> str:
     blocks = [
-        "请基于下面近7天已经完成的单篇空间物理论文总结，为周报生成中文分析。",
+        "仅根据下列可用总结撰写中文周报，不要将样本外推到整个统计窗口。",
         "要求：",
         *REPORT_PROMPT_REQUIREMENTS,
         "",
@@ -142,7 +142,7 @@ def build_report_prompt(
         tags = ", ".join(summary.tags[:8])
         blocks.extend(
             [
-                f"[{index}] 期刊：{row['source_name']}",
+                f"[{index}] 期刊：{normalize_report_journal_name(row['source_name'] or row['journal_title'])}",
                 f"题目：{row['title']}",
                 f"中文概括：{summary.chinese_title}",
                 f"日期：{row['published_date']}",
@@ -414,8 +414,8 @@ def build_report_schema(summaries: list[ArticleSummaryResult]) -> dict:
         "preference_overview":{"type":"string"}, "work_implication":{"type":"string"},
         "preference_paper_indices":{"type":"array", "items":index, "maxItems":4},
         "work_implication_paper_indices":{"type":"array", "items":index, "maxItems":4},
-        "topic_insights":{"type":"array", "items":topic, "maxItems":min(6,len(labels)) if labels else 1},
-        "journal_insights":{"type":"array", "items":journal, "maxItems":min(10,len(journals)) if journals else 1},
+        "topic_insights":{"type":"array", "items":topic, "maxItems":min(6,len(labels))},
+        "journal_insights":{"type":"array", "items":journal, "maxItems":min(10,len(journals))},
         "evidence_sections":{"type":"array", "items":section},
     }
     return {**structured_schema("report_analysis",fields), "reference_context":report_topic_memberships(summaries), "evidence_context":context}

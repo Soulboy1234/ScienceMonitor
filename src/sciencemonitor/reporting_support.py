@@ -3,44 +3,20 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from .article_summary_meta import JOURNAL_ABBREVIATIONS, abbreviate_journal_name
+from .article_summary_meta import JOURNAL_ABBREVIATIONS, abbreviate_journal_name, row_value
 from .models import ArticleSummaryResult
 from .report_quality import unique_summaries
 
 
 THEME_ALLOWED_ROOTS = {"对象", "事件"}
 THEME_GENERIC_TAGS = {
-    "对象",
-    "对象/热层",
-    "对象/电离层",
-    "对象/极区",
-    "对象/磁层",
-    "对象/太阳",
-    "对象/太阳风",
-    "对象/其他行星",
-    "对象/高能粒子",
-    "对象/重力波",
-    "对象/波动",
-    "对象/动力学过程",
-    "对象/周期扰动",
-    "对象/日地耦合",
-    "事件",
+    "对象", "对象/热层", "对象/电离层", "对象/极区", "对象/磁层", "对象/太阳", "对象/太阳风",
+    "对象/其他行星", "对象/高能粒子", "对象/重力波", "对象/波动", "对象/动力学过程", "对象/周期扰动",
+    "对象/日地耦合", "事件",
 }
-THEME_BLOCKED_PREFIXES = (
-    "对象/日地耦合",
-    "对象/物理机制",
-    "对象/现象",
-    "对象/空间天气",
-    "对象/评估",
-    "对象/卫星",
-)
+THEME_BLOCKED_PREFIXES = ("对象/日地耦合", "对象/物理机制", "对象/现象", "对象/空间天气", "对象/评估", "对象/卫星")
 THEME_BLOCKED_DISPLAYS = {"日地耦合", "数据分析", "统计研究"}
-TOPIC_WEAK_OBJECT_DISPLAYS = {
-    "地磁",
-    "高能粒子/电子",
-    "太阳/日球层",
-    "磁层/弓激波",
-}
+TOPIC_WEAK_OBJECT_DISPLAYS = {"地磁", "高能粒子/电子", "太阳/日球层", "磁层/弓激波"}
 REPORT_JOURNAL_DISPLAY_NAMES = {short: full for full, short in JOURNAL_ABBREVIATIONS.items()}
 
 
@@ -62,55 +38,25 @@ def display_report_theme(tag: str) -> str:
     return "/".join(parts[1:])
 
 
-def _theme_root(tag: str) -> str:
-    return str(tag or "").split("/", 1)[0].strip()
-
-
 def _theme_depth(tag: str) -> int:
     return len([part for part in str(tag or "").split("/") if part.strip()])
 
 
-def _is_status_tag(tag: str) -> bool:
-    clean = str(tag or "").strip()
-    return not clean or clean.startswith("信息来源/") or clean in {"综述", "Todo", "重要", "展望", "科学思考"}
-
-
 def _is_theme_candidate(tag: str) -> bool:
     clean = str(tag or "").strip()
-    if not clean or _is_status_tag(clean):
-        return False
-    if _theme_root(clean) not in THEME_ALLOWED_ROOTS:
-        return False
-    if clean in THEME_GENERIC_TAGS:
-        return False
-    if any(clean == prefix or clean.startswith(prefix + "/") for prefix in THEME_BLOCKED_PREFIXES):
-        return False
-    display = display_report_theme(clean)
-    if display in THEME_BLOCKED_DISPLAYS:
-        return False
-    return True
-
-
-def _summary_row_value(summary: ArticleSummaryResult, key: str) -> str:
-    try:
-        return str(summary.row[key] or "")
-    except Exception:
-        return ""
+    return (clean.split("/", 1)[0].strip() in THEME_ALLOWED_ROOTS
+            and clean not in THEME_GENERIC_TAGS
+            and not any(clean == p or clean.startswith(p + "/") for p in THEME_BLOCKED_PREFIXES)
+            and display_report_theme(clean) not in THEME_BLOCKED_DISPLAYS)
 
 
 def normalize_report_journal_name(name: object) -> str:
     clean = str(name or "").strip()
-    if not clean:
-        return "未知期刊"
-    return abbreviate_journal_name(clean)
+    return abbreviate_journal_name(clean) if clean else "未知期刊"
 
 
 def display_report_journal_name(name: object) -> str:
-    clean = str(name or "").strip()
-    if not clean:
-        return "未知期刊"
-    normalized = normalize_report_journal_name(clean)
-    return REPORT_JOURNAL_DISPLAY_NAMES.get(normalized, clean)
+    return REPORT_JOURNAL_DISPLAY_NAMES.get(normalize_report_journal_name(name), str(name or "").strip() or "未知期刊")
 
 
 def _prefer_more_specific_tags(tags: list[str]) -> list[str]:
@@ -125,11 +71,7 @@ def _prefer_more_specific_tags(tags: list[str]) -> list[str]:
 
 def theme_tags_for_summary(summary: ArticleSummaryResult) -> list[str]:
     candidates = [tag for tag in summary.tags if _is_theme_candidate(tag)]
-    specific = _prefer_more_specific_tags(candidates)
-    if specific:
-        return specific[:4]
-    fallback = [tag for tag in summary.tags if _is_theme_candidate(tag) and _theme_depth(tag) >= 2]
-    return _prefer_more_specific_tags(fallback)[:3]
+    return _prefer_more_specific_tags(candidates)[:4]
 
 
 def collect_report_theme_buckets(
@@ -147,17 +89,10 @@ def collect_report_theme_buckets(
         unique_items = unique_summaries(items)
         if len(unique_items) < min_count:
             continue
-        counts = Counter(normalize_report_journal_name(_summary_row_value(item, "source_name") or _summary_row_value(item, "journal_title")) for item in unique_items)
+        counts = Counter(normalize_report_journal_name(row_value(item.row, "source_name") or row_value(item.row, "journal_title")) for item in unique_items)
         journals = tuple(journal for journal, _ in counts.most_common())
-        buckets.append(
-            ReportThemeBucket(
-                tag=tag,
-                display=display_report_theme(tag),
-                count=len(unique_items),
-                journals=journals,
-                summaries=tuple(unique_items),
-            )
-        )
+        buckets.append(ReportThemeBucket(tag=tag, display=display_report_theme(tag), count=len(unique_items),
+                                         journals=journals, summaries=tuple(unique_items)))
 
     def _bucket_key(bucket: ReportThemeBucket) -> tuple[int, int, int, str]:
         display = bucket.display
@@ -224,5 +159,8 @@ def validate_topic_payload(payload: dict, expected: dict[str, list[int]]) -> dic
 
 
 def report_topic_prompt_lines(summaries: list[ArticleSummaryResult]) -> list[str]:
-    return ["绑定主题与论文编号：", *[f"- {label}: paper_indices={indices}" for label, indices in report_topic_memberships(summaries).items()],
+    groups = report_topic_memberships(summaries)
+    if not groups:
+        return ["没有可推荐的共同主题，topic_insights 必须为 []。"]
+    return ["绑定主题与论文编号：", *[f"- {label}: paper_indices={indices}" for label, indices in groups.items()],
             "主题分析只能使用该组编号的论文，完整返回 paper_indices；不得借用其他组结论。"]

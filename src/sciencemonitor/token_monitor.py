@@ -42,17 +42,18 @@ def record_api_usage(
     status: str = "success",
     response_metadata: dict | None = None,
 ) -> None:
+    from .run_events import active_run
     usage = normalize_usage(provider, raw_usage or {})
+    if run := active_run():
+        run.record_usage(usage["total_tokens"] if usage_known else None)
     if usage["total_tokens"] <= 0 and usage_known and status == "success":
         return
     path = (token_monitor_root(root) / 'api_usage.jsonl')
     path.parent.mkdir(parents=True, exist_ok=True)
     stamp = timestamp or datetime.now()
     record = {
-        "provider": provider,
-        "provider_label": _provider_label(provider),
-        "model": model.strip(),
-        "source": "api",
+        "provider": provider, "provider_label": _provider_label(provider),
+        "model": model.strip(), "source": "api",
         "request_name": request_name.strip(),
         "timestamp": stamp.isoformat(timespec="seconds"),
         "date": stamp.date().isoformat(),
@@ -64,9 +65,10 @@ def record_api_usage(
            ("total_duration_ns", "load_duration_ns", "prompt_eval_duration_ns", "eval_duration_ns", "request_duration_ns")
            if key in (raw_usage or {})},
     }
+    if run:
+        record.update(run_id=run.run_id, paper_id=run.paper_id, stage=run.stage)
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False))
-        handle.write("\n")
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def api_usage_record_snapshot(root: Path, *, provider: str = "", request_prefix: str = "") -> dict[str, int]:

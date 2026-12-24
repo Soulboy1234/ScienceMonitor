@@ -2,6 +2,7 @@
 from datetime import date
 from pathlib import Path
 import shutil
+import json
 from unittest.mock import patch
 
 from sciencemonitor.article_fetch import SummarySourceMaterial
@@ -28,6 +29,14 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
                  body='利用卫星观测比较磁暴前后热层密度，发现密度增加30%。',supplement='当前总结仅基于摘要和元数据生成。',
                  recommendation='卫星观测提供了磁暴期间热层密度变化的具体约束。',one_sentence='磁暴期间卫星观测的热层密度增加30%。')
     def model(prompt,schema,name,**kwargs):
+        if schema['name']=='claim_audit':
+            evidence, claims = prompt.split("\n原文\n")[-1].split("\n逐项核查\n")
+            return {key:dict(role='其他',span=text,quote=payload['evidence_quotes'][0],refs=[next(iter(json.loads(evidence)))],
+                             reason='原文观测支持',decision='支持',revision='') for key,text in json.loads(claims).items()}
+        if schema['name']=='relation_alignment':
+            return dict(reference='1',reason='本文的密度观测提供了事件对照依据，向其他场景迁移仍需验证。',level='方法借鉴')
+        if schema['name']=='relation_reading':
+            return dict(level='方法借鉴',scope='有条件待验')
         return payload if schema['name']=='article_analysis' else dict(topic_insights=[],evidence_sections=[])
     material=SummarySourceMaterial(doi='10.1234/warm',title='Thermospheric density during a geomagnetic storm',
              journal='JGR: Space Physics',url='https://example.test/warm',authors=['A Author'],published_date=day.isoformat(),
@@ -35,14 +44,16 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
     try:
         with patch('sciencemonitor.article_summaries.resolve_summary_source_material',return_value=material) as resolver, patch.object(monitor.analysis_engine,'_run_structured',side_effect=model) as calls:
             _,cold=monitor.generate_windowed_report(day,upgrade_abstract_summaries=False)
-            assert calls.call_count==2
+            cold_count=calls.call_count
+            stages = [c.args[1]['name'] for c in calls.call_args_list]
+            assert {'claim_audit','relation_alignment','relation_reading','report_analysis'} <= set(stages)
             note=next((tmp_path/'out/auto/article_summaries').glob('*.md'))
             text=note.read_text()
             assert '记录时间戳:' in text and 'sciencemonitor-analysis:' in text and 'sciencemonitor-summary:' in text
             assert read_summary_fields(text,extract_summary_body(text))['one_sentence']==payload['one_sentence']
             assert read_coverage_marker(text)['analysis_coverage']=='complete'
             _,hot=monitor.generate_windowed_report(day,upgrade_abstract_summaries=False)
-            assert calls.call_count==2 and resolver.call_count==1
+            assert calls.call_count==cold_count and resolver.call_count==1
             assert hot['run_stats']['results']==dict(reused=1,created=0,updated=0,failed=0,pending=0)
             assert hot['run_stats']['coverage']=={'complete':1}
             monitor.analysis_engine = AnalysisEngine(tmp_path)

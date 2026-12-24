@@ -5,6 +5,7 @@ import json
 import re
 
 
+from .claim_review import review_final_claims
 from .verdict import LEVELS, duration_context, relation_issues, time_issues
 from .llm_contracts import structured_schema
 from .prompt_assets import prompt_requirement_lines
@@ -12,7 +13,7 @@ from .source_sections import source_sections
 from .evidence_units import quantities, whole_numbers
 from .tag_evidence import supports_signal, tag_evidence_text
 
-REVIEW_VERSION = "evidence-v15-grouped-quantities"
+REVIEW_VERSION = "evidence-v16-final-claims"
 ALIGNMENT_RULES = tuple("\n".join(prompt_requirement_lines(name)) for name in
                         ("relation_alignment.md", "relation_reading.md"))
 _DENSITY_CHANGE = re.compile(
@@ -201,6 +202,7 @@ def review_evidence(payload, source, coverage, *, deep=False, alignment=None):
         problem = _align_relation(payload,source,locations,deep,*alignment)
         if problem:
             issues.append(problem)
+        review_final_claims(payload, source, alignment[-1], deep)
     scope=payload.get("scope_review") or {}
     unselected = len(scope.get("unselected", {}))
     gaps = [] if deep else fact_gaps(source, str(payload.get("body") or ""))
@@ -215,7 +217,7 @@ def review_evidence(payload, source, coverage, *, deep=False, alignment=None):
     if result_issues:
         issues.append("正文逐项核查待复核（" + "、".join(result_issues) + "）")
     if scope.get("issues"):
-        issues.append("对象、口径或应用边界待核（"+"、".join(scope["issues"][:7])+"）")
+        issues.append("对象、口径或应用边界待核（"+"、".join(scope["issues"])+"）")
     if not locations or len(locations) != len(quotes):
         issues.append("关键结论的部分原文引证缺失或无法唯一定位")
     if not str(payload.get("key_results" if deep else "body") or "").strip():
@@ -227,7 +229,7 @@ def review_evidence(payload, source, coverage, *, deep=False, alignment=None):
             issues.append("研究关联程度需对照原文确认")
     coverage["science_review"] = dict(version=REVIEW_VERSION, locations=locations,
                                       status="needs_review" if issues else "quotes_located", issues=issues,
-                                      fact_gaps=gaps, selected_claims=len(scope.get("claims", {})), unselected_claims=unselected,
+                                      fact_gaps=gaps, selected_claims=len(scope.get("claims", {}))-unselected, unselected_claims=unselected,
                                       checked_claims=sum(b.get("checked") in ("支持","错误","缺限定","材料不足")
                                                          for b in scope.get("binding", {}).values()),
                                       revised_claims=scope.get("changes",[]))

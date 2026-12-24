@@ -16,21 +16,14 @@ from .llm import AnalysisEngine, AnalysisQuotaExceeded, ReportAnalysis
 from .models import ArticleSummaryResult, SkippedArticleSummary
 from .report_evidence import (MAX_BRIEF_CHARS, paper_identity, render_claim_lines, render_legacy_text,
                               conclusion_key, report_summary_link, section_budget, section_text, select_claims)
-from .report_review_notes import pending_section, result_counts
+from .report_review_notes import material_type, pending_section, result_counts
 from .weekly_diagnostics import add_update_diagnostics, browser_lines
 from .report_quality import usable_conclusion, unique_summaries, generic_conclusion
 from .report_references import explicit_references
 from .summary_coverage import partition_summaries, pending_review  # Compatibility re-export
-from .reporting_support import (
-    ReportThemeBucket,
-    REPORT_TOPIC_LIMIT,
-    collect_report_theme_buckets,
-    display_report_journal_name,
-    display_report_theme,
-    normalize_report_journal_name,
-    theme_tags_for_summary,
-    topic_recommendation_buckets,
-)
+from .reporting_support import (ReportThemeBucket, REPORT_TOPIC_LIMIT, collect_report_theme_buckets,
+                                display_report_journal_name, display_report_theme, normalize_report_journal_name,
+                                theme_tags_for_summary, topic_recommendation_buckets)
 from .reporting_template import (
     join_report_lines, LEGACY_NOTE, MATERIAL_NOTE,
     load_report_template,
@@ -43,86 +36,28 @@ REPORT_DIRECT_THEME_RULES: dict[str, dict[str, tuple[str, ...] | set[str]]] = {
     "行星际驱动": {"tags": {"对象/行星际环境"}, "phrases": ("行星际驱动", "interplanetary driver", "太阳风驱动")},
     "热层密度": {
         "tags": {"对象/热层/密度"},
-        "phrases": (
-            "热层密度",
-            "thermospheric density",
-            "thermospheric mass density",
-            "neutral density",
-        ),
-        "negative_phrases": (
-            "不是直接研究热层密度",
-            "未直接展开其对热层密度",
-            "未讨论热层密度",
-        ),
+        "phrases": ("热层密度", "thermospheric density", "thermospheric mass density", "neutral density"),
+        "negative_phrases": ("不是直接研究热层密度", "未直接展开其对热层密度", "未讨论热层密度"),
     },
     "热层风": {
         "tags": {"对象/热层/风场", "对象/热层/风场/垂直风"},
-        "phrases": (
-            "热层风",
-            "热层中性风",
-            "thermospheric wind",
-            "neutral wind",
-        ),
+        "phrases": ("热层风", "热层中性风", "thermospheric wind", "neutral wind"),
     },
     "卫星影响": {
         "tags": {"应用/卫星影响"},
-        "phrases": (
-            "satellite drag",
-            "orbit decay",
-            "orbital decay",
-            "轨道衰减",
-            "卫星阻力",
-            "卫星运行",
-            "轨道环境",
-        ),
-        "required_any": (
-            "卫星",
-            "satellite",
-            "轨道",
-            "orbit",
-            "drag",
-        ),
+        "phrases": ("satellite drag", "orbit decay", "orbital decay", "轨道衰减", "卫星阻力", "卫星运行", "轨道环境"),
+        "required_any": ("卫星", "satellite", "轨道", "orbit", "drag"),
     },
     "业务化与预报": {
         "tags": {"应用/预测"},
-        "phrases": (
-            "预报",
-            "forecast",
-            "forecasting",
-            "prediction",
-            "nowcast",
-            "业务化",
-            "operational",
-        ),
+        "phrases": ("预报", "forecast", "forecasting", "prediction", "nowcast", "业务化", "operational"),
     },
-    "应用影响": {
-        "tags": set(),
-        "phrases": (
-            "通信",
-            "导航",
-            "电网",
-            "任务安全",
-            "风险评估",
-            "业务系统",
-        ),
-    },
+    "应用影响": {"tags": set(), "phrases": ("通信", "导航", "电网", "任务安全", "风险评估", "业务系统")},
 }
-LOW_QUALITY_TOPIC_PATTERNS = (
-    r"^该文主要涉及",
-    r"建议结合原标题和摘要确认",
-    r"^本主题主要涉及",
-)
+LOW_QUALITY_TOPIC_PATTERNS = (r"^该文主要涉及", r"建议结合原标题和摘要确认", r"^本主题主要涉及")
 LOW_QUALITY_PREFERENCE_PATTERNS = (
-    r"如果你在跟踪",
-    r"建议结合原标题和摘要确认",
-    r"值得先看摘要",
-    r"与当前工作相关的内容很多",
-    r"assistant to=final",
-    r"codex_output_schema",
-    r"##errmsg##",
-    r"json invalid",
-    r"let'?s fix",
-    r"oops need proper final",
+    r"如果你在跟踪", r"建议结合原标题和摘要确认", r"值得先看摘要", r"与当前工作相关的内容很多",
+    r"assistant to=final", r"codex_output_schema", r"##errmsg##", r"json invalid", r"let'?s fix", r"oops need proper final",
 )
 REPORT_TERM_NORMALIZATIONS = {
     "thermospheric forcing": "热层外部强迫",
@@ -187,7 +122,7 @@ def build_report(
         "paper_count": len(rows),
         "summarized_count": len(summaries),
         "review_pending_count": len(pending),
-        **result_counts(notes, skipped_summary_rows, missing_source_rows),
+        **result_counts(notes, skipped_summary_rows, missing_source_rows, project),
         "wordcloud_note_count": len(notes),
         "wordcloud_tag_count": len(collect_report_tag_frequencies(notes)),
         "browser_results": browser_results or {},
@@ -199,7 +134,7 @@ def build_report(
         "topic_candidate_count": len(topic_buckets),
         "highlight_count": len(highlight_summaries),
         "report_batch_fallbacks": sum(bool(item.get("fallback")) for item in getattr(report_analysis, "batch_diagnostics", [])),
-        "report_selection_limits": sum(not item.get("fallback") for item in getattr(report_analysis, "batch_diagnostics", [])),
+        "report_selection_limits": sum("limit" in item for item in getattr(report_analysis, "batch_diagnostics", [])),
     }
 
     report_info_lines = build_report_info_section(
@@ -207,32 +142,43 @@ def build_report(
         review_pending_count=len(pending), missing_source_count=len(missing_source_rows),
         skipped_summary_count=len(skipped_summary_rows),
     )
-    overview_table_lines = build_overview_table_section(theme_buckets)
+    scoped = (not summaries or len(summaries) < len(rows) or browser_results is not None or update_result is not None
+              or any(n.science_status != "unknown" or n.source_status != "unknown" for n in notes))
+    overview_table_lines = build_overview_table_section(theme_buckets, empty=not summaries)
+    scope = _synthesis_basis(summaries, len(rows)) if scoped else ""
     objective_overview_lines = build_objective_overview_section(
         summaries, theme_buckets, eligible_journals, report_analysis=report_analysis, seen=seen_conclusions,
-        partial=len(summaries) < len(rows))
-    preference_overview_lines = build_preference_overview_section(summaries, preferences, report_analysis=report_analysis)
-    recommended_papers_lines = build_recommended_papers_section(highlight_summaries, seen=seen_conclusions)
-    recommended_process_lines = build_recommended_processes_section(theme_buckets, report_analysis=report_analysis)
+        basis=scope)
+    preference_overview_lines = build_preference_overview_section(summaries, preferences, report_analysis=report_analysis, scoped=scoped)
+    recommended_papers_lines = build_recommended_papers_section(highlight_summaries, seen=seen_conclusions) if summaries else ["- 暂无可供推荐的总结。"]
+    recommended_process_lines = build_recommended_processes_section(theme_buckets, report_analysis=report_analysis, scoped=scoped)
     work_implications_lines = build_work_implications_section(
-        summaries, preferences, report_analysis=report_analysis, seen=seen_conclusions)
+        summaries, preferences, report_analysis=report_analysis, seen=seen_conclusions, scoped=scoped)
     topic_lines = build_topic_recommendations_section(
-        topic_buckets, report_analysis=report_analysis, preferences=preferences, seen=seen_conclusions)
+        topic_buckets, report_analysis=report_analysis, preferences=preferences, seen=seen_conclusions,
+        sample_size=len(summaries) if scoped else None)
     journal_roundup_lines = build_journal_roundup_section(
-        summaries, eligible_journals, report_analysis=report_analysis, preferences=preferences)
+        summaries, eligible_journals, report_analysis=report_analysis, preferences=preferences, scoped=scoped)
     missing_source_lines = format_missing_source_section(missing_source_rows, skipped_summary_rows)
     sources = stats["source_status"]
-    if notes and sources.get("unknown") == len(rows):
+    if not scoped and sources.get("unknown") == len(rows):
         template_text = template_text.replace(MATERIAL_NOTE, LEGACY_NOTE)
         report_info_lines.insert(2, f"- 可用总结的材料：全文 0 篇，仅摘要 0 篇，其他或未知 {len(notes)} 篇。")
     else:
         report_info_lines.insert(2, _material_counts_line(sources))
     if update_result or browser_results is not None:
         add_update_diagnostics(report_info_lines, stats, update_result)
-    if pending or any(s.science_status != "unknown" for s in summaries):
-        located = stats["science_status"].get("quotes_located", 0)
+    if scoped:
+        located = stats["quote_location_count"]
         complete = stats["analysis_coverage"].get("complete", 0)
-        report_info_lines.insert(3, f"- 已生成 {len(notes)} 篇笔记，其中分析覆盖完整 {complete} 篇，已定位原文引文 {located} 篇。")
+        report_info_lines.insert(3, f"- 已生成 {len(notes)} 篇笔记，其中分析覆盖完整 {complete} 篇，有至少一处原文引文定位记录的笔记 {located} 篇。")
+        if rows:
+            report_info_lines.insert(4, f"- 纳入综合 {len(summaries)}/{len(rows)} 篇。方向分布、推荐与期刊分析只依据可用总结，词云统计已生成笔记的标签。")
+        if summaries:
+            for lines in (recommended_papers_lines, topic_lines, journal_roundup_lines):
+                lines.insert(0, f"本栏依据窗口内可综合的 {scope}。")
+    if failures := stats["report_batch_fallbacks"]:
+        report_info_lines.insert(5, f"- 综合时有 {failures} 处证据选取失败或未通过校验，相关内容仅采用可用总结。")
     extra = pending_section(pending, project)
     if browser_results:
         extra.extend(["", *browser_lines(browser_results, notes, stats)])
@@ -462,18 +408,27 @@ def build_report_info_section(
     return lines
 
 
+def _synthesis_basis(summaries, total):
+    usable = Counter(material_type(note) for note in summaries)
+    other = len(summaries) - usable["full_text"] - usable["abstract"]
+    counts = f"全文 {usable['full_text']} 篇，仅摘要 {usable['abstract']} 篇"
+    if other:
+        counts += f"，其他 {other} 篇"
+    return f"{len(summaries)}/{total} 篇（{counts}）"
+
+
 def _material_counts_line(sources):
     return (f"- 窗口内材料包括全文 {sources.get('full_text', 0)} 篇，仅摘要 {sources.get('abstract', 0)} 篇，"
             f"缺失 {sources.get('missing', 0)} 篇，未知 {sources.get('unknown', 0)} 篇。")
 
 
-def build_overview_table_section(theme_buckets: list[ReportThemeBucket]) -> list[str]:
+def build_overview_table_section(theme_buckets: list[ReportThemeBucket], *, empty=False) -> list[str]:
     lines = [
         "| 重点方向 | 文章数 | 重点期刊 |",
         "| --- | ---: | --- |",
     ]
     if not theme_buckets:
-        lines.append("| 暂无明显方向 | 0 | 暂无 |")
+        lines.append("| 暂无可用总结 | 0 | — |" if empty else "| 暂无明显方向 | 0 | 暂无 |")
         return lines
     for bucket in theme_buckets[:6]:
         journal_text = "、".join(bucket.journals[:3]) if bucket.journals else "暂无"
@@ -487,14 +442,17 @@ def build_objective_overview_section(
     journal_counts: list[tuple[str, int]],
     *,
     report_analysis: ReportAnalysis | None = None,
-    seen=None, partial=False,
+    seen=None, basis="",
 ) -> list[str]:
     if not summaries:
         return ["- 本周暂无可参与综合的单篇总结。"]
     top_themes = "、".join(f"{bucket.display}（{bucket.count}篇）" for bucket in theme_buckets[:4]) or "暂无明显聚集方向"
     top_journals = "、".join(f"{journal}（{count}篇）" for journal, count in journal_counts[:3]) or "暂无明显集中期刊"
-    scope = f"本周纳入综合的 {len(summaries)} 篇论文" if partial else "本周新论文"
-    lines = [f"- {scope}主要分布在 {top_themes}，重点集中于 {top_journals}。"]
+    if basis:
+        themes = f"涉及方向包括 {top_themes}。" if theme_buckets else ""
+        lines = [f"- 本次综合依据 {basis}。{themes}"]
+    else:
+        lines = [f"- 本周新论文主要分布在 {top_themes}，重点集中于 {top_journals}。"]
     budget = section_budget("overview")
     claims = report_analysis.evidence_sections.get("overview", []) if report_analysis else []
     chosen = select_claims(claims, budget)
@@ -518,9 +476,12 @@ def build_preference_overview_section(
     preferences: UserPreferenceProfile,
     *,
     report_analysis: ReportAnalysis | None = None,
+    scoped=False,
 ) -> list[str]:
     relevant_pool = select_preference_hits(summaries, preferences, limit=8)
     if not relevant_pool:
+        if scoped:
+            return ["- 可用总结不足以判断与当前研究的关联。"]
         return ["- 本周与当前研究主线直接重合的内容不多，尚未出现明显聚焦于热层密度、热层风、卫星环境或业务化预报的问题链条。"]
     linked_summaries = select_supervised_llm_preference_links(
         report_analysis.preference_paper_indices if report_analysis else [], summaries, preferences, limit=3,
@@ -540,7 +501,7 @@ def build_preference_overview_section(
 
 def build_recommended_papers_section(highlight_summaries: list[ArticleSummaryResult], *, seen=None) -> list[str]:
     if not highlight_summaries:
-        return ["1. 本周暂无满足推荐阈值的重点论文。"]
+        return ["1. 可用总结中暂无满足推荐阈值的重点论文。"]
     lines: list[str] = []
     for index, summary in enumerate(highlight_summaries, start=1):
         lines.extend(format_highlight_block(index, summary, seen=seen))
@@ -551,6 +512,7 @@ def build_recommended_processes_section(
     theme_buckets: list[ReportThemeBucket],
     *,
     report_analysis: ReportAnalysis | None = None,
+    scoped=False,
 ) -> list[str]:
     budget = section_budget("daily_suggestions")
     if report_analysis and report_analysis.daily_suggestions:
@@ -577,7 +539,7 @@ def build_recommended_processes_section(
         lines.append(f"- {bucket.display}（{linked_paper_title(candidate)}）")
         if len(lines) >= budget:
             break
-    return lines or ["- 本周暂无明确需要额外跟踪的共同事件或物理过程。"]
+    return lines or (["- 可用总结中没有可列出的事件或物理过程。"] if scoped else ["- 本周暂无明确需要额外跟踪的共同事件或物理过程。"])
 
 
 def build_work_implications_section(
@@ -586,9 +548,12 @@ def build_work_implications_section(
     *,
     report_analysis: ReportAnalysis | None = None,
     seen=None,
+    scoped=False,
 ) -> list[str]:
     relevant_pool = select_preference_hits(highlight_summaries, preferences, limit=8)
     if not relevant_pool:
+        if scoped:
+            return ["- 可用总结不足以提出具体建议。"]
         return ["- 本周暂未看到足以直接推进当前主线工作的集中证据；后续仍可优先跟踪热层密度、热层风、卫星环境和预报建模四类条目。"]
     evidence = report_analysis.evidence_sections.get("work_implication", []) if report_analysis else []
     relevant_ids = {paper_identity(summary)[0] for summary in relevant_pool}
@@ -611,6 +576,8 @@ def build_work_implications_section(
     )
     if llm_line:
         return [f"- {llm_line}可优先细读：{title_text}。"]
+    if scoped:
+        return ["- 可用总结不足以提出具体建议。"]
     return ["- 本周材料尚不足以提出有依据的具体方法建议或待验证问题。"]
 
 
@@ -650,8 +617,11 @@ def build_topic_recommendations_section(
     report_analysis: ReportAnalysis | None = None,
     preferences: UserPreferenceProfile,
     seen=None,
+    sample_size=None,
 ) -> list[str]:
     if not buckets:
+        if sample_size is not None:
+            return ["- 可用总结不足两篇，无法判断共同主题。" if sample_size < 2 else "- 纳入综合的论文中没有符合推荐条件的共同主题。"]
         return ["- 无共同主题。当前收录论文尚未在同一具体科学问题下形成多篇聚类。"]
     lines: list[str] = []
     for index, bucket in enumerate(buckets[:REPORT_TOPIC_LIMIT], start=1):
@@ -677,7 +647,7 @@ def format_topic_section(
             claims = [legacy]
     lines = [
         f"### 主题 {index}：{bucket.display}",
-        f"- 推荐理由：本周有 {bucket.count} 篇文章围绕这一问题展开，重点分布在 {journals}。",
+        f"- 推荐理由：纳入综合的论文中有 {bucket.count} 篇围绕这一问题展开，重点分布在 {journals}。",
     ]
     lines.extend(f"- {claim}" for claim in claims)
     if not claims and not any(usable_conclusion(summary) for summary in related_summaries):
@@ -693,6 +663,7 @@ def build_journal_roundup_section(
     *,
     report_analysis: ReportAnalysis | None = None,
     preferences: UserPreferenceProfile,
+    scoped=False,
 ) -> list[str]:
     source_groups: dict[str, list[ArticleSummaryResult]] = defaultdict(list)
     source_display_names: dict[str, str] = {}
@@ -703,7 +674,7 @@ def build_journal_roundup_section(
         source_display_names.setdefault(source_key, display_report_journal_name(raw_source_name))
     lines: list[str] = []
     if not source_groups:
-        return ["### 暂无期刊", "- 本周暂无可汇总的期刊内容。"]
+        return ["- 暂无可用于期刊分析的总结。"]
     sorted_journals = [journal for journal, _ in journal_counts if journal in source_groups]
     for journal in sorted_journals:
         lines.extend(
@@ -712,7 +683,7 @@ def build_journal_roundup_section(
                 source_groups[journal],
                 report_analysis=report_analysis,
                 preferences=preferences,
-                journal_key=journal,
+                journal_key=journal, scoped=scoped,
             )
         )
     return lines
@@ -725,13 +696,14 @@ def format_journal_section(
     report_analysis: ReportAnalysis | None = None,
     preferences: UserPreferenceProfile,
     journal_key: str | None = None,
+    scoped=False,
 ) -> list[str]:
     summaries = unique_summaries(summaries)
     theme_counts = Counter(display_report_theme(tag) for summary in summaries for tag in theme_tags_for_summary(summary))
     focus_directions = [label for label, _ in theme_counts.most_common(3)]
     lines = [
         f"### {source_name}",
-        f"- 窗口内文章数：{len(summaries)}",
+        f"- 纳入综合的文章数：{len(summaries)}" if scoped else f"- 窗口内文章数：{len(summaries)}",
         f"- 重点方向：{'、'.join(focus_directions) if focus_directions else '暂无明显聚焦方向'}",
         "- 相关文章：",
     ]
@@ -1094,6 +1066,12 @@ def resolve_report_analysis(
     summaries: list[ArticleSummaryResult],
     analysis_engine: AnalysisEngine | None,
 ) -> ReportAnalysis | None:
+    if not summaries:
+        from .run_events import active_run
+        if run := active_run():
+            run.replace_work("report", {k: v for k, v in run.work.get("report", {}).items() if k != "report_synthesis"})
+            run.emit(operation="report_synthesis", status="skipped", reason_code="no_eligible_summaries")
+        return None
     if analysis_engine is None:
         return None
     try:
