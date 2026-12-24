@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import html
-import json
 import re
 from datetime import date
 from pathlib import Path
@@ -10,7 +9,8 @@ from urllib.parse import urlencode
 from .analysis_providers import ALL_PROVIDER_LABELS, automatic_provider_choices
 from .chatgpt_web_manual import ManualRequestStatus
 from .prompt_assets import render_inline_asset
-from .config import config_ui_state_path, formal_tags_markdown_path, pending_tags_markdown_path
+from .config import formal_tags_markdown_path, pending_tags_markdown_path
+from .config_ui_runtime import read_config_ui_runtime_state
 from .config_ui_result_cards import render_summary_upgrade_option, render_deep_read_status_card, render_latest_result_card, render_weekly_report_status_card
 
 
@@ -20,7 +20,7 @@ def render_sidebar(project: Path, runtime: dict, analysis: dict, paths: dict, do
     effective_output = str(paths.get("effective_output_root", paths.get("output_root", "")) or "")
     manual_pending = int(doctor.get("provider_status", {}).get("chatgpt_web_manual_pending", 0) or 0)
     current_version = _current_release_version(project)
-    ui_url = _current_ui_url(project) or "未记录"
+    ui_url = str(read_config_ui_runtime_state(project).get("url") or "未记录")
     runtime_panel = _render_sidebar_runtime_panel(ui_state, manual_pending)
     nav_html = []
     for target, label in nav_items:
@@ -227,23 +227,18 @@ def render_settings_view(project: Path, runtime: dict, analysis: dict, paths: di
     provider = str(analysis.get("provider", "codex_local") or "codex_local")
     if provider not in {"codex_local", "openai_api", "openrouter_api", "ollama_api"}:
         provider = "codex_local"
-    formal_path = formal_tags_markdown_path(project)
-    pending_path = pending_tags_markdown_path(project)
-    return f"""
-      <section class="view" data-view="settings">
-        <form method="post" action="{html.escape(_post_action('/save-config', ui_token))}">
-          {_token_input(ui_token)}
-          <div class="section-grid fixed-layout">
-            {_render_llm_settings_card(analysis, provider, span="span-12")}
-            {_render_paths_settings_card(paths, span="span-12")}
-            {_render_tag_management_card(formal_path, pending_path, span="span-12", ui_token=ui_token)}
-          </div>
-          <div class="settings-actions">
-            <button type="submit">保存配置并同步 PROJECT_CONFIG.md</button>
-            <button type="submit" formaction="{html.escape(_post_action('/shutdown-ui', ui_token))}" formmethod="post">关闭面板服务</button>
-          </div>
-        </form>
-      </section>"""
+    return render_inline_asset("render_settings_view.html", {
+        "slot_0": html.escape(_post_action("/save-config", ui_token)),
+        "slot_1": _token_input(ui_token),
+        "slot_2": _render_llm_settings_card(analysis, provider, span="span-12"),
+        "slot_3": _text("local_output_root", paths.get("local_output_root", ""), "真实输出目录（本机私有）", "这个字段定义你当前这台机器真正写出报告的目录。程序会把它写入 `config/local.paths.json`；修改后会直接影响本机报告落点，但不会污染公开仓库配置。"),
+        "slot_4": html.escape(paths.get("effective_output_root", paths.get("output_root", ""))),
+        "slot_5": html.escape(paths.get("local_paths_config", "")),
+        "slot_6": html.escape(_local_file_href(formal_tags_markdown_path(project), ui_token=ui_token)),
+        "slot_7": html.escape(_local_file_href(pending_tags_markdown_path(project), ui_token=ui_token)),
+        "slot_8": html.escape(_post_action("/promote-pending-tags", ui_token)),
+        "slot_9": html.escape(_post_action("/shutdown-ui", ui_token)),
+    })
 
 
 def _render_llm_settings_card(analysis: dict, provider: str, *, span: str = "span-8") -> str:
@@ -286,34 +281,6 @@ def _render_llm_settings_card(analysis: dict, provider: str, *, span: str = "spa
         'slot_31': _text("ollama_keep_alive", analysis.get("ollama_api", {}).get("keep_alive", 0), "Ollama keep_alive", "这个字段控制 Ollama 在请求结束后保留模型内存多久。填 `0` 表示独立请求后卸载；总结批任务和周报任务内默认保留 5 分钟，任务结束释放（由配置 batch_keep_alive 控制）；留空表示使用 Ollama 默认策略；填 `5m` 表示保留 5 分钟；填 `-1` 表示尽量常驻内存。它不控制对话历史，本项目每篇文章本来就是单独请求。"),
         'slot_32': _checkbox("ollama_deep_read_quality_mode", bool(analysis.get("ollama_api", {}).get("deep_read_quality_mode", True)), "深度解读质量模式", "这个开关只影响 Ollama 深度解读。开启后，程序会先用全文做一次证据预分析，再生成最终深度解读，以提高接近 Codex 的内容完整度；单篇摘要总结不会因此强行读取全文。"),
     })
-
-
-def _render_paths_settings_card(paths: dict, *, span: str = "span-4") -> str:
-    return f"""
-            <div class="card {span}" data-ui-panel="path-settings">
-              <h4>路径与输出</h4>
-              <div class="form-stack">
-                {_text("local_output_root", paths.get("local_output_root", ""), "真实输出目录（本机私有）", "这个字段定义你当前这台机器真正写出报告的目录。程序会把它写入 `config/local.paths.json`；修改后会直接影响本机报告落点，但不会污染公开仓库配置。")}
-                <p class="muted">实际输出目录：<code>{html.escape(paths.get("effective_output_root", paths.get("output_root", "")))}</code></p>
-                <p class="muted">私有配置文件位置：<code>{html.escape(paths.get("local_paths_config", ""))}</code></p>
-              </div>
-            </div>"""
-
-
-def _render_tag_management_card(formal_path: Path, pending_path: Path, *, span: str = "span-12", ui_token: str = "") -> str:
-    formal_link = _render_action_link(formal_path, label="显示正式标签", new_tab=True, ui_token=ui_token, extra_attrs='data-tag-governance-link="formal"')
-    pending_link = _render_action_link(pending_path, label="显示预选标签", new_tab=True, ui_token=ui_token, extra_attrs='data-tag-governance-link="pending"')
-    return f"""
-            <div class="card {span}" data-ui-panel="tag-management">
-              <h4>标签管理</h4>
-              <div class="form-stack">
-                <div class="actions settings-tag-actions">
-                  {formal_link}
-                  {pending_link}
-                  <button type="submit" class="button-soft" data-tag-action="promote-pending" formaction="{html.escape(_post_action('/promote-pending-tags', ui_token))}" formmethod="post">标签转正</button>
-                </div>
-              </div>
-            </div>"""
 
 
 def _render_run_stats_card(status: dict[str, str], counts: dict) -> str:
@@ -573,17 +540,6 @@ def _display_pdf_page_limit(value: object) -> str:
     return str(limit)
 
 
-def _current_ui_url(project: Path) -> str:
-    path = config_ui_state_path(project)
-    if not path.exists():
-        return ""
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return ""
-    return str(payload.get("url", "") or "")
-
-
 def _current_release_version(project: Path) -> str:
     changelog_path = project / "CHANGELOG.md"
     if not changelog_path.exists():
@@ -638,14 +594,6 @@ def _render_file_link(path: Path, *, label: str, download: bool = False, new_tab
     return f"<a {' '.join(attrs)}>{html.escape(label)}</a>"
 
 
-def _render_action_link(path: Path, *, label: str, new_tab: bool = False, ui_token: str = "", extra_attrs: str = "") -> str:
-    attrs = ['class="button-link"', f'href="{html.escape(_local_file_href(path, ui_token=ui_token))}"']
-    if new_tab:
-        attrs.extend(('target="_blank"', 'rel="noreferrer"'))
-    attrs.extend([extra_attrs] if extra_attrs else [])
-    return f"<a {' '.join(attrs)}>{html.escape(label)}</a>"
-
-
 def _local_file_href(path: Path, *, ui_token: str = "") -> str:
     params = {"path": str(path)}
     if ui_token:
@@ -682,32 +630,26 @@ def _checkbox(name: str, checked: bool, label: str, help_text: str = "") -> str:
     )
 
 
-def _text(name: str, value: str, label: str, help_text: str = "") -> str:
-    input_value = "" if value is None else str(value)
+def _input_field(kind: str, name: str, value: str, label: str, help_text: str) -> str:
+    field = html.escape(name)
     return (
-        f'<div class="field-shell">'
+        '<div class="field-shell">'
         f'{_label_html(name, label, help_text)}'
-        f'<input type="text" id="{html.escape(name)}" name="{html.escape(name)}" value="{html.escape(input_value)}">'
-        f"</div>"
+        f'<input type="{kind}" id="{field}" name="{field}" value="{html.escape(value)}">'
+        "</div>"
     )
+
+
+def _text(name: str, value: str, label: str, help_text: str = "") -> str:
+    return _input_field("text", name, "" if value is None else str(value), label, help_text)
 
 
 def _number(name: str, value: int, label: str, help_text: str = "") -> str:
-    return (
-        f'<div class="field-shell">'
-        f'{_label_html(name, label, help_text)}'
-        f'<input type="number" id="{html.escape(name)}" name="{html.escape(name)}" value="{int(value)}">'
-        f"</div>"
-    )
+    return _input_field("number", name, str(int(value)), label, help_text)
 
 
 def _date_input(name: str, value: str, label: str, help_text: str = "") -> str:
-    return (
-        f'<div class="field-shell">'
-        f'{_label_html(name, label, help_text)}'
-        f'<input type="date" id="{html.escape(name)}" name="{html.escape(name)}" value="{html.escape(str(value or ""))}">'
-        f"</div>"
-    )
+    return _input_field("date", name, str(value or ""), label, help_text)
 
 
 def _file_input(name: str, input_id: str, label: str, help_text: str = "", *, accept: str = "") -> str:

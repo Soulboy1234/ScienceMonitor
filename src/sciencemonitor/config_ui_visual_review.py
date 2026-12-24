@@ -8,20 +8,14 @@ from typing import Iterable
 from .config import project_root
 from .config_ui_review import _sample_rendered_html, evaluate_ui_check
 
-ALL_CONFIG_UI_VIEWS = ("overview", "weekly-report", "deep-read", "manual-llm", "settings")
-VIEW_TITLES = {
-    "overview": "总览",
-    "weekly-report": "周报",
-    "deep-read": "深度解读",
-    "manual-llm": "人工中转",
-    "settings": "设置",
-}
-VIEW_ARTIFACTS = {
-    "overview": "overview-960.png",
-    "weekly-report": "weekly-report-960.png",
-    "deep-read": "deep-read-960.png",
-    "manual-llm": "manual-llm-960.png",
-    "settings": "settings-960.png",
+VIEW_TITLES = {"overview": "总览", "weekly-report": "周报", "deep-read": "深度解读",
+               "manual-llm": "人工中转", "settings": "设置"}
+ALL_CONFIG_UI_VIEWS = tuple(VIEW_TITLES)
+VIEW_ARTIFACTS = {view: f"{view}-960.png" for view in VIEW_TITLES}
+REQUIRED_PANELS = {
+    "deep-read": ("deep-read-status", "deep-read-single", "deep-read-folder", "deep-read-stats", "latest-deep-read"),
+    "manual-llm": ("manual-activity", "manual-create", "manual-import", "latest-manual-result"),
+    "settings": ("provider-settings", "path-settings", "tag-management"),
 }
 GLOBAL_UI_FILES = {
     "src/sciencemonitor/config_ui.py",
@@ -59,21 +53,6 @@ def _artifact_dir(project: Path) -> Path:
     return path
 
 
-def _activate_view_script(view_name: str, title: str) -> str:
-    return f"""
-    (() => {{
-      document.querySelectorAll('.view').forEach((node) => node.classList.remove('active'));
-      document.querySelectorAll('.nav-link').forEach((node) => node.classList.remove('active'));
-      const target = document.querySelector('.view[data-view="{view_name}"]');
-      if (target) target.classList.add('active');
-      const nav = document.querySelector('.nav-link[data-nav-target="{view_name}"]');
-      if (nav) nav.classList.add('active');
-      const titleNode = document.querySelector('[data-current-title]');
-      if (titleNode) titleNode.textContent = "{title}";
-    }})();
-    """
-
-
 def infer_visual_review_targets(changed_paths: Iterable[str]) -> tuple[str, ...]:
     inferred: list[str] = []
     for raw_path in changed_paths:
@@ -83,27 +62,19 @@ def infer_visual_review_targets(changed_paths: Iterable[str]) -> tuple[str, ...]
         lower = path.lower()
         if path in GLOBAL_UI_FILES:
             return ALL_CONFIG_UI_VIEWS
-        explicit = MULTI_VIEW_UI_FILES.get(path)
-        if explicit:
-            for view in explicit:
-                if view not in inferred:
-                    inferred.append(view)
-            continue
-        if "deep" in lower and "config_ui" in lower:
-            _append_view(inferred, "deep-read")
-            continue
-        if "manual" in lower or "chatgpt_web_manual" in lower:
-            _append_view(inferred, "manual-llm")
-            continue
-        if "report" in lower and "config_ui" in lower:
-            _append_view(inferred, "weekly-report")
-            continue
-        if "settings" in lower or ("paths" in lower and "config_ui" in lower):
-            _append_view(inferred, "settings")
-            continue
-        if "token" in lower or "overview" in lower:
-            _append_view(inferred, "overview")
-    return tuple(inferred)
+        if path in MULTI_VIEW_UI_FILES:
+            inferred.extend(MULTI_VIEW_UI_FILES[path])
+        elif "deep" in lower and "config_ui" in lower:
+            inferred.append("deep-read")
+        elif "manual" in lower or "chatgpt_web_manual" in lower:
+            inferred.append("manual-llm")
+        elif "report" in lower and "config_ui" in lower:
+            inferred.append("weekly-report")
+        elif "settings" in lower or ("paths" in lower and "config_ui" in lower):
+            inferred.append("settings")
+        elif "token" in lower or "overview" in lower:
+            inferred.append("overview")
+    return tuple(dict.fromkeys(inferred))
 
 
 def resolve_visual_review_targets(
@@ -151,33 +122,9 @@ def run_config_ui_visual_review(
         issues.extend(_evaluate_overview_token_visual_metrics(metrics))
     if "weekly-report" in reviewed_views:
         issues.extend(_evaluate_weekly_report_visual_metrics(metrics))
-    if "deep-read" in reviewed_views:
-        issues.extend(
-            _evaluate_simple_view_metrics(
-                metrics,
-                prefix="deep_read",
-                missing_message="深度解读页缺少视觉检查所需的关键 DOM 元素。",
-                required_panels=("deep-read-status", "deep-read-single", "deep-read-folder", "deep-read-stats", "latest-deep-read"),
-            )
-        )
-    if "manual-llm" in reviewed_views:
-        issues.extend(
-            _evaluate_simple_view_metrics(
-                metrics,
-                prefix="manual_llm",
-                missing_message="人工中转页缺少视觉检查所需的关键 DOM 元素。",
-                required_panels=("manual-activity", "manual-create", "manual-import", "latest-manual-result"),
-            )
-        )
-    if "settings" in reviewed_views:
-        issues.extend(
-            _evaluate_simple_view_metrics(
-                metrics,
-                prefix="settings",
-                missing_message="设置页缺少视觉检查所需的关键 DOM 元素。",
-                required_panels=("provider-settings", "path-settings", "tag-management"),
-            )
-        )
+    for view in REQUIRED_PANELS:
+        if view in reviewed_views:
+            issues.extend(_evaluate_simple_view_metrics(metrics, view))
     return ConfigUIVisualReviewReport(
         passed=not issues,
         issues=issues,
@@ -214,28 +161,6 @@ def render_config_ui_visual_review_summary(report: ConfigUIVisualReviewReport) -
 def _run_visual_browser_session(project: Path, sync_playwright, reviewed_views: tuple[str, ...]):
     html = _sample_rendered_html(project)
     artifact_dir = _artifact_dir(project)
-    collectors = {
-        "overview": _collect_overview_token_visual_metrics,
-        "weekly-report": _collect_weekly_report_visual_metrics,
-        "deep-read": lambda page: _collect_simple_view_metrics(
-            page,
-            metric_prefix="deep_read",
-            view_name="deep-read",
-            panels=("deep-read-status", "deep-read-single", "deep-read-folder", "deep-read-stats", "latest-deep-read"),
-        ),
-        "manual-llm": lambda page: _collect_simple_view_metrics(
-            page,
-            metric_prefix="manual_llm",
-            view_name="manual-llm",
-            panels=("manual-activity", "manual-create", "manual-import", "latest-manual-result"),
-        ),
-        "settings": lambda page: _collect_simple_view_metrics(
-            page,
-            metric_prefix="settings",
-            view_name="settings",
-            panels=("provider-settings", "path-settings", "tag-management"),
-        ),
-    }
     metrics: dict[str, float | bool | str | list[str]] = {}
     artifacts: list[Path] = []
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -247,26 +172,20 @@ def _run_visual_browser_session(project: Path, sync_playwright, reviewed_views: 
             page.goto(html_path.as_uri())
             page.wait_for_timeout(200)
             for view_name in reviewed_views:
-                page.evaluate(_activate_view_script(view_name, VIEW_TITLES[view_name]))
+                evaluate_ui_check(page, "activate", {"view": view_name, "title": VIEW_TITLES[view_name]})
                 page.wait_for_timeout(100)
                 artifact_path = artifact_dir / VIEW_ARTIFACTS[view_name]
                 page.screenshot(path=str(artifact_path), full_page=True)
-                metrics.update(collectors[view_name](page))
+                if view_name in REQUIRED_PANELS:
+                    metrics.update(evaluate_ui_check(page, "panels", {
+                        "metricPrefix": view_name.replace("-", "_"), "viewName": view_name,
+                        "panels": list(REQUIRED_PANELS[view_name]),
+                    }))
+                else:
+                    metrics.update(evaluate_ui_check(page, {"overview": "overview", "weekly-report": "weekly"}[view_name]))
                 artifacts.append(artifact_path)
             browser.close()
     return metrics, artifacts
-
-
-def _collect_overview_token_visual_metrics(page) -> dict[str, float | bool]:
-    return evaluate_ui_check(page, "overview")
-
-
-def _collect_weekly_report_visual_metrics(page) -> dict[str, float | bool]:
-    return evaluate_ui_check(page, "weekly")
-
-
-def _collect_simple_view_metrics(page, *, metric_prefix: str, view_name: str, panels: tuple[str, ...]) -> dict[str, float | bool | list[str]]:
-    return evaluate_ui_check(page, "panels", {"metricPrefix": metric_prefix, "viewName": view_name, "panels": list(panels)})
 
 
 def _evaluate_weekly_report_visual_metrics(metrics: dict[str, float | bool]) -> list[ConfigUIVisualReviewIssue]:
@@ -352,43 +271,21 @@ def _evaluate_overview_token_visual_metrics(metrics: dict[str, float | bool]) ->
     return issues
 
 
-def _evaluate_simple_view_metrics(
-    metrics: dict[str, float | bool | list[str]],
-    *,
-    prefix: str,
-    missing_message: str,
-    required_panels: tuple[str, ...],
-) -> list[ConfigUIVisualReviewIssue]:
-    metrics_prefix = prefix.replace("-", "_")
-    if metrics.get(f"{metrics_prefix}_missing"):
-        return [ConfigUIVisualReviewIssue(f"{metrics_prefix}_missing", missing_message)]
-    issues: list[ConfigUIVisualReviewIssue] = []
-    missing_panels = metrics.get(f"{metrics_prefix}_missing_panels", [])
-    if isinstance(missing_panels, list) and missing_panels:
-        issues.append(
-            ConfigUIVisualReviewIssue(
-                f"{metrics_prefix}_missing_panels",
-                f"{VIEW_TITLES[prefix.replace('_', '-')]} 页缺少关键面板 hook：{', '.join(str(item) for item in missing_panels)}。",
-            )
-        )
-    main_scroll = float(metrics.get(f"{metrics_prefix}_main_scroll_width", 0) or 0)
-    main_client = float(metrics.get(f"{metrics_prefix}_main_client_width", 0) or 0)
-    doc_scroll = float(metrics.get(f"{metrics_prefix}_document_scroll_width", 0) or 0)
-    doc_client = float(metrics.get(f"{metrics_prefix}_document_client_width", 0) or 0)
-    if main_scroll > main_client + 2:
-        issues.append(
-            ConfigUIVisualReviewIssue(
-                f"{metrics_prefix}_main_overflow",
-                f"{VIEW_TITLES[prefix.replace('_', '-')]} 页主内容区出现横向溢出，scrollWidth={main_scroll:.0f}，clientWidth={main_client:.0f}。",
-            )
-        )
-    if doc_scroll > doc_client + 2:
-        issues.append(
-            ConfigUIVisualReviewIssue(
-                f"{metrics_prefix}_document_overflow",
-                f"{VIEW_TITLES[prefix.replace('_', '-')]} 页整体出现横向溢出，scrollWidth={doc_scroll:.0f}，clientWidth={doc_client:.0f}。",
-            )
-        )
+def _evaluate_simple_view_metrics(metrics, view: str) -> list[ConfigUIVisualReviewIssue]:
+    key, title = view.replace("-", "_"), VIEW_TITLES[view]
+    if metrics.get(f"{key}_missing"):
+        return [ConfigUIVisualReviewIssue(f"{key}_missing", f"{title}页缺少视觉检查所需的关键 DOM 元素。")]
+    issues = []
+    missing = metrics.get(f"{key}_missing_panels", [])
+    if isinstance(missing, list) and missing:
+        issues.append(ConfigUIVisualReviewIssue(f"{key}_missing_panels",
+                      f"{title} 页缺少关键面板 hook：{', '.join(map(str, missing))}。"))
+    for area, label in (("main", "主内容区"), ("document", "整体")):
+        scroll = float(metrics.get(f"{key}_{area}_scroll_width") or 0)
+        client = float(metrics.get(f"{key}_{area}_client_width") or 0)
+        if scroll > client + 2:
+            issues.append(ConfigUIVisualReviewIssue(f"{key}_{area}_overflow",
+                          f"{title} 页{label}出现横向溢出，scrollWidth={scroll:.0f}，clientWidth={client:.0f}。"))
     return issues
 
 
@@ -399,8 +296,3 @@ def _normalize_targets(targets: Iterable[str]) -> tuple[str, ...]:
         if target in ALL_CONFIG_UI_VIEWS and target not in normalized:
             normalized.append(target)
     return tuple(normalized)
-
-
-def _append_view(targets: list[str], view: str) -> None:
-    if view in ALL_CONFIG_UI_VIEWS and view not in targets:
-        targets.append(view)

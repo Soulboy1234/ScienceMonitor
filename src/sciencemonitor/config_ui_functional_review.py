@@ -74,19 +74,11 @@ def _run_functional_browser_session(project: Path, sync_playwright) -> dict[str,
             page.goto(html_path.as_uri())
             page.wait_for_timeout(200)
             overview = _snapshot_ui_state(page)
-            page.evaluate("() => { const main = document.querySelector('.main'); if (main) main.scrollTop = 480; }")
+            evaluate_ui_check(page, "scrollMain", 480)
             page.locator('.nav-link[data-nav-target="deep-read"]').click()
             page.wait_for_timeout(120)
             deep_read = _snapshot_ui_state(page)
-            page.evaluate("""() => {
-                const original = window.fetch;
-                window.fetch = (url, ...args) => !url.startsWith("/paper-diagnostics") ? original(url, ...args) :
-                    Promise.resolve(new Response(JSON.stringify({
-                        papers: [{doi: "10.1234/test", failed: true, source: {status: "unavailable", services: []}}],
-                        candidates: [{tag: "Test", evidence: "<b>sample</b>", matched: true}],
-                        preferences: {research_focus: ["test"], priority_alerts: [], priority_article_signals: []}
-                    })));
-            }""")
+            evaluate_ui_check(page, "mockDiagnostics")
             page.locator('.nav-link[data-nav-target="diagnostics"]').click()
             page.locator('[data-papers] button').click(timeout=3000)
             if (page.locator("#recovery-doi").input_value() != "10.1234/test"

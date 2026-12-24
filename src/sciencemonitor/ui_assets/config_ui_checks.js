@@ -1,5 +1,24 @@
 // Only evaluated against local review fixtures by the UI harness.
 ({
+  activate: ({ view, title }) => {
+    document.querySelectorAll('.view').forEach(node => node.classList.toggle('active', node.dataset.view === view));
+    document.querySelectorAll('.nav-link').forEach(node => node.classList.toggle('active', node.dataset.navTarget === view));
+    const heading = document.querySelector('[data-current-title]');
+    if (heading) heading.textContent = title;
+  },
+  scrollMain: (offset) => {
+    const main = document.querySelector('.main');
+    if (main) main.scrollTop = offset;
+  },
+  mockDiagnostics: () => {
+    const original = window.fetch;
+    window.fetch = (url, ...args) => !url.startsWith("/paper-diagnostics") ? original(url, ...args) :
+      Promise.resolve(new Response(JSON.stringify({
+        papers: [{doi: "10.1234/test", failed: true, source: {status: "unavailable", services: []}}],
+        candidates: [{tag: "Test", evidence: "<b>sample</b>", matched: true}],
+        preferences: {research_focus: ["test"], priority_alerts: [], priority_article_signals: []}
+      })));
+  },
   overview: () => {
     const tokenRoot = document.querySelector('[data-token-usage-root]');
     const statsStrip = document.querySelector('.run-stats-card .stats-strip');

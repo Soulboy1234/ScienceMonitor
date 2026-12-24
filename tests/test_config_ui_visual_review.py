@@ -48,3 +48,21 @@ class ConfigUIVisualReviewSummaryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_all_secondary_views_keep_missing_panel_and_overflow_checks(monkeypatch):
+    from sciencemonitor import config_ui_visual_review as ui
+
+    views = ("deep-read", "manual-llm", "settings")
+    metrics = {}
+    expected = []
+    for name in views:
+        key = name.replace("-", "_")
+        metrics[key + "_missing_panels"] = ["missing"]
+        for scope in ("main", "document"):
+            metrics[f"{key}_{scope}_scroll_width"] = 903
+            metrics[f"{key}_{scope}_client_width"] = 900
+        expected.extend(key + "_" + issue for issue in ("missing_panels", "main_overflow", "document_overflow"))
+    monkeypatch.setattr(ui, "_run_visual_browser_session", lambda *args: (metrics, []))
+    report = ui.run_config_ui_visual_review(ROOT, targets=views)
+    assert not report.passed and [item.category for item in report.issues] == expected

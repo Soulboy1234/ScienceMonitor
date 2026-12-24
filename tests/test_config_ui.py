@@ -387,6 +387,23 @@ class ConfigUITest(unittest.TestCase):
         self.assertIn("token=secret-token", html)
         self.assertIn("当前 PDF 页数限制</strong><span>全部</span>", html)
 
+    def test_settings_escape_paths_and_keep_tag_links_authenticated(self) -> None:
+        from sciencemonitor.config_ui_page_sections import render_settings_view
+
+        root = pathlib.Path("folder & test")
+        paths = {"local_output_root": 'A&"B', "effective_output_root": "<out>", "local_paths_config": "<config>"}
+        page = render_settings_view(root, {}, {}, paths, ui_token='a&"b')
+        self.assertIn('name="local_output_root" value="A&amp;&quot;B"', page)
+        self.assertIn("<code>&lt;out&gt;</code>", page)
+        self.assertIn("<code>&lt;config&gt;</code>", page)
+        self.assertIn('name="_ui_token" value="a&amp;&quot;b"', page)
+        for action in ("save-config", "promote-pending-tags", "shutdown-ui"):
+            self.assertIn(f'action="/{action}?token=a%26%22b"', page)
+        for tag in ("formal", "pending"):
+            path = root / "config" / "tag" / f"{tag}_tags.md"
+            query = urlencode({"path": str(path)})
+            self.assertIn(f'href="/local-file?{query}&amp;token=a%26%22b"', page)
+
     def test_config_ui_http_requires_token_except_healthz(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = pathlib.Path(tmpdir)

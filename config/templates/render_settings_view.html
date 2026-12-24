@@ -1,0 +1,31 @@
+
+      <section class="view" data-view="settings">
+        <form method="post" action="{{slot_0}}">
+          {{slot_1}}
+          <div class="section-grid fixed-layout">
+            {{slot_2}}
+            <div class="card span-12" data-ui-panel="path-settings">
+              <h4>路径与输出</h4>
+              <div class="form-stack">
+                {{slot_3}}
+                <p class="muted">实际输出目录：<code>{{slot_4}}</code></p>
+                <p class="muted">私有配置文件位置：<code>{{slot_5}}</code></p>
+              </div>
+            </div>
+            <div class="card span-12" data-ui-panel="tag-management">
+              <h4>标签管理</h4>
+              <div class="form-stack">
+                <div class="actions settings-tag-actions">
+                  <a class="button-link" href="{{slot_6}}" target="_blank" rel="noreferrer" data-tag-governance-link="formal">显示正式标签</a>
+                  <a class="button-link" href="{{slot_7}}" target="_blank" rel="noreferrer" data-tag-governance-link="pending">显示预选标签</a>
+                  <button type="submit" class="button-soft" data-tag-action="promote-pending" formaction="{{slot_8}}" formmethod="post">标签转正</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="settings-actions">
+            <button type="submit">保存配置并同步 PROJECT_CONFIG.md</button>
+            <button type="submit" formaction="{{slot_9}}" formmethod="post">关闭面板服务</button>
+          </div>
+        </form>
+      </section>
