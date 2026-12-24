@@ -30,6 +30,12 @@ def local(tmp_path, monkeypatch):
         stage = schema["name"]
         keys = schema["schema"]["properties"]
         calls.append((stage, list(keys)))
+        if stage == "brief_focus":
+            return {k: dict(refs=[], text="") for k in keys}
+        if stage == "brief_title_review":
+            return dict(faithful=True, title="")
+        if stage == "brief_reread":
+            return {k: dict(action="保留", refs=[], text="") for k in schema["schema"]["properties"]}
         if stage == "brief_check":
             return {k: True for k in keys}
         assert stage in ("brief_extract", "brief_repair", "brief_lookup")
@@ -191,7 +197,8 @@ def test_semantic_recheck_rejects_a_reversed_claim_even_if_digits_match(local, m
         if schema["name"] == "brief_lookup":
             return {"结果": {"text": "主相速度增加25%", "refs": [4]}}
         obj = original(prompt, schema, name, **kw)
-        obj["结果"]["text"] = "主相速度增加25%"
+        if "结果" in obj and schema["name"] != "brief_reread":
+            obj["结果"]["text"] = "主相速度增加25%"
         return obj
     monkeypatch.setattr(engine, "_run_structured", generate)
     result = engine.analyze_article(row, 0)
@@ -219,6 +226,10 @@ def test_long_paper_uses_result_at_end_and_distrusts_broken_top_level_cache(loca
     def model(prompt, schema, name, **kwargs):
         stage = schema["name"]
         stages.append(stage)
+        if stage == "brief_title_review":
+            return dict(faithful=True, title="")
+        if stage == "brief_reread":
+            return {k: dict(action="保留", refs=[], text="") for k in schema["schema"]["properties"]}
         if stage == "source_chunk_evidence":
             items = json.loads(prompt.split("SOURCE_FRAGMENTS\n")[1])
             return {"facts": [{"category": "result", "fragment_id": items[-1]["fragment_id"]}]}
@@ -243,7 +254,7 @@ def test_long_paper_uses_result_at_end_and_distrusts_broken_top_level_cache(loca
     cached["coverage"]["chunks"][0]["status"] = "failed"
     path.write_text(json.dumps(cached))
     assert engine.analyze_article(row, 0).body == first.body
-    assert stages == ["brief_extract", "brief_check"]
+    assert stages == ["brief_extract", "brief_title_review", "brief_reread", "brief_check"]
 
 
 @pytest.mark.parametrize("change", ["version", "count", "body", "field", "quote", "reference", "route"])

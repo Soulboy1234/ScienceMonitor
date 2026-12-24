@@ -150,7 +150,7 @@ def render_weekly_report_view(project: Path, runtime: dict, status: dict[str, st
         'slot_7': _text("report_source_ids", "", "限定期刊 source_ids（可选，逗号分隔）", "这个字段用于临时缩小本次周报的抓取范围。只在“先更新再生成”时生效；填写后，程序只处理指定期刊源，适合做局部测试或专题监测。"),
         'slot_8': _checkbox("run_update_before_report", True, "先更新再生成", "这个开关决定周报是否先执行抓取流程。勾选后，程序会先更新数据库中的最新文献再生成周报；取消勾选则只基于当前数据库已有内容重建周报。"),
         'slot_9': _checkbox("report_update_hydrate", runtime.get("cli_defaults", {}).get("update_hydrate", True), "抓取时自动补摘要", "这个开关控制抓取阶段是否主动补全文摘要。勾选后，程序会在元数据缺摘要时尝试用 DOI 或网页补全摘要；这样总结质量通常更好，但抓取会更慢。"),
-        'slot_10': _checkbox("reuse_existing_summaries", runtime.get("summary_execution", {}).get("reuse_existing_summaries", True), "跳过已生成总结", "这个开关控制周报任务是否复用已存在的单篇总结。勾选后，程序会按 DOI 查找现有总结并直接复用，节省 token；取消勾选则强制重做单篇总结，但仍会尽量复用同一输出文件路径。"),
+        'slot_10': _checkbox("reuse_existing_summaries", runtime.get("summary_execution", {}).get("reuse_existing_summaries", True), "跳过已生成总结", "勾选后按 DOI 查找并复用通过检查的总结。本机五项简报的旧版机器稿会自动复读，需要订正的文章会重新分析。取消勾选则重做单篇总结，尽量保留原文件路径。"),
         'slot_11': journal_items,
         'slot_12': render_weekly_report_status_card(report_job),
         'slot_13': render_latest_result_card(project, "周报最新结果", latest_report, empty_text="当前没有周报结果。", result_key="weekly_report", ui_token=ui_token),

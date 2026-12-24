@@ -283,6 +283,7 @@ class ConfigUITest(unittest.TestCase):
         self.assertIn("周报最新结果", html)
         self.assertIn("周报运行状态", html)
         self.assertIn("跳过已生成总结", html)
+        self.assertIn("旧版机器稿会自动复读", html)
         self.assertLess(html.index('name="report_source_ids"'), html.index('name="run_update_before_report"'))
         self.assertIn("生成单篇总结", html)
         self.assertIn("<h4>任务概况</h4>", html)

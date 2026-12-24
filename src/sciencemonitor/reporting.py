@@ -16,7 +16,7 @@ from .llm import AnalysisEngine, AnalysisQuotaExceeded, ReportAnalysis
 from .models import ArticleSummaryResult, SkippedArticleSummary
 from .report_evidence import (MAX_BRIEF_CHARS, paper_identity, render_claim_lines, render_legacy_text,
                               conclusion_key, report_summary_link, section_budget, section_text, select_claims)
-from .report_review_notes import material_label, material_type, pending_section, result_counts
+from .report_review_notes import brief_counts, material_label, material_type, pending_section, result_counts
 from .weekly_diagnostics import add_update_diagnostics, browser_lines
 from .report_quality import usable_conclusion, unique_summaries, generic_conclusion
 from .report_references import explicit_references
@@ -125,6 +125,7 @@ def build_report(
         "paper_count": len(rows),
         "summarized_count": len(summaries),
         "review_pending_count": len(pending),
+        **brief_counts(summaries, project),
         **result_counts(notes, skipped_summary_rows, missing_source_rows, project),
         "wordcloud_note_count": len(notes),
         "wordcloud_tag_count": len(collect_report_tag_frequencies(notes)),

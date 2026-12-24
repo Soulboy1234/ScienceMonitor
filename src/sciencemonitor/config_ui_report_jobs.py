@@ -107,6 +107,8 @@ def execute_report_action(
         title = "周报已生成（有缺项）" if skipped or missing or retries else "周报生成完成"
         label = "无可用笔记" if retries else "未完成"
         message += f" 已处理 {total}/{total} 篇，总结可用 {available} 篇，{label} {skipped + missing} 篇。"
+        if checked := stats.get("reread_count"):
+            message += f" 其中 {checked} 篇已自动复读并核对题名，{stats['complete_brief_count']} 篇五项齐全。"
         if review:
             message += f" 另有 {review} 篇已生成待复核，笔记链接见周报。"
         if fallbacks:

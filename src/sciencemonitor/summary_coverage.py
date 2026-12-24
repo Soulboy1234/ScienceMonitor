@@ -153,6 +153,58 @@ def reviewed_article(record, *, brief_source=None):
             and record.get("covered_characters") == size)
 
 
+def reviewed_note_title(root, row, text, fields):
+    """Recover a verified translation even when a user's original filename survives."""
+    marker = read_coverage_marker(text)
+    if (not fields or not marker.get("model_route") or not marker.get("note_contract")
+            or marker.get("analysis_coverage") != "complete" or marker.get("science_status") != "quotes_located"):
+        return ""
+    row = dict(row)
+    record = manifest_for(root, marker["analysis_manifest"], row.get("doi"), row.get("fingerprint"))
+    if (record.get("model_route") != marker["model_route"] or record.get("reviewed_hash") != fields["body_hash"]
+            or not reviewed_article(record) or "brief" not in record["science_review"]):
+        return ""
+    return record["science_review"]["title_review"]["title"]
+
+
+def guard_previous_summary(engine, previous):
+    """Check the snapshot before any analysis, including a forced refresh."""
+    from .analysis_capacity import IncompleteAnalysis
+    from .article_summary_markdown import extract_summary_body
+    from .output_guard import MANUAL
+    from .scientific_brief import enabled
+    if not previous or not enabled(engine):
+        return
+    text = previous.decode().replace("\r\n", "\n")
+    if FIELDS.search(text):
+        body = extract_summary_body(text)
+        # Older notes bind only the body. This fallback never authorizes synthesis.
+        if not (read_summary_fields(text, body) or read_summary_fields(MARKER.sub("", text), body)):
+            raise IncompleteAnalysis("原笔记正文已有修改，保留原笔记。")
+    elif not ((manual := MANUAL.search(text)) and "\n- 「好句子」\n" in manual[0]
+              and re.search(r"(?m)^- _[^\n]+_\n- [^\n]+\n- 「补充信息」$", text[:manual.start()])):
+        raise IncompleteAnalysis("未确认原笔记由程序生成，保留原笔记。")
+
+
+def guard_brief_replacement(engine, previous, row, analysis, metadata):
+    """A failed refresh cannot demote an existing reading, even if its version is stale."""
+    from .analysis_capacity import IncompleteAnalysis, content_hash
+    from .article_summary_markdown import extract_summary_body
+    from .scientific_brief import enabled, read_fields
+    if not previous or not enabled(engine):
+        return
+    record = manifest_for(engine.root, metadata["analysis_manifest"], row.get("doi"), row.get("fingerprint"))
+    current = dict(getattr(analysis, "coverage", {}) or {})
+    current.pop("note_contract", None)
+    source = str(row.get("summary_full_text") or row["abstract"] or "")
+    prior = read_fields(extract_summary_body(previous.decode()))
+    required = {k for k, v in prior.items() if v != "现有材料未能明确这一项。"}
+    if (metadata["science_status"] != "quotes_located" or current != record or record.get("source_hash") != content_hash(source)
+            or not reviewed_article(record, brief_source=source) or record["science_review"].get("repair_error")
+            or not required <= record["science_review"]["fields"].keys()):
+        raise IncompleteAnalysis("复读未完成或有原有栏目缺失，保留原笔记。")
+
+
 def note_needs_reanalysis(path, root, *, doi="", title="", row=None, engine=None):
     from .article_source_cache import obsolete_html_source
     from .article_summary_markdown import extract_summary_body

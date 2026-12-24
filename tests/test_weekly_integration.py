@@ -36,6 +36,10 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
                  body='利用卫星观测比较磁暴前后热层密度，发现密度增加30%。',supplement='当前总结仅基于摘要和元数据生成。',
                  recommendation='卫星观测提供了磁暴期间热层密度变化的具体约束。',one_sentence='磁暴期间卫星观测的热层密度增加30%。')
     def model(prompt,schema,name,**kwargs):
+        if schema["name"] == "brief_title_review":
+            return dict(faithful=True, title="")
+        if schema["name"] == "brief_reread":
+            return {k: dict(action="保留", refs=[], text="") for k in schema["schema"]["properties"]}
         if schema['name'] == 'brief_extract':
             return dict(chinese_title=payload["chinese_title"], tags=payload["tags"],
                         科学问题=dict(refs=[1], text="热层密度如何变化"),
@@ -44,7 +48,7 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
                         结论=dict(refs=[], text=""))
         if schema['name'] == 'brief_check':
             return dict.fromkeys(schema['schema']['properties'], True)
-        if schema['name'] in ('brief_repair', 'brief_lookup'):
+        if schema['name'] in ('brief_repair', 'brief_lookup', 'brief_focus'):
             return {k: dict(refs=[], text="") for k in schema['schema']['properties']}
         if schema['name']=='claim_audit':
             evidence, claims = prompt.split("\n原文\n")[-1].split("\n逐项核查\n")
@@ -63,10 +67,12 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
             _,cold=monitor.generate_windowed_report(day,upgrade_abstract_summaries=False)
             cold_count=calls.call_count
             stages = [c.args[1]['name'] for c in calls.call_args_list]
-            expected = ({"brief_extract", "brief_check", "brief_repair"} if brief
+            expected = ({"brief_extract", "brief_check", "brief_repair", "brief_title_review", "brief_reread"} if brief
                         else {"claim_audit", "relation_alignment", "relation_reading"})
             assert expected | {"report_analysis"} <= set(stages)
             assert cold["summarized_count"] == 1 and cold["review_pending_count"] == 0
+            assert cold.get("reread_count",0) == int(brief)
+            assert cold.get("complete_brief_count",0) == 0
             note=next((tmp_path/'out/auto/article_summaries').glob('*.md'))
             text=note.read_text()
             assert '记录时间戳:' in text and 'sciencemonitor-analysis:' in text and 'sciencemonitor-summary:' in text
@@ -77,6 +83,7 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
             assert read_coverage_marker(text)['analysis_coverage']=='complete'
             _,hot=monitor.generate_windowed_report(day,upgrade_abstract_summaries=False)
             assert calls.call_count==cold_count and resolver.call_count==1
+            assert hot.get("reread_count",0) == int(brief)
             assert hot['run_stats']['results']==dict(reused=1,created=0,updated=0,failed=0,pending=0)
             assert hot['run_stats']['coverage']=={'complete':1}
             monitor.analysis_engine = AnalysisEngine(tmp_path)

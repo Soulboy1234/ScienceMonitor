@@ -220,7 +220,8 @@ def extract_summary_tags(text: str) -> list[str]:
 
 def extract_summary_body(text: str) -> str:
     lines = text.splitlines()
-    if "题目：" in text:
+    header = text.partition("\n- 「补充信息」")[0]
+    if "题目：" in header and "- 正文内容" in header:
         return extract_section_text(text, "- 正文内容")
     citation_index = -1
     for index, line in enumerate(lines):
@@ -229,6 +230,10 @@ def extract_summary_body(text: str) -> str:
             break
     if citation_index == -1:
         return ""
+    # Keep inline edits and continuation lines in the checked body, outside the annotation area.
+    block, boundary, _ = "\n".join(lines[citation_index + 1:]).partition("\n- 「补充信息」")
+    if boundary and "- 「科学问题」" in block:
+        return block.strip().removeprefix("- ")
     for follow in lines[citation_index + 1:]:
         stripped = follow.strip()
         if not stripped:

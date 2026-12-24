@@ -7,7 +7,8 @@ from typing import Callable
 from .full_text_acquisition import cached_material, can_upgrade_summary
 from .run_events import active_run, observed_operation, finish_summary
 from .analysis_capacity import IncompleteAnalysis, ScientificConflict
-from .summary_coverage import read_coverage_marker, attach_analysis_metadata, read_summary_fields, restore_note_metadata, note_needs_reanalysis
+from .summary_coverage import (read_coverage_marker, attach_analysis_metadata, read_summary_fields, restore_note_metadata,
+                               note_needs_reanalysis, reviewed_note_title, guard_previous_summary, guard_brief_replacement)
 from .summary_work import plan_summary_work
 from .weekly_chrome import current_browser
 from .summary_sources import (analyze_source, apply_summary_source_material, fallback_source_material,
@@ -30,11 +31,8 @@ from .article_summary_text import (
     ABSTRACT_ONLY_TAG, ABSTRACT_ONLY_NOTICE, ABSTRACT_FALLBACK_NOTICE,
     FULL_TEXT_SOURCE_KINDS, GPT_SUMMARY_TAG, METADATA_ONLY_NOTICE, METADATA_ONLY_TAG,
     build_apa_citation,
-    build_body_paragraph,
-    build_chinese_title,
-    build_filename_from_chinese,
-    build_note_title,
-    build_note_title_from_chinese,
+    build_body_paragraph, build_chinese_title, build_filename_from_chinese,
+    build_note_title, build_note_title_from_chinese,
     build_one_sentence_summary,
     build_recommendation,
     build_supplement_text,
@@ -256,6 +254,7 @@ def _generate_summary_result_for_row(
     if is_metadata_only_record(effective_row):
         return None
     previous = snapshot(existing_output_path) if existing_output_path else None
+    guard_previous_summary(analysis_engine, previous)
     if previous and (prior_doi := extract_summary_doi(previous.decode())) and prior_doi != summary_key(effective_row):
         raise IncompleteAnalysis("本轮来源未确认原笔记的 DOI，保留原文件。")
     if previous and source_material and source_material.abstract_only:
@@ -284,7 +283,7 @@ def _generate_summary_result_for_row(
         template_text=template_text, output_dir=output_dir, analysis=analysis,
         used_paths=used_paths, project=project,
         existing_output_path=existing_output_path, previous=previous,
-        verify=getattr(analysis_engine, "verify_summary", None),
+        engine=analysis_engine,
     )
 
 
@@ -334,7 +333,7 @@ def _render_summary_result(
     analysis: ArticleAnalysis | None,
     used_paths: set[Path],
     project: Path | None,
-    existing_output_path: Path | None, previous: bytes | None = None, verify=None,
+    existing_output_path: Path | None, previous: bytes | None = None, engine=None,
 ) -> ArticleSummaryResult:
     chinese_title = build_chinese_title(effective_row, analysis=analysis, root=project)
     tags = get_focus_tags(effective_row, analysis=analysis, root=project)
@@ -410,7 +409,8 @@ def _render_summary_result(
     _check_summary_facts(effective_row, chinese_title, tags, body, supplement, one_sentence, recommendation)
     rendered, metadata = attach_analysis_metadata(rendered, analysis, source_material, tags, body, one_sentence, recommendation)
     rendered = identify_summary(rendered, row, (previous or b"").decode())
-    if verify:
+    guard_brief_replacement(engine, previous, effective_row, analysis, metadata)
+    if verify := getattr(engine, "verify_summary", None):
         verify(target, previous, rendered, effective_row, source_material, analysis, chinese_title, tags)
     rendered = save_note(project, target, previous, rendered)
     used_paths.add(target)
@@ -458,9 +458,11 @@ def load_existing_summary_result(
     if path is None or not path.exists():
         return None
     text = path.read_bytes().decode().replace("\r\n","\n")
-    if scientific_conflicts(row["title"], row["abstract"], dict(chinese_title=path.stem, body=extract_summary_body(text), tags=extract_summary_tags(text))):
-        return None
     body = extract_summary_body(text)
+    fields = read_summary_fields(text, body)
+    checked_title = reviewed_note_title(root, row, text, fields)
+    if scientific_conflicts(row["title"], row["abstract"], dict(chinese_title=checked_title or path.stem, body=body, tags=extract_summary_tags(text))):
+        return None
     supplement = extract_numbered_line(text, "- 「补充信息」")
     from .tag_review import review_generated_tags
     tags = review_generated_tags(
@@ -472,13 +474,12 @@ def load_existing_summary_result(
         context="article_summary_repair",
         record_candidates=False,
     )
-    chinese_title = path.stem.split(" - ", 3)[-1] if " - " in path.stem else build_chinese_title(row, root=root)
-    fields = read_summary_fields(text, body)
+    chinese_title = checked_title or (path.stem.split(" - ", 3)[-1] if " - " in path.stem else build_chinese_title(row, root=root))
     if scientific_conflicts(row["title"], row["abstract"], {**fields, "supplement":supplement}):
         return None
     recommendation = fields.get("recommendation") or build_recommendation(row, root=root)
     one_sentence = fields.get("one_sentence") or build_one_sentence_summary(row, root=root)
-    inferred_tags = infer_tags_from_text("\n".join(filter(None, [path.stem, body])), root=root)
+    inferred_tags = infer_tags_from_text("\n".join(filter(None, [checked_title or path.stem, body])), root=root)
     seed_tags = tags or get_focus_tags(row, root=root)
     merged_tags = seed_tags if fields else dedupe(seed_tags + inferred_tags)
     chinese_title, tags, body, supplement, recommendation, one_sentence = validate_summary_fields(

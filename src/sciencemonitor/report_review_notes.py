@@ -87,6 +87,16 @@ def has_quote_location(note, project):
     )
 
 
+def brief_counts(eligible, project):
+    """Count only admitted readings, including validated reuses."""
+    from .scientific_brief import SIGNATURE, LABELS
+    reviews = [_review_record(note, project) for note in eligible]
+    checked = [r for r in reviews if r.get("brief") == SIGNATURE and r.get("reread") and r.get("title_review")]
+    if not checked:
+        return {}
+    return dict(reread_count=len(checked), complete_brief_count=sum(set(r["fields"]) == set(LABELS) for r in checked))
+
+
 def result_counts(notes, failed, missing, project):
     sources = Counter(material_type(note) for note in notes)
     for item in failed:

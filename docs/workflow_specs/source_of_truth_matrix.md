@@ -277,8 +277,8 @@
 | 对象 | 权威入口 | 边界 |
 |---|---|---|
 | 五项简报配置 | `PROJECT_CONFIG.md` 的 `config/analysis.json` 同步段、`llm.py` | 在 `local_ollama_only` 和 `article_summaries.grounded_brief` 均为真时使用本机简报 |
-| 五项简报取证与复用 | `scientific_brief.py`、`analysis_capacity.py`、`summary_coverage.py` | 程序按原句坐标取证，逐项核查，保留有依据的结果。来源、模型、成稿及证据记录须一致 |
-| 五项简报提示 | `config/templates/scientific_brief.md`、`scientific_brief_check.md`、`scientific_brief_lookup.md` | 写作、判读、缺项检索。结构、校验和重试由 Python 控制 |
+| 五项简报取证与复用 | `scientific_brief.py`、`brief_reread.py`、`brief_scope.py`、`brief_title.py`、`analysis_capacity.py`、`summary_coverage.py` | 逐篇复读、题名校对、分项补查与原句验证。来源、模型、成稿和校对记录须一致。保留旧文件名时从已核验记录恢复译名 |
+| 五项简报提示 | `config/templates/scientific_brief.md`、`scientific_brief_check.md`、`scientific_brief_lookup.md`、`scientific_brief_reread.md`、`scientific_brief_focus.md`、`scientific_brief_qualify.md`、`scientific_brief_title.md` | 写作、判读、缺项检索、全文复读、针对性订正与题名校对。结构、校验和重试由 Python 控制 |
 | 失败回退与展示 | `summary_sources.py`、`article_summaries.py`、`article_summary_markdown.py`、`reporting.py`、`report_evidence.py` | 新笔记可在全文处理未完成时单独分析原始摘要。正文五项同段保存，周报按项分行，综合只选独立的完整结果 |
 | 原本机流程与缓存 | `src/sciencemonitor/article_results.py`、`llm.py` | V10 选择、导语与写作顺序、完整性、缓存签名、终稿及证据坐标 |
 | 数字与取证 | `result_numbers.py`、`result_evidence.py`、`fact_inventory.py` | 量值、单位、原句位置、条件和定向改写的保留条件 |
