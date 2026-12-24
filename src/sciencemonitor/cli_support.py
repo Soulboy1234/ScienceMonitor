@@ -88,7 +88,7 @@ def _add_daily_commands(subparsers: argparse._SubParsersAction, defaults: dict) 
         command.add_argument("--date", default=date.today().isoformat(), help="YYYY-MM-DD")
         if name in ("daily","update"):
             command.add_argument("--days-back",type=int,default=int(defaults.get(name+"_days_back",7)))
-            command.add_argument("--max-per-source",type=int,default=int(defaults.get(name+"_max_per_source",20)))
+            command.add_argument("--max-per-source",type=int,default=int(defaults.get(name+"_max_per_source",100)))
             command.add_argument("--source-ids", default="", help="Comma-separated source ids")
         else:
             command.add_argument("--window-days",type=int,default=int(defaults.get(name+"_window_days",7)))

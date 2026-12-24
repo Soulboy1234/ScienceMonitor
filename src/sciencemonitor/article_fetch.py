@@ -149,6 +149,15 @@ def fetch_article_page_snapshot(http: HTTPClient, candidate_urls: list[str], *, 
     return replace(best, diagnostics=diagnostics, restricted_hosts=frozenset(restricted_hosts))
 
 
+def cached_summary_material(cached, doi, title, journal, url, authors, published_date, abstract):
+    source_url = cached.get("source_url") or ""
+    abstract = abstract_with_indices(cached["scientific_text"], abstract)
+    return SummarySourceMaterial(doi=doi, title=title, journal=journal, url=source_url if _public_url(source_url) else url or build_doi_lookup_url(doi),
+        authors=list(authors or []), published_date=published_date, abstract=abstract,
+        summary_text=build_summary_packet_from_scientific_text(cached["scientific_text"], abstract_override=abstract),
+        scientific_text=cached["scientific_text"], source_kind=cached["source_kind"], cache_path=cached.get("cache_path", ""))
+
+
 def resolve_summary_source_material(
     *,
     doi: str,
@@ -168,12 +177,7 @@ def resolve_summary_source_material(
 ) -> SummarySourceMaterial:
     cached = cached_material(project_root, doi, title) if local_pdf_path is None else None
     if cached and not refresh_full_text:
-        source_url = cached.get("source_url") or ""
-        abstract = abstract_with_indices(cached["scientific_text"], abstract)
-        return SummarySourceMaterial(doi=doi, title=title, journal=journal, url=source_url if _public_url(source_url) else url or build_doi_lookup_url(doi),
-            authors=list(authors or []), published_date=published_date, abstract=abstract,
-            summary_text=build_summary_packet_from_scientific_text(cached["scientific_text"], abstract_override=abstract),
-            scientific_text=cached["scientific_text"], source_kind=cached["source_kind"], cache_path=cached.get("cache_path", ""))
+        return cached_summary_material(cached, doi, title, journal, url, authors, published_date, abstract)
     obsolete_html = project_root is not None and obsolete_html_source(project_root, doi, title)
     if (cooldown := _summary_cooldown_material(project_root, local_pdf_path, retry_full_text or refresh_full_text, doi, title, journal, url, authors, published_date, abstract)) is not None:
         return cooldown

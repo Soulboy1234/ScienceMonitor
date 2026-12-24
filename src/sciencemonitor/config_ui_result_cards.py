@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from .config import output_root
+from .prompt_assets import render_inline_asset
 from .config_ui_markdown import render_obsidian_markdown_file
 
 
@@ -89,7 +90,9 @@ def render_weekly_report_status_card(report_job: object) -> str:
     else:
         status_class = _status_class(report_job)
         message = str(report_job.get("message", "") or "暂无状态信息。")
-        step = str(report_job.get("step", "") or "处理中")
+        status = report_job.get("status")
+        fallback = {"success": "周报已生成", "partial": "周报部分完成", "error": "周报任务失败"}
+        step = "已停止" if status == "stopped" else str(report_job.get("step") or fallback.get(status, "处理中"))
         metric_groups_html = _render_weekly_report_metric_groups(report_job)
         current_source = str(report_job.get("current_journal") or report_job.get("current_source") or "") if str(report_job.get("stage", "") or "") == "fetching" else ""
         operation_context_html = _render_weekly_operation_context(current_source, message)
@@ -209,7 +212,7 @@ def _task_metrics(report_job: dict) -> list[tuple[str, str, str]]:
     if source_total:
         _append_metric(metrics, "来源进度", f"{int(report_job.get('source_completed', report_job.get('source_index', 0)) or 0)}/{source_total}", "已处理的期刊来源数 / 本轮计划处理的来源总数，不是论文数量。")
     run_id = str(report_job.get("run_id", "") or "")
-    if run_id:
+    if run_id and not report_job.get("legacy_id"):
         _append_metric(metrics, "运行 ID", run_id[:12], "本次任务的唯一标识，用于在运行事件日志中定位问题。")
     heartbeat = str(report_job.get("heartbeat_at", "") or "")
     if heartbeat:
@@ -415,14 +418,9 @@ def _manual_pdfs(job):
         if url.startswith("https://"):
             name = f'<a target="_blank" rel="noopener noreferrer" href="{url}">{name}</a>'
         manual.append(f"<li>{name} · {html.escape(paper['reason'])}</li>")
-    return (
-        f'<section class="status-host-details" data-manual-pdfs{"" if manual else " hidden"}>'
-        '<h4>需要手动处理的全文 <span data-inbox-count aria-live="polite"></span></h4>'
-        '<p>逐篇点「打开 PDF」或标题，保存到下载目录。任务结束后自动核验，匹配成功的论文会移出清单。'
-        '下次生成时勾选「尝试升级摘要总结」即可使用全文。</p>'
-        '<p data-inbox-notice hidden>暂时无法检查下载目录，稍后自动重试。</p>'
-        '<ul tabindex="0" aria-label="需要手动处理的全文">' + "".join(manual) + "</ul></section>"
-    )
+    return render_inline_asset("render_weekly_pdf_actions.html", {
+        "slot_0": "" if manual else " hidden", "slot_1": "".join(manual),
+    })
 
 
 def _render_weekly_operation_context(current_source: str, message: str) -> str:

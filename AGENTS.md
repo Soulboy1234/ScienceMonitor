@@ -104,10 +104,10 @@
 
 主流程命令：
 
-- 抓取入库：`./scripts/run_science_monitor.sh update --date <YYYY-MM-DD> --days-back 7 --max-per-source 20`
+- 抓取入库：`./scripts/run_science_monitor.sh update --date <YYYY-MM-DD> --days-back 7 --max-per-source 100`
 - 单篇总结：`./scripts/run_science_monitor.sh summaries --date <YYYY-MM-DD> --window-days 7`
 - 周报：`./scripts/run_science_monitor.sh report --date <YYYY-MM-DD> --window-days 7`
-- 抓取加周报：`./scripts/run_science_monitor.sh daily --date <YYYY-MM-DD> --days-back 7 --max-per-source 20`
+- 抓取加周报：`./scripts/run_science_monitor.sh daily --date <YYYY-MM-DD> --days-back 7 --max-per-source 100`
 - 来源审计：`./scripts/run_science_monitor.sh audit --date <YYYY-MM-DD> --window-days 7 --max-per-source 100`
 - 输出索引修复：`./scripts/run_science_monitor.sh index`
 

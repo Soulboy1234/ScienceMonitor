@@ -1,5 +1,15 @@
 
       <section class="view" data-view="weekly-report">
+        <p role="status" data-weekly-offline hidden>暂时无法刷新任务状态，连接恢复后可继续操作。</p>
+        <div data-report-controls hidden>
+          <div class="actions" role="group" aria-label="控制当前周报任务">
+            <button type="button" class="button-soft" data-weekly-action="pause" disabled>暂停</button>
+            <button type="button" class="button-soft" data-weekly-action="resume" disabled>继续</button>
+            <button type="button" class="button-soft" data-weekly-action="stop" disabled>停止</button>
+            <strong data-control-state role="status"></strong>
+          </div>
+          <p data-control-feedback role="status" hidden></p>
+        </div>
         <div class="section-grid fixed-layout equal-height weekly-report-grid">
           <form class="card span-9 card-fill weekly-report-form-card" data-ui-panel="weekly-report-form" method="post" action="{{slot_0}}">
             {{slot_1}}
@@ -22,11 +32,11 @@
               </div>
               <div class="actions">
                 <button type="submit" title="根据当前参数执行周报流程。" data-task-trigger="weekly-report">开始生成周报</button>
-                <button type="submit" class="secondary" formnovalidate formaction="{{slot_14}}">在日常 Chrome 打开 AGU</button>
+                <button type="submit" class="secondary" data-weekly-login formnovalidate formaction="{{slot_14}}">在日常 Chrome 打开 AGU</button>
               </div>
               <div class="weekly-pdf-help" data-weekly-pdf>
                 <p><strong data-pdf-mode>日常 Chrome · 直接下载</strong>　<span data-pdf-helper-info>可选配助手识别网页按钮。</span></p>
-                <p>先在日常 Chrome 登录机构账号。Wiley 订阅论文优先用 API，未取得全文可在下方清单逐篇打开 PDF。保持周报页打开，保存后自动匹配。旧文件名不含标题或 DOI 时，请放在下载目录下的 <code>ScienceMonitor</code> 文件夹。</p>
+                <p>先在日常 Chrome 登录机构账号。Wiley 订阅论文优先用 API，未取得全文时，可在下方清单打开文章页。保持周报页打开，保存后自动匹配，也可在任务结束后手动选择 PDF。</p>
                 <p>Wiley TDM {{slot_15}}。订阅论文自动下载需机构许可。<a href="https://onlinelibrary.wiley.com/library-info/resources/text-and-datamining" target="_blank" rel="noopener noreferrer">查看授权说明</a></p>
               </div>
             </div>

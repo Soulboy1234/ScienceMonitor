@@ -1,7 +1,8 @@
 """Source material transfer and explicit abstract fallback, independent of rendering."""
 from sqlite3 import Row
 
-from .article_fetch import SummarySourceMaterial, build_manual_search_urls
+from .article_fetch import SummarySourceMaterial, build_manual_search_urls, cached_summary_material
+from .full_text_acquisition import cached_material
 from .article_summary_markdown import clean_source_text, clean_text
 from .article_summary_meta import display_title, parse_authors
 
@@ -67,3 +68,15 @@ def fallback_source_material(row: Row, *, error: Exception) -> SummarySourceMate
         ),
         error=str(error),
     )
+
+
+def pdf_target(row, rebuild):
+    return (row["doi"] or row["title"]).casefold() in rebuild["targets"]
+
+
+def matched_full_text(project, row):
+    cached = cached_material(project, row["doi"], row["title"])
+    if not cached:
+        raise ValueError("选定的全文已变更或不可读取，请重新导入后重建。")
+    return cached_summary_material(cached, row["doi"], row["title"], row["source_name"], row["url"],
+                                   parse_authors(row["authors"]), row["published_date"], row["abstract"])

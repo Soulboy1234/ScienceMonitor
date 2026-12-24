@@ -120,7 +120,7 @@ def paper_diagnostics(project):
 def _guard_no_conflicting_ui_task(project: Path, action: str) -> None:
     guarded_actions = {
         "/run-report",
-        "/match-weekly-pdfs",
+        "/match-weekly-pdfs", "/open-weekly-pdfs", "/rebuild-weekly-pdfs",
         "/weekly-chrome-login",
         "/run-fulltext",
         "/run-deep-read",

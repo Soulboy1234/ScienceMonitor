@@ -45,6 +45,7 @@ def render_page(
 <html lang="zh-CN">
 <head>
 	  <meta charset="utf-8">
+	  <meta name="viewport" content="width=device-width, initial-scale=1">
 	  <meta name="sciencemonitor-ui" content="config-ui">
 	  <meta name="sciencemonitor-ui-token" content="{html.escape(ui_token)}">
 	  <title>ScienceMonitor 控制台</title>

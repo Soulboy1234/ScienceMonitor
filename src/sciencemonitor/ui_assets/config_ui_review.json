@@ -6,7 +6,7 @@
       },
       "cli_defaults": {
         "daily_days_back": 7,
-        "daily_max_per_source": 20,
+        "daily_max_per_source": 100,
         "report_window_days": 7
       },
       "deep_read": {

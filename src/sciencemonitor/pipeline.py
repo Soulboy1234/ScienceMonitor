@@ -200,12 +200,17 @@ class ScienceMonitor:
         changes = {}
         skipped_summary_results: list[SkippedArticleSummary] = []
         with WeeklyChrome(self.root) as browser:
+            if rebuild := getattr(run, "pdf_rebuild", None):
+                browser.prepare_rebuild(run, rebuild)
             summary_results = self.generate_article_summary_results(
                 report_date=report_date, window_days=window_days, progress_callback=progress_callback,
                 reuse_existing_summaries=reuse_existing_summaries,
                 upgrade_abstract_summaries=upgrade_abstract_summaries,
                 skipped_summary_results=skipped_summary_results,
             )
+            if rebuild:
+                for key in run.pdf_retries:
+                    browser.results[key]["analysis_failed"] = True
         self._emit_progress(
             progress_callback,
             stage="report_render",
@@ -267,10 +272,7 @@ class ScienceMonitor:
         upgrade_abstract_summaries: bool | None = None,
         skipped_summary_results: list[SkippedArticleSummary] | None = None,
     ):
-        start_date = report_date - timedelta(days=max(window_days - 1, 0))
-        rows = self.storage.get_recent_papers(start_date, report_date)
-        rows = [row for row in rows if not self._row_is_non_research(row)
-                and self._row_in_monitor_scope(row)]
+        rows = self.weekly_rows(report_date, window_days)
         return generate_article_summary_results(
             rows=rows,
             template_path=config_templates_root(self.root) / "article_summary_template.md",
@@ -285,6 +287,13 @@ class ScienceMonitor:
             skipped_summary_results=skipped_summary_results,
         )
 
+    def weekly_rows(self, report_date, window_days):
+        start_date = report_date - timedelta(days=max(window_days - 1, 0))
+        rows = self.storage.get_recent_papers(start_date, report_date)
+        rows = [row for row in rows if not self._row_is_non_research(row)
+                and self._row_in_monitor_scope(row)]
+        return rows
+
     def _missing_source_rows_for_report(
         self,
         report_date: date,
@@ -292,9 +301,7 @@ class ScienceMonitor:
         summary_results: list,
         skipped_summary_results: list[SkippedArticleSummary] | None = None,
     ) -> list:
-        start_date = report_date - timedelta(days=max(window_days - 1, 0))
-        rows = [row for row in self.storage.get_recent_papers(start_date, report_date) if not self._row_is_non_research(row)
-                and self._row_in_monitor_scope(row)]
+        rows = self.weekly_rows(report_date, window_days)
         summarized_dois = {str(item.row["doi"] or "").strip().lower() for item in summary_results if str(item.row["doi"] or "").strip()}
         summarized_titles = {str(item.row["title"] or "").strip().lower() for item in summary_results if str(item.row["title"] or "").strip()}
         skipped_summary_results = skipped_summary_results or []
@@ -360,7 +367,7 @@ class ScienceMonitor:
         self,
         report_date: date,
         days_back: int = 7,
-        max_per_source: int = 20,
+        max_per_source: int = 100,
         hydrate: bool = True,
         source_ids: set[str] | None = None,
         progress_callback: Callable[[dict], None] | None = None,

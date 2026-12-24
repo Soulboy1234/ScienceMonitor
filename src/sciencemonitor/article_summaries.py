@@ -10,7 +10,7 @@ from .analysis_capacity import IncompleteAnalysis, ScientificConflict
 from .summary_coverage import read_coverage_marker, attach_analysis_metadata, read_summary_fields, restore_note_metadata, note_needs_reanalysis
 from .summary_work import plan_summary_work
 from .weekly_chrome import current_browser
-from .summary_sources import apply_summary_source_material, fallback_source_material
+from .summary_sources import apply_summary_source_material, fallback_source_material, matched_full_text, pdf_target
 from .article_fetch import SummarySourceMaterial, resolve_summary_source_material
 from .article_summary_progress import (
     build_summary_progress_tracker,
@@ -19,19 +19,10 @@ from .article_summary_progress import (
     mark_summary_progress_skipped,
 )
 from .article_summary_markdown import (
-    ARTICLE_SUMMARY_TEMPLATE_REQUIRED_MARKERS,
-    build_numbered_block,
-    clean_source_text,
-    clean_text,
-    dedupe,
-    extract_numbered_line,
-    extract_related_report_links,
-    extract_summary_body, extract_summary_doi,
-    extract_summary_tags,
-    index_existing_summary_files,
-    load_article_summary_template,
-    render_article_summary_markdown,
-    upsert_related_reports_section,
+    ARTICLE_SUMMARY_TEMPLATE_REQUIRED_MARKERS, build_numbered_block, clean_source_text, clean_text, dedupe,
+    extract_numbered_line, extract_related_report_links, extract_summary_body, extract_summary_doi,
+    extract_summary_tags, index_existing_summary_files, load_article_summary_template,
+    render_article_summary_markdown, upsert_related_reports_section,
 )
 from .article_summary_meta import build_resource_line, identify_summary, resolve_local_pdf_path, row_value, summary_key, unique_output_path
 from .article_summary_text import (
@@ -142,12 +133,15 @@ def generate_article_summary_results(
     pending_manual_requests = []
     summary_progress = build_summary_progress_tracker(analysis_engine, total=len(rows))
     run = active_run()
+    rebuild = getattr(run, "pdf_rebuild", None)
     if run:
         run.total = len(rows)
         run.options.update(reuse_existing_summaries=reuse_existing_summaries, upgrade_abstract_summaries=upgrade_abstract_summaries)
     emit_summary_progress(progress_callback, summary_progress)
     if run:
         for row in rows:
+            if rebuild and not pdf_target(row, rebuild):
+                continue
             path = _existing_summary_output_path(existing_files, row)
             run.replace_work(str(row_value(row, "doi") or row_value(row, "fingerprint") or display_title(row)),
                 plan_summary_work(row, path, project, http, analysis_engine, reuse_existing_summaries, upgrade_abstract_summaries))
@@ -162,11 +156,25 @@ def generate_article_summary_results(
             current_title=display_title(row),
             current_journal=str(row_value(row, "source_name") or row_value(row, "journal_title") or ""),
         )
-        if reuse_existing_summaries and not is_metadata_only_record(row) and (
-            existing := load_existing_summary_result(existing_files, row, template_text=template_text, root=project, persist_repairs=False)
-        ) is not None and not _note_needs_reanalysis(existing.output_path, project, row, analysis_engine) and not (upgrade_abstract_summaries and can_upgrade_summary(existing, row, project, http,
-            lambda: _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)[1],
-            allow_browser=current_browser() is not None)):
+        if rebuild:
+            existing = _recover_current(existing_files, row, template_text, project, analysis_engine)
+            reuse = not pdf_target(row, rebuild)
+            if reuse and existing is None:
+                reason = "本次仅补齐所选全文，未找到可复用的原笔记。"
+                skipped_summary_results.append(SkippedArticleSummary(row=dict(row), reason=reason))
+                finish_summary(row, "failed", reason="missing_previous_note")
+                mark_summary_progress_skipped(summary_progress)
+                emit_summary_progress(progress_callback, summary_progress)
+                continue
+        else:
+            if reuse_existing_summaries and not is_metadata_only_record(row):
+                existing = load_existing_summary_result(existing_files, row, template_text, project, persist_repairs=False)
+            reuse = existing is not None and not _note_needs_reanalysis(existing.output_path, project, row, analysis_engine)
+            if reuse and upgrade_abstract_summaries:
+                reuse = not can_upgrade_summary(existing, row, project, http,
+                    lambda: _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)[1],
+                    allow_browser=current_browser() is not None)
+        if reuse:
             results.append(existing)
             finish_summary(row, "reused", existing, engine=analysis_engine)
             used_paths.add(existing.output_path)
@@ -178,7 +186,11 @@ def generate_article_summary_results(
             run.actions["upgrade_attempts"] += 1
         effective_row = row
         try:
-            effective_row, source_material = _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)
+            if rebuild:
+                source_material = matched_full_text(project, row)
+                effective_row = apply_summary_source_material(row, source_material)
+            else:
+                effective_row, source_material = _resolve_effective_summary_row(row, http=http, crossref=crossref, project=project)
             summary_result = _generate_summary_result_for_row(
                 row, effective_row=effective_row, source_material=source_material,
                 template_text=template_text, output_dir=output_dir, analysis_engine=analysis_engine,
@@ -187,6 +199,8 @@ def generate_article_summary_results(
             )
             if summary_result is not None:
                 results.append(summary_result)
+                if rebuild and summary_result.source_status == "full_text" and summary_result.analysis_coverage == "complete":
+                    run.pdf_retries.discard((row["doi"] or row["title"]).casefold())
                 if run and existing is not None and ABSTRACT_ONLY_TAG in existing.tags and summary_result.source_status == "full_text":
                     run.actions["full_text_upgrades"] += 1
                 finish_summary(row, "updated" if _existing_summary_output_path(existing_files, row) else "created", summary_result, engine=analysis_engine)

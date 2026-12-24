@@ -18,6 +18,10 @@ RESULTS = ('reused', 'created', 'updated', 'failed')
 SOURCES = ('full_text', 'abstract', 'missing', 'unknown')
 
 
+class ReportStopped(BaseException):
+    """Cancellation must escape ordinary source retries and model fallbacks."""
+
+
 def timestamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
@@ -29,6 +33,8 @@ def active_run():
 class RunEvents:
     def __init__(self, root: Path, callback=None, *, total: int = 0, run_id: str | None = None, profile: str = '', options=None):
         self.root, self.callback = root, callback
+        self.control = None
+        self.pdf_retries = set()
         self.run_id, self.seq = run_id or uuid4().hex, 0
         self.path = logs_root(root) / 'run_events' / f'{self.run_id}.jsonl'
         self.total, self.results = total, {}
@@ -68,7 +74,8 @@ class RunEvents:
             self.remaining.clear()
             self.work.clear()
             self.inflight.clear()
-            self.emit(operation='run', status='failed' if kind else 'completed', reason_code=kind.__name__ if kind else '')
+            status = "stopped" if kind is ReportStopped else "failed" if kind else "completed"
+            self.emit(operation="run", status=status, reason_code=kind.__name__ if kind else "")
         finally:
             _ACTIVE.reset(self.token)
 
@@ -153,7 +160,7 @@ class RunEvents:
         return {'results': {**{k: outcomes[k] for k in RESULTS}, 'pending': max(0, self.total-len(self.results))},
                 'sources': {k: sources[k] for k in SOURCES}, 'coverage': dict(coverage), 'actions': dict(self.actions), 'source_failures':dict(self.source_failures),
                 'affected_by_host': {h: len(papers) for h, papers in self.affected_by_host.items()},
-                'manual_pdfs': list(self.manual_pdfs),
+                'manual_pdfs': list(self.manual_pdfs), 'pdf_retries': sorted(self.pdf_retries),
                 'browser_by_host': {h: dict(c) for h, c in self.browser_by_host.items()},
                 'source_failures_by_host': {host: dict(counts) for host, counts in self.source_failures_by_host.items()}}
 
@@ -174,6 +181,9 @@ class RunEvents:
 
     @contextmanager
     def operation(self, operation: str, **values):
+        if self.control:
+            self.control.checkpoint(finishing=operation == "report_write")
+        paused = self.control.paused_seconds if self.control else 0
         start, started_at = time.monotonic(), timestamp()
         bucket = values.get('input_bucket')
         sample_key = operation+('|'+bucket if bucket else '')
@@ -185,10 +195,12 @@ class RunEvents:
         try:
             yield
         except BaseException as exc:
-            status, reason = 'failed', type(exc).__name__
+            status = "stopped" if isinstance(exc, ReportStopped) else "failed"
+            reason = type(exc).__name__
             raise
         finally:
-            duration = max(0, time.monotonic()-start)
+            waited = self.control.paused_seconds - paused if self.control else 0
+            duration = max(0, time.monotonic()-start-waited)
             self.inflight.pop()
             if status == 'completed':
                 self.samples.setdefault(sample_key, []).append(duration)

@@ -296,6 +296,123 @@
   let inbox = null;
   let matching = false;
   let weeklyRun = "";
+  let weeklyJob = {};
+  let taskActive = false;
+  let pendingAction = null;
+  let rebuilding = false;
+  let weeklyOffline = false;
+  let pollNumber = 0, renderedPoll = 0;
+  const reportControls = document.querySelector("[data-report-controls]");
+  const pdfInput = document.querySelector("#weekly-pdf-files");
+  const controlNote = document.querySelector("[data-control-feedback]");
+  const pdfNote = document.querySelector("[data-weekly-pdf-feedback]");
+  const weeklyButtons = document.querySelectorAll("[data-weekly-action]");
+  const controlLabels = {
+    running: "运行中", pausing: "正在暂停，等待当前步骤结束", paused: "已暂停，可继续或停止",
+    stopping: "正在停止，等待当前步骤结束", finishing: "正在收尾，暂不能操作"
+  };
+
+  function canRebuild() {
+    return !!weeklyRun && ["success", "partial", "error"].includes(weeklyJob.status);
+  }
+
+  function syncWeeklyActions() {
+    if (!weeklyReportStatusRoot) return;
+    const control = weeklyJob.control_state || "running";
+    const running = weeklyJob.status === "running";
+    const ready = canRebuild();
+    const blocked = !!pendingAction || rebuilding || weeklyOffline;
+    document.querySelector("[data-weekly-offline]").hidden = !weeklyOffline;
+    const remaining = inbox?.pending ?? weeklyJob.run_stats?.manual_pdfs ?? [];
+    const allowed = {
+      pause: running && control === "running",
+      resume: running && ["paused", "pausing"].includes(control),
+      stop: running && ["running", "paused", "pausing"].includes(control),
+      open: ready && !taskActive && remaining.length > 0,
+      rebuild: ready && !taskActive
+    };
+    reportControls.hidden = !(running && weeklyRun);
+    reportControls.querySelector("[data-control-state]").textContent = controlLabels[control] || "正在刷新状态";
+    weeklyReportStatusRoot.querySelector("[data-pdf-batch]").hidden = !ready;
+    weeklyReportStatusRoot.querySelector("[data-pdf-rebuild]").hidden = !ready;
+    weeklyReportStatusRoot.querySelector("[data-inbox-guide]").hidden = !remaining.length;
+    const date = weeklyJob.report_date || weeklyJob.run_options?.report_date;
+    const days = weeklyJob.window_days || weeklyJob.run_options?.window_days;
+    weeklyReportStatusRoot.querySelector("[data-rebuild-window]").textContent = date && days
+      ? "重建截至 " + date + " 的 " + days + " 天周报" : "沿用原周报日期和窗口";
+    pdfInput.disabled = blocked || !allowed.rebuild;
+    weeklyButtons.forEach(button => {
+      button.disabled = !weeklyRun || blocked || !allowed[button.dataset.weeklyAction];
+    });
+    const start = document.querySelector('[data-task-trigger="weekly-report"]');
+    if (start) start.disabled = running || taskActive || blocked || start.dataset.submitting === "true";
+    document.querySelector("[data-weekly-login]").disabled = running || taskActive || blocked;
+  }
+
+  function showWeeklyFeedback(node, text, error = false) {
+    node.textContent = text;
+    node.hidden = !text;
+    node.classList.toggle("error", error);
+  }
+
+  function checkPdfSelection(files) {
+    if (files.some(file => !/\.pdf$/i.test(file.name) || !file.size)) return "请选择非空的 PDF 文件。";
+    if (files.some(file => file.size > 25 * 1024 ** 2)) return "每份 PDF 不能超过 25 MiB。";
+    if (files.length > 200 || files.reduce((sum, file) => sum + file.size, 0) > 500 * 1024 ** 2)
+      return "每次最多选择 200 份 PDF，合计不能超过 500 MiB。";
+    return "";
+  }
+
+  async function submitWeeklyAction(button) {
+    const command = button.dataset.weeklyAction;
+    if (button.disabled || !weeklyRun || pendingAction || rebuilding) return;
+    const open = command === "open";
+    const rebuild = command === "rebuild";
+    const note = open || rebuild ? pdfNote : controlNote;
+    const body = rebuild ? new FormData() : new URLSearchParams();
+    body.set("run_id", weeklyRun);
+    if (rebuild) {
+      const files = Array.from(pdfInput.files);
+      const problem = checkPdfSelection(files);
+      if (problem) return showWeeklyFeedback(note, problem, true);
+      files.forEach(file => body.append("pdf_files", file));
+    } else if (!open) {
+      body.set("command", command);
+    }
+    const path = rebuild ? "/rebuild-weekly-pdfs" : open ? "/open-weekly-pdfs" : "/control-report";
+    const request = {run: weeklyRun, command};
+    pendingAction = request;
+    syncWeeklyActions();
+    showWeeklyFeedback(note, rebuild ? "正在校验全文并提交重建任务…" : open ? "正在打开待补文章页…" : "正在发送指令…");
+    try {
+      const response = await window.fetch(path, {method: "POST", cache: "no-store", referrerPolicy: "no-referrer", body,
+        headers: {"X-ScienceMonitor-UI-Token": uiToken}});
+      const result = await response.json();
+      if (pendingAction !== request || (result.run_id && result.run_id !== request.run)) return;
+      const ok = response.ok && result.ok === true;
+      showWeeklyFeedback(note, result.message || (ok ? "已提交。" : "提交失败，请核对任务状态。"), !ok);
+      if (ok && rebuild) {
+        rebuilding = true;
+        pdfInput.value = "";
+      }
+    } catch (_error) {
+      if (pendingAction === request) showWeeklyFeedback(note, "未能确认操作结果，请刷新状态后再试。", true);
+    } finally {
+      if (pendingAction === request) {
+        renderedPoll = ++pollNumber;
+        pendingAction = null;
+        await pollUiStatus();
+        syncWeeklyActions();
+      }
+    }
+  }
+
+  weeklyButtons.forEach(button => button.addEventListener("click", () => submitWeeklyAction(button)));
+  pdfInput?.addEventListener("change", () => {
+    const files = Array.from(pdfInput.files);
+    const error = checkPdfSelection(files);
+    showWeeklyFeedback(pdfNote, error || (files.length ? "已选择 " + files.length + " 份 PDF，提交后校验。" : ""), !!error);
+  });
 
   function manualPaperRow(paper, key) {
     const row = document.createElement("li");
@@ -323,9 +440,12 @@
     if (!panel) return;
     const list = panel.querySelector("ul");
     const count = panel.querySelector("[data-inbox-count]");
-    const status = "待处理 " + rows.length + " 篇 · 已匹配 " + (total - rows.length) + " 篇";
+    const retry = weeklyJob.run_stats?.pdf_retries?.length || 0;
+    const status = "待处理 " + rows.length + " 篇 · 已匹配 " + (total - rows.length) + " 篇" +
+      (retry && canRebuild() ? " · 另有 " + retry + " 篇全文可直接重试" : "");
     if (count.textContent !== status) count.textContent = status;
-    panel.hidden = !total;
+    syncWeeklyActions();
+    panel.hidden = !total && !canRebuild();
     list.hidden = !rows.length;
     const keys = rows.map(p => JSON.stringify([p.doi, p.title, p.journal, p.url, p.reason]));
     // Remove only resolved or changed papers, retaining focus on the next reader link.
@@ -341,7 +461,7 @@
   }
 
   async function matchWeeklyPdfs(job, active) {
-    if (matching || !weeklyRun || active || !["success", "partial", "error"].includes(job.status)
+    if (matching || pendingAction || rebuilding || active || !canRebuild()
         || !weeklyReportStatusRoot?.closest(".view.active") || job.run_stats?.manual_pdfs?.length === 0) return;
     matching = true;
     const notice = weeklyReportStatusRoot.querySelector("[data-inbox-notice]");
@@ -349,7 +469,8 @@
       const response = await window.fetch(withToken("/match-weekly-pdfs"), {method: "POST", cache: "no-store"});
       if (!response.ok) throw new Error();
       const result = await response.json();
-      if (weeklyRun !== job.run_id || result.run_id !== weeklyRun || !Array.isArray(result.pending)) return;
+      if (weeklyRun !== job.run_id || result.run_id !== weeklyRun || !Array.isArray(result.pending)
+          || !canRebuild() || pendingAction || rebuilding || taskActive) return;
       inbox = result;
       notice.hidden = true;
       renderManualPdfs(result.pending, result.total);
@@ -362,7 +483,17 @@
 
   function renderWeeklyReportStatus(reportJob) {
     if (!weeklyReportStatusRoot) return;
-    weeklyRun = reportJob?.run_id || "";
+    if (weeklyJob.control_state !== reportJob?.control_state && !pendingAction) showWeeklyFeedback(controlNote, "");
+    weeklyJob = reportJob || {};
+    if (weeklyRun !== (weeklyJob.run_id || "")) {
+      weeklyRun = weeklyJob.run_id || "";
+      pendingAction = null;
+      rebuilding = false;
+      pdfInput.value = "";
+      showWeeklyFeedback(controlNote, "");
+      showWeeklyFeedback(pdfNote, "");
+      weeklyReportStatusRoot.querySelector("[data-inbox-notice]").hidden = true;
+    }
     if (weeklyRun !== inbox?.run_id || reportJob?.status === "running") inbox = null;
     const list = weeklyReportStatusRoot.querySelector(".status-check-list");
     if (!list) return;
@@ -387,7 +518,7 @@
     if (reportJob.status === "paused_quota") taskMetrics.push(statusMetric("暂停原因", "等待额度恢复", "模型额度不足；已完成结果会保留，恢复后可继续。"));
     if (reportJob.status === "paused_timeout") taskMetrics.push(statusMetric("暂停原因", "本地模型超时", "单次模型调用超过配置时限，可调大超时后继续。"));
     if (Number(reportJob.source_total || 0) > 0) taskMetrics.push(statusMetric("来源进度", `${reportJob.source_completed ?? reportJob.source_index ?? 0}/${reportJob.source_total}`, "已处理的期刊来源数 / 本轮计划处理的来源总数，不是论文数量。"));
-    if (reportJob.run_id) taskMetrics.push(statusMetric("运行 ID", reportJob.run_id.slice(0, 12), "本次任务的唯一标识，用于在运行事件日志中定位问题。"));
+    if (reportJob.run_id && !reportJob.legacy_id) taskMetrics.push(statusMetric("运行 ID", reportJob.run_id.slice(0, 12), "本次任务的唯一标识，用于在运行事件日志中定位问题。"));
     if (reportJob.heartbeat_at) taskMetrics.push(statusMetric("最后心跳", formatLocalTimestamp(reportJob.heartbeat_at), "后台任务最后一次确认仍在工作的本地时间。"));
 
     const collectionMetrics = [];
@@ -543,7 +674,9 @@
     const status = list.querySelector("[data-weekly-report-status-body]");
     if (status) {
       status.className = statusClass;
-      const markup = `<strong class="status-step">${escapeHtml(reportJob.step || "处理中")}</strong>
+      const fallback = {success: "周报已生成", partial: "周报部分完成", error: "周报任务失败"};
+      const step = reportJob.status === "stopped" ? "已停止" : reportJob.step || fallback[reportJob.status] || "处理中";
+      const markup = `<strong class="status-step">${escapeHtml(step)}</strong>
         ${operationContextHtml}${messageHtml}${metricGroupsHtml ? `<div class="status-metric-groups">${metricGroupsHtml}</div>` : ""}`;
       if (status.innerHTML !== markup) status.innerHTML = markup;
     }
@@ -713,18 +846,24 @@
   }
 
   async function pollUiStatus() {
+    const poll = ++pollNumber;
     try {
       const response = await window.fetch(withToken("/ui-status"), { cache: "no-store" });
-      if (!response.ok) return;
+      if (!response.ok) throw new Error("Status unavailable");
       const payload = await response.json();
+      if (poll <= renderedPoll) return;
+      renderedPoll = poll;
+      weeklyOffline = false;
       const reportJob = payload.report_job || {};
       const deepReadJob = payload.deep_read_job || {};
       const activeTask = payload.active_task || {};
+      taskActive = Object.keys(activeTask).length > 0;
       renderActiveTask(activeTask, payload.manual_pending || 0);
       renderRecovery(payload.fulltext_job || {});
       updateTaskButtons(activeTask);
       renderWeeklyReportStatus(reportJob);
-      if (reportJob.status === "running" && reportJob.pdf_request) {
+      if (reportJob.status === "running" && (reportJob.control_state || "running") === "running"
+          && !pendingAction && reportJob.pdf_request) {
         window.dispatchEvent(new CustomEvent("sciencemonitor-pdf", { detail: JSON.stringify(reportJob.pdf_request) }));
       }
       renderDeepReadStatus(deepReadJob);
@@ -733,9 +872,13 @@
         hideTokenTooltip();
       }
       refreshChangedResults(payload.latest_results || {});
-      await matchWeeklyPdfs(reportJob, Object.keys(activeTask).length > 0);
+      await matchWeeklyPdfs(reportJob, taskActive);
     } catch (_error) {
-      // Ignore transient polling failures.
+      if (poll >= renderedPoll) {
+        renderedPoll = poll;
+        weeklyOffline = true;
+        syncWeeklyActions();
+      }
     }
   }
 

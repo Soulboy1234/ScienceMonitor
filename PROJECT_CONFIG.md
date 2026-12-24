@@ -48,9 +48,9 @@
   },
   "cli_defaults": {
     "daily_days_back": 7,
-    "daily_max_per_source": 20,
+    "daily_max_per_source": 100,
     "update_days_back": 7,
-    "update_max_per_source": 20,
+    "update_max_per_source": 100,
     "update_hydrate": true,
     "report_window_days": 7,
     "summaries_window_days": 7,

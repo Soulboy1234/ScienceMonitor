@@ -69,8 +69,11 @@ def browser_lines(results, notes, stats):
         counts["downloaded"] += bool(info.get("downloaded", success))
         counts["verified"] += success
         material, coverage = final.get(key, ("", ""))
-        counts["complete"] += success and material == "full_text" and coverage == "complete"
-        if success and material == "abstract":
+        failed = info.get("analysis_failed")
+        counts["complete"] += success and not failed and material == "full_text" and coverage == "complete"
+        if success and failed and material == "full_text":
+            incomplete.append(f"- {key} · 本次全文分析未完成，保留原全文笔记，可使用缓存重试")
+        elif success and material == "abstract":
             incomplete.append(f"- {key} · 全文分析未完成，保留原摘要笔记")
         if not success and info.get("action"):
             manual.append(info["action"])

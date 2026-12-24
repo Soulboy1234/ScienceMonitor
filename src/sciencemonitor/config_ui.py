@@ -16,6 +16,8 @@ from urllib.parse import parse_qs, urlencode, urlparse, unquote
 from .analysis_providers import AUTOMATIC_ANALYSIS_PROVIDERS
 from .local_ollama import validate_local_analysis
 from .weekly_pdf_inbox import WeeklyPDFInbox
+from .weekly_pdf_actions import pdf_action, restore_last_report
+from .weekly_controls import control_report_job, recover_interrupted_report
 from .chatgpt_web_manual import list_manual_requests
 from .config import (
     article_index_root,
@@ -61,6 +63,7 @@ from .llm import DEFAULT_ANALYSIS_CONFIG
 from .tag_governance import ensure_tag_governance_files, promote_selected_pending_tags
 
 
+WEEKLY_ACTIONS = {"/control-report", "/open-weekly-pdfs", "/rebuild-weekly-pdfs"}
 MAX_CONFIG_UI_FORM_BYTES = 600 * 1024 * 1024
 MAX_LOCAL_FILE_BYTES = 100 * 1024 * 1024
 LOCAL_FILE_EXTENSIONS = {".md", ".json", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".txt"}
@@ -81,6 +84,8 @@ def serve_config_ui(
     base_url = f"http://{_url_host(host)}:{port}/"
     url = base_url + "?" + urlencode({"token": token})
     write_config_ui_runtime_state(project, host=host, port=port, url=url, token=token)
+    recover_interrupted_report(project)
+    restore_last_report(project)
     address = url if not open_browser and sys.stdout.isatty() else base_url
     print(f"ScienceMonitor config UI is running at {address}\nPress Ctrl-C to stop.")
     if open_browser:
@@ -258,6 +263,10 @@ def _handle_post_request(handler: BaseHTTPRequestHandler, project: Path, token: 
             return
 
         form, files = _parse_form_data(handler)
+        if action == "/control-report":
+            return handler._send_json(control_report_job(project, _text_field(form, "run_id"), _text_field(form, "command")))
+        if action in WEEKLY_ACTIONS:
+            return handler._send_json(pdf_action(project, handler.pdf_inbox, action, form, files))
         if action == "/save-config":
             _save_from_form(project, form)
             params = {"kind": "ok", "title": "配置已保存", "message": "配置已保存，并同步回 PROJECT_CONFIG.md。"}
@@ -265,20 +274,11 @@ def _handle_post_request(handler: BaseHTTPRequestHandler, project: Path, token: 
             result = promote_selected_pending_tags(project)
             count = len(result.promoted_tags)
             if count:
-                params = {
-                    "kind": "ok",
-                    "title": "预选tag已转正",
-                    "message": f"已转正 {count} 个 tag，并从预选列表中剔除。",
-                    "path": str(result.formal_markdown_path),
-                    "extra_path": str(result.pending_markdown_path),
-                }
+                params = dict(kind="ok", title="预选tag已转正", message=f"已转正 {count} 个 tag，并从预选列表中剔除。",
+                              path=str(result.formal_markdown_path), extra_path=str(result.pending_markdown_path))
             else:
-                params = {
-                    "kind": "ok",
-                    "title": "没有可转正的tag",
-                    "message": "当前预选文件里没有被勾选的 tag。",
-                    "path": str(result.pending_markdown_path),
-                }
+                params = dict(kind="ok", title="没有可转正的tag", message="当前预选文件里没有被勾选的 tag。",
+                              path=str(result.pending_markdown_path))
         elif action == "/run-fulltext":
             params = start_fulltext(project, _text_field(form, "doi"))
         elif action == "/cancel-fulltext":
@@ -304,6 +304,9 @@ def _handle_post_request(handler: BaseHTTPRequestHandler, project: Path, token: 
             handler._send_html(payload, status=HTTPStatus.NOT_FOUND)  # type: ignore[attr-defined]
             return
     except Exception as exc:
+        if action in WEEKLY_ACTIONS:
+            message = str(exc) if isinstance(exc, ValueError) else "周报操作失败，请核对本地文件和面板状态。"
+            return handler._send_json(dict(ok=False, message=message), HTTPStatus.BAD_REQUEST)
         payload = _render_error_page(project, str(exc))
         handler._send_html(payload, status=HTTPStatus.BAD_REQUEST)  # type: ignore[attr-defined]
         return
@@ -570,21 +573,13 @@ def _parse_form_data(handler: BaseHTTPRequestHandler) -> tuple[dict[str, list[st
         environ=environ,
         keep_blank_values=True,
     )
-    fields: dict[str, list[str]] = {}
-    files: dict[str, object] = {}
-    if not form_data.list:
-        return fields, files
-    for item in form_data.list:
+    fields, grouped = {}, {}
+    for item in form_data.list or ():
         if item.filename:
-            existing = files.get(item.name)
-            if existing is None:
-                files[item.name] = item
-            elif isinstance(existing, list):
-                existing.append(item)
-            else:
-                files[item.name] = [existing, item]
-            continue
-        fields.setdefault(item.name, []).append(str(item.value or ""))
+            grouped.setdefault(item.name, []).append(item)
+        else:
+            fields.setdefault(item.name, []).append(str(item.value or ""))
+    files = {name: items[0] if len(items) == 1 else items for name, items in grouped.items()}
     return fields, files
 
 

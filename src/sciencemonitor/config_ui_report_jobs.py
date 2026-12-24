@@ -4,13 +4,14 @@ import time
 from pathlib import Path
 from threading import Thread, Event
 from uuid import uuid4
-from .run_events import RunEvents, active_run, timestamp
+from .run_events import ReportStopped, RunEvents, active_run, timestamp
 from typing import Any, Callable
 
 from .config_ui_runtime import read_config_ui_runtime_state, set_weekly_report_job_state
 from .config_ui_result_cards import report_operation_message
 from .llm import AnalysisProviderTimeout, AnalysisQuotaExceeded
 from .pipeline import ScienceMonitor
+from .weekly_controls import ReportControl, claim_worker, reserve_report
 
 
 def _run_options(params):
@@ -20,17 +21,12 @@ def _run_options(params):
 
 
 def start_report_action(project: Path, params: dict[str, Any]) -> dict[str, str]:
-    runtime_state = read_config_ui_runtime_state(project)
-    current_job = runtime_state.get("report_job")
-    if isinstance(current_job, dict) and current_job.get("status") == "running":
-        raise ValueError("周报任务仍在运行中，请等待当前任务结束后再启动新的周报。")
-
     params = {**params, "_run_id": uuid4().hex}
     started_at = _report_timestamp()
-    set_weekly_report_job_state(
+    reserve_report(
         project,
         {
-            "status": "running", "run_id": params["_run_id"], "run_options": _run_options(params),
+            "run_id": params["_run_id"], "run_options": _run_options(params),
             "heartbeat_at": started_at, "last_progress_at": started_at, "started_at": started_at,
             "job_type": "weekly_report", "pdf_request": None, "paper_id": "",
             "step": "准备启动", "message": "已接收周报任务，正在准备执行。",
@@ -51,10 +47,15 @@ def start_report_action(project: Path, params: dict[str, Any]) -> dict[str, str]
         },
     )
 
-    Thread(target=_run_report_job_worker, args=(project, params),
-           name="sciencemonitor-ui-weekly-report", daemon=True).start()
+    try:
+        Thread(target=_run_report_job_worker, args=(project, params),
+               name="sciencemonitor-ui-weekly-report", daemon=True).start()
+    except Exception:
+        set_weekly_report_job_state(project, dict(status="error", control_state="", step="启动失败",
+            message="无法启动周报后台任务。"), expected_run_id=params["_run_id"], running_only=True)
+        raise
     return dict(kind="ok", title="周报任务已开始", message="后台任务已启动，周报页面会实时刷新运行状态。",
-                path="", extra_path="")
+                path="", extra_path="", run_id=params["_run_id"])
 
 
 def execute_report_action(
@@ -66,6 +67,9 @@ def execute_report_action(
     monitor = ScienceMonitor(project)
     try:
         if run := active_run():
+            run.pdf_rebuild = params.get("pdf_rebuild")
+            if run.pdf_rebuild:
+                monitor.analysis_engine.force_reanalysis = True
             run.configure_engine(getattr(monitor, "analysis_engine", None))
         options = dict(report_date=params["report_date"], progress_callback=progress_callback,
                        reuse_existing_summaries=params.get("reuse_existing_summaries"),
@@ -88,6 +92,8 @@ def execute_report_action(
                                        window_days=params["window_days"]))
             report_path, stats = monitor.generate_windowed_report(**options, window_days=params["window_days"])
             message = f"已基于当前数据库重建周报，窗口 {params['window_days']} 天。"
+            if run and run.pdf_retries:
+                message += f" 其中 {len(run.pdf_retries)} 篇全文解读未完成，可直接使用已匹配的缓存重试。"
             if params["source_ids"]:
                 message += " 注意：未勾选“先更新再生成”时，限定期刊 source_ids 不生效。"
         total = int(stats.get("paper_count", 0))
@@ -97,8 +103,10 @@ def execute_report_action(
         available = int(stats.get("summarized_count", max(0, total - skipped - missing - review)))
         fallbacks = int(stats.get("report_batch_fallbacks", 0))
         limited = int(stats.get("report_selection_limits", 0))
-        title = "周报已生成（有缺项）" if skipped or missing else "周报生成完成"
-        message += f" 已处理 {total}/{total} 篇，总结可用 {available} 篇，未完成 {skipped + missing} 篇。"
+        retries = len(run.pdf_retries) if run else 0
+        title = "周报已生成（有缺项）" if skipped or missing or retries else "周报生成完成"
+        label = "无可用笔记" if retries else "未完成"
+        message += f" 已处理 {total}/{total} 篇，总结可用 {available} 篇，{label} {skipped + missing} 篇。"
         if review:
             message += f" 另有 {review} 篇已生成待复核，笔记链接见周报。"
         if fallbacks:
@@ -108,7 +116,7 @@ def execute_report_action(
         return dict(kind="ok", title=title, message=message, path=str(report_path),
                     summarized_count=str(available), review_pending_count=str(review), missing_source_count=str(missing),
                     report_batch_fallbacks=str(fallbacks), paper_count=str(total), journal_count=str(stats.get("journal_count", 0)),
-                    skipped_summary_count=str(skipped))
+                    skipped_summary_count=str(skipped), pdf_retry_count=str(retries))
     finally:
         monitor.close()
 
@@ -117,16 +125,24 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
     started_monotonic = time.monotonic()
     run_id = params.get("_run_id") or uuid4().hex
     if not params.get("_run_id"):
-        set_weekly_report_job_state(project, {"run_id": run_id, "status": "running"})
+        reserve_report(project, dict(run_id=run_id))
+    try:
+        claim_worker(project, run_id)
+    except ReportStopped:
+        return
 
     def guarded_state(project, updates):
-        return set_weekly_report_job_state(project, updates, expected_run_id=run_id)
+        if "status" in updates:
+            updates.update(control_state="", pdf_request=None)
+        return set_weekly_report_job_state(project, updates, expected_run_id=run_id, running_only=True)
 
 
     def _update_status(payload: dict[str, Any] | None = None, **updates: Any) -> None:
         if isinstance(payload, dict):
             updates = {**payload, **updates}
         updates = dict(updates)
+        for key in ("run_id", "control_state"):
+            updates.pop(key, None)
         if "started_at" in updates:
             updates["operation_started_at"] = updates.pop("started_at")
         event_status = updates.pop("status", None)
@@ -145,10 +161,24 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
             updates.setdefault("source_completed", updates["source_index"])
         updates.update(step=step, message=updates.get("message") or report_operation_message(updates, step),
                        elapsed_seconds=round(elapsed_seconds, 1), estimated_total_seconds=None)
-        guarded_state(project, updates)
+        saved = guarded_state(project, updates)
+        # Let completed requests persist their result and count a saved note before pausing.
+        operation = updates.get("operation", "progress")
+        if operation in ("progress", "scope_decision", "source_request") or (
+                operation == "model_analysis" and event_status == "failed"):
+            current = saved.get("report_job") or {}
+            if current.get("control_state") != "running" or current.get("run_id") != run_id:
+                if (run := active_run()) and run.control:
+                    run.control.checkpoint()
 
     try:
         result = _execute_with_heartbeat(project, params, run_id, _update_status)
+    except ReportStopped:
+        guarded_state(project, dict(status="stopped", step="已停止", report_path="", error="",
+            message="本次周报已停止，已写入的单篇笔记和来源缓存会保留。",
+            elapsed_seconds=round(max(time.monotonic()-started_monotonic, 0.0), 1),
+            estimated_total_seconds=None, eta={"remaining_seconds":None, "confidence":"stopped"}))
+        return
     except (AnalysisQuotaExceeded, AnalysisProviderTimeout) as exc:
         job = read_config_ui_runtime_state(project).get("report_job", {})
         job = job if isinstance(job, dict) else {}
@@ -182,7 +212,7 @@ def _run_report_job_worker(project: Path, params: dict[str, Any]) -> None:
     guarded_state(
         project,
         {
-            "status": "partial" if int(result.get("skipped_summary_count", 0)) + int(result.get("missing_source_count", 0)) else "success",
+            "status": "partial" if any(int(result.get(k, 0)) for k in ("skipped_summary_count", "missing_source_count", "pdf_retry_count")) else "success",
             "step": str(result.get("title") or "已完成"),
             "summarized_count": int(result.get("summarized_count", 0)),
             "review_pending_count": int(result.get("review_pending_count", 0)),
@@ -234,7 +264,16 @@ def _execute_with_heartbeat(project, params, run_id, callback):
     try:
         with RunEvents(project, callback, run_id=run_id, options=_run_options(params)) as run:
             run.pdf_helper = params.get("pdf_helper", "")
-            return execute_report_action(project, params, progress_callback=callback)
+            run.control = ReportControl(project, run_id)
+            run.control.checkpoint()
+            try:
+                result = execute_report_action(project, params, progress_callback=callback)
+            except Exception:
+                # A stop accepted during a failed request wins before publishing.
+                run.control.checkpoint(finishing=True, failed=True)
+                raise
+            run.control.checkpoint(finishing=True)
+            return result
     finally:
         stop.set()
         thread.join(timeout=1)

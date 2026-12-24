@@ -146,7 +146,7 @@ def render_weekly_report_view(project: Path, runtime: dict, status: dict[str, st
         'slot_3': _date_input("report_date", date.today().isoformat(), "报告日期", "这是本次周报的目标日期。程序会把它当作统计锚点，决定向前回看哪些文献；改到更早的日期，生成的周报会回到更早的观察窗口。"),
         'slot_4': _number("report_window_days_run", runtime.get("cli_defaults", {}).get("report_window_days", 7), "统计窗口（天）", "这个参数定义周报统计多少天内的文献。它只在“不先更新再生成”时生效；数字越大，纳入周报的历史文献越多，周报覆盖面更宽。"),
         'slot_5': _number("report_update_days_back", runtime.get("cli_defaults", {}).get("daily_days_back", 7), "更新回看天数", "这个参数决定抓取流程向前回看多少天内的新文献。值越大，漏抓风险越低，但抓取范围更广、耗时也更长。"),
-        'slot_6': _number("report_max_per_source_run", runtime.get("cli_defaults", {}).get("daily_max_per_source", 20), "每源抓取上限", "这个参数限制每个期刊源单次最多抓取多少条候选。值越大，覆盖更全；值越小，运行更快，但可能漏掉高峰期的新文献。"),
+        'slot_6': _number("report_max_per_source_run", runtime.get("cli_defaults", {}).get("daily_max_per_source", 100), "每源抓取上限", "这个参数限制每个期刊源单次最多抓取多少条候选。值越大，覆盖更全；值越小，运行更快，但可能漏掉高峰期的新文献。"),
         'slot_7': _text("report_source_ids", "", "限定期刊 source_ids（可选，逗号分隔）", "这个字段用于临时缩小本次周报的抓取范围。只在“先更新再生成”时生效；填写后，程序只处理指定期刊源，适合做局部测试或专题监测。"),
         'slot_8': _checkbox("run_update_before_report", True, "先更新再生成", "这个开关决定周报是否先执行抓取流程。勾选后，程序会先更新数据库中的最新文献再生成周报；取消勾选则只基于当前数据库已有内容重建周报。"),
         'slot_9': _checkbox("report_update_hydrate", runtime.get("cli_defaults", {}).get("update_hydrate", True), "抓取时自动补摘要", "这个开关控制抓取阶段是否主动补全文摘要。勾选后，程序会在元数据缺摘要时尝试用 DOI 或网页补全摘要；这样总结质量通常更好，但抓取会更慢。"),

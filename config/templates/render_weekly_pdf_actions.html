@@ -1,0 +1,21 @@
+<section class="status-host-details" data-manual-pdfs{{slot_0}}>
+  <h4>手动补齐全文 <span data-inbox-count aria-live="polite"></span></h4>
+  <p data-inbox-guide>点标题查看文章，或点「打开 PDF」进入阅读器。请在有访问权限时下载。任务结束后会自动匹配下载目录中的文件。</p>
+  <p data-inbox-notice hidden>暂时无法检查下载目录，稍后自动重试。</p>
+  <div data-pdf-batch hidden>
+    <button type="button" class="button-soft" data-weekly-action="open" disabled>打开全部待补文章页</button>
+    <span>在本机 Chrome 中打开，每篇一个标签页。</span>
+  </div>
+  <ul tabindex="0" aria-label="需要手动处理的全文">{{slot_1}}</ul>
+  <div data-pdf-rebuild hidden>
+    <label for="weekly-pdf-files">选择本轮论文的 PDF（可多选）</label>
+    <div class="weekly-import-row">
+      <input type="file" id="weekly-pdf-files" name="pdf_files" multiple accept=".pdf,application/pdf"
+             aria-describedby="weekly-file-limits" disabled>
+      <button type="button" class="secondary" data-weekly-action="rebuild" disabled>补齐并重新生成周报</button>
+    </div>
+    <p id="weekly-file-limits">每份最多 25 MiB、80 页。一次最多选 200 份，合计不超过 500 MiB。</p>
+    <p><strong data-rebuild-window>沿用原周报日期和窗口</strong>，不重新抓取期刊。也可不选文件，直接使用已匹配的全文。论文通过科学复核后才能纳入综合。</p>
+    <p data-weekly-pdf-feedback role="status" hidden></p>
+  </div>
+</section>

@@ -39,6 +39,8 @@
 | 单篇总结最终 Markdown 展示结构 | `config/templates/article_summary_template.md` + `src/sciencemonitor/article_summaries.py` 的模板渲染器 | `docs/workflow_specs/article_summary_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 模板现在控制区块顺序和展示版式；代码继续提供字段内容、兼容修复和校验契约 |
 | 周报 PDF 补取 | `pipeline.py`、`weekly_chrome.py`、`weekly_downloads.py`、`weekly_pdf_inbox.py`、`publisher_browser.py`、`wiley_tdm.py`、`source_quality.py` | `config/sources.json`、`ui_assets/chrome_helper/`、`README.md` | 匹配本地文件，按授权使用日常 Chrome 或 Wiley TDM。用户逐篇打开订阅阅读器。面板根据原任务和已验证来源缓存更新待补清单，保留历史统计、限流与摘要回退。新增期刊需同步发布域、助手权限和入口测试。 |
 | Wiley TDM 凭据 | `wiley_tdm.py` | `scripts/configure_wiley_tdm.command`、`README.md` | 显式环境变量优先，空值禁用。未设置时仅 macOS 查询钥匙串。面板只显示配置状态，令牌不进入仓库配置与报告。 |
+| 周报任务控制 | `weekly_controls.py`、`config_ui_report_jobs.py`、`run_events.py` | `config_ui.py`、`config_ui_runtime.py`、`render_weekly_report_view.html`、`config_ui.js` | 按运行号控制，保持互斥。写入周报前确定是否停止。 |
+| 周报手动全文 | `weekly_pdf_actions.py`、`weekly_pdf_inbox.py`、`weekly_downloads.py` | `weekly_chrome.py`、`source_quality.py`、`article_source_cache.py`、`render_weekly_pdf_actions.html` | 文件名仅初筛，正文与身份校验成功才缓存。明确提交后重建，保留综合准入要求。 |
 | 终稿复核与综合准入 | `claim_review.py`、`science_review.py`、`summary_coverage.py` | `llm.py`、`article_results.py`、`analysis_capacity.py` | 单篇候选逐批复核，受影响的终稿重新举证。清单、模型、引文、终稿和覆盖共同决定自动准入。 |
 | 周报栏目证据及重选 | `report_evidence.py`、`report_batches.py`、`reporting_support.py` | `llm.py`、`llm_api_support.py`、`llm_contracts.py` | 严格限定片段、成员及栏目。批次、成员和引文中的回退均影响缓存复用。 |
 | 周报笔记分组与诊断 | `summary_coverage.py`、`report_review_notes.py`、`weekly_diagnostics.py`、`run_events.py` | `config_ui_result_cards.py`、`ui_assets/config_ui.js` | 待复核保留链接、理由和词云资格。分析结论仅使用可用组。来源请求次数、受影响的论文数、下载和实际分析分别统计。 |
