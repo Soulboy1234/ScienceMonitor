@@ -10,7 +10,7 @@ from . import publisher_browser
 from .http import DEFAULT_MAX_RESPONSE_BYTES
 from .publisher_browser import BrowserFailure
 from .run_events import active_run
-from .source_quality import identity_matches, SUPPLEMENT
+from .source_quality import cover_doi, identity_matches, SUPPLEMENT
 
 
 def downloads():
@@ -59,9 +59,13 @@ class WeeklyDownloads:
     def find(self, row, before=None, *, files=None, initial=None):
         candidates = set()
         files = self.snapshot() if files is None else files
+        doi = (row.get("doi") or "").lower()
         for path, stamp in files.items():
+            # EDP Sciences names these manuscripts by submission number, not DOI.
+            swsc = re.fullmatch(r"10\.1051/swsc/[0-9]{7}", doi) and re.fullmatch(
+                r"swsc[0-9]{6}(?: \([0-9]+\))?", path.stem, re.I)
             if before is None and path.parent == self.directory and (initial is None or initial.get(path) == stamp):
-                if not _name_matches(path, row):
+                if not swsc and not _name_matches(path, row):
                     continue
             if before is not None and before.get(path) == stamp:
                 continue
@@ -70,7 +74,10 @@ class WeeklyDownloads:
             if (path, stamp) not in self.index:
                 self.index[path, stamp] = _cover(path)
             first, title = self.index[path, stamp]
-            if not first or not identity_matches(title + "\n" + first, row.get("doi"), row["title"]):
+            cover = title + "\n" + first
+            if not first or not identity_matches(cover, doi, row["title"]):
+                continue
+            if swsc and (cover_doi(first) != doi or not identity_matches(cover, "", row["title"])):
                 continue
             try:
                 if path.is_symlink() or path.stat().st_mtime_ns != stamp[0] or not path.is_file():

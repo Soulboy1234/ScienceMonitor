@@ -81,7 +81,10 @@ def identity_matches(cover, doi, title):
 
 
 def quality_issues(text):
-    if len(text) < 3000 or len({h.lower().removesuffix('s') for h in HEADINGS.findall(text)}) < 2:
+    kinds = {h.lower().removesuffix('s') for h in HEADINGS.findall(text)}
+    for alias in re.findall(r'(?mi)^\d+(?:\.\d+)*\.?[ \t]+(methodology|concluding remarks)[ \t]*$', text):
+        kinds.add('method' if alias.lower() == 'methodology' else 'conclusion')
+    if len(text) < 3000 or len(kinds) < 2:
         return 'insufficient_body'
     if html_text_has_web_code(text):
         return 'web_code'
@@ -130,6 +133,42 @@ def _page_offsets(pages, text):
     return offsets
 
 
+def _swsc_pages(doc, pages):
+    """Remove only an isolated, right-aligned, document-wide line-number column."""
+    numbers, edges, cleaned, aligned = [], set(), [], 0
+    for page, text in zip(doc, pages):
+        lines = text.splitlines(keepends=True)
+        blocks = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]
+        layout = [line for block in blocks for line in block["lines"]]
+        if len(layout) != len(lines):
+            return pages
+        margin, height = page.rect.width * .11, page.rect.height
+        prose = [line["bbox"] for line, value in zip(layout, lines)
+                 if line["bbox"][0] >= margin and sum(map(str.isalpha, value)) > 25]
+        start = len(numbers)
+        for i, line in enumerate(layout):
+            x, y, right, _ = line["bbox"]
+            if x >= margin or not .1 < y / height < .94:
+                continue
+            spans = line["spans"]
+            if (right >= margin or len(spans) != 1 or spans[0]["size"] > 7
+                    or spans[0]["text"].strip() != lines[i].strip()
+                    or not re.fullmatch(r"[1-9][0-9]{0,3}", lines[i].strip())
+                    or (len(numbers) > start and int(lines[i]) <= numbers[-1])):
+                return pages
+            aligned += any(top < spans[0]["origin"][1] < bottom for _, top, _, bottom in prose)
+            numbers.append(int(lines[i]))
+            edges.add(round(right, 1))
+            lines[i] = ""
+        if len(numbers) == start:
+            return pages
+        cleaned.append("".join(lines))
+    if (len(edges) == 1 and len(numbers) >= 40 and aligned >= .8 * len(numbers)
+            and sorted(numbers) == list(range(1, len(numbers) + 1))):
+        return cleaned
+    return pages
+
+
 def pdf_material(raw, doi='', title='', limit=0, fallback=None, *, remote=False):
     try:
         with pymupdf.open(stream=raw, filetype='pdf') as doc:
@@ -139,6 +178,8 @@ def pdf_material(raw, doi='', title='', limit=0, fallback=None, *, remote=False)
                 raise UnusableDocument(f'page_limit: PDF 共 {len(doc)} 页，超过读取上限 {limit or 80}，未截断分析')
             pages = [p.get_text() for p in doc]
             heading = doc.metadata.get('title') or ''
+            if len(pages) > 1 and (doi or '').lower().startswith('10.1051/swsc/'):
+                pages = _swsc_pages(doc, pages)
     except UnusableDocument:
         raise
     except Exception as exc:
@@ -161,6 +202,7 @@ def pdf_material(raw, doi='', title='', limit=0, fallback=None, *, remote=False)
                 name, pages, score, text = parser, alternate, candidate, cleaned
     if not score[0]:
         raise UnusableDocument(quality_issues(text))
-    return text, dict(page_count=len(pages), pages_read=len(pages), truncated=False, extractor=name,
+    layout = {"swsc_layout": 1} if (doi or "").lower().startswith("10.1051/swsc/") else {}
+    return text, dict(layout, page_count=len(pages), pages_read=len(pages), truncated=False, extractor=name,
                       pdf_sha256=sha256(raw).hexdigest(), page_offsets=_page_offsets(pages, text),
                       extraction_quality='passed', identity_verified=bool(doi or title))

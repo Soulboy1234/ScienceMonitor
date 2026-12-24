@@ -112,7 +112,8 @@ def _verify_pdf(payload):
     path = Path(str(payload.get("pdf_path", ""))).expanduser()
     if not path.is_file() or payload.get("source_kind") not in {"provided_pdf", "local_pdf_full_text", "downloaded_pdf"}:
         return False
-    if payload.get("text_extractor_version") == PDF_TEXT_EXTRACTOR_VERSION:
+    old_swsc = str(payload.get("doi", "")).lower().startswith("10.1051/swsc/") and payload.get("swsc_layout") != 1
+    if payload.get("text_extractor_version") == PDF_TEXT_EXTRACTOR_VERSION and not old_swsc:
         count = payload.get("page_count")
         if (type(count) is not int or count <= 0 or payload.get("pages_read") != count
                 or not payload.get("pdf_sha256") or not payload.get("text_sha256")
@@ -124,7 +125,10 @@ def _verify_pdf(payload):
         except OSError:
             return False
     try:
-        text, details = pdf_material(path.read_bytes(), payload.get("doi"), payload.get("title") or "",
+        raw = path.read_bytes()
+        if old_swsc and payload.get("pdf_sha256") and hashlib.sha256(raw).hexdigest() != payload["pdf_sha256"]:
+            return False
+        text, details = pdf_material(raw, payload.get("doi"), payload.get("title") or "",
                                      remote=payload.get("source_kind") == "downloaded_pdf")
     except (OSError, UnusableDocument):
         return False

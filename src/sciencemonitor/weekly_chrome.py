@@ -74,6 +74,16 @@ class WeeklyChrome:
     def __exit__(self, *exc):
         _CURRENT.reset(self.token)
 
+    def prepare_rebuild(self, run, rebuild):
+        run.options["pdf_rebuild_count"] = len(rebuild["targets"])
+        run.manual_pdfs.extend(rebuild["pending"])
+        run.pdf_retries.update(rebuild["targets"])
+        for paper in rebuild["pending"]:
+            self.results[(paper.get("doi") or paper["title"]).casefold()] = dict(
+                reason="save_required", action=paper, via="inbox", downloaded=False)
+        for key in rebuild["targets"]:
+            self.results[key] = dict(reason="available", via="inbox", downloaded=False)
+
     def _download(self, row, material, policy):
         if self.via == "wiley_tdm":
             return self.wiley.fetch(row["doi"], self.remaining)
@@ -89,10 +99,10 @@ class WeeklyChrome:
         return self.downloads.fetch(row, link, min(20. if helper else 15., self.remaining), helper)
 
     def _validated(self, row, material, raw):
-        if not raw.lstrip().startswith(b"%PDF-"):
-            raise BrowserFailure("invalid_pdf")
         if len(raw) > DEFAULT_MAX_RESPONSE_BYTES:
             raise BrowserFailure("pdf_too_large")
+        if not raw.lstrip().startswith(b"%PDF-") or b"%%EOF" not in raw[-2048:]:
+            raise BrowserFailure("invalid_pdf")
         doi, title = row.get("doi", ""), row["title"]
         text, details = pdf_material(raw, doi, title, remote=True)
         packet = build_summary_packet_from_scientific_text(text, abstract_override=material.abstract)
@@ -167,7 +177,7 @@ class WeeklyChrome:
                 del run.browser_by_host[previous["host"]]
         result = self.results[key] = dict(host=host, reason=reason, via=self.via, downloaded=downloaded, **retry)
         if reason in MANUAL:
-            result["action"] = dict(title=row["title"], doi=doi, journal=row.get("source_name", ""),
+            result["action"] = dict(title=row["title"], doi=doi, journal=row.get("source_name", ""), source_id=source,
                 reason=BROWSER_REASONS[reason], url=url.split("?")[0].split("#")[0] if allowed(url, source) else "")
         self._record(row, result, material)
         return material
