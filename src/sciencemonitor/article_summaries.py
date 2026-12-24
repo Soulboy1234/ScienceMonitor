@@ -10,7 +10,8 @@ from .analysis_capacity import IncompleteAnalysis, ScientificConflict
 from .summary_coverage import read_coverage_marker, attach_analysis_metadata, read_summary_fields, restore_note_metadata, note_needs_reanalysis
 from .summary_work import plan_summary_work
 from .weekly_chrome import current_browser
-from .summary_sources import apply_summary_source_material, fallback_source_material, matched_full_text, pdf_target
+from .summary_sources import (analyze_source, apply_summary_source_material, fallback_source_material,
+                              incomplete_reason, matched_full_text, pdf_target)
 from .article_fetch import SummarySourceMaterial, resolve_summary_source_material
 from .article_summary_progress import (
     build_summary_progress_tracker,
@@ -26,11 +27,8 @@ from .article_summary_markdown import (
 )
 from .article_summary_meta import build_resource_line, identify_summary, resolve_local_pdf_path, row_value, summary_key, unique_output_path
 from .article_summary_text import (
-    ABSTRACT_ONLY_TAG,
-    FULL_TEXT_SOURCE_KINDS,
-    GPT_SUMMARY_TAG,
-    METADATA_ONLY_NOTICE,
-    METADATA_ONLY_TAG,
+    ABSTRACT_ONLY_TAG, ABSTRACT_ONLY_NOTICE, ABSTRACT_FALLBACK_NOTICE,
+    FULL_TEXT_SOURCE_KINDS, GPT_SUMMARY_TAG, METADATA_ONLY_NOTICE, METADATA_ONLY_TAG,
     build_apa_citation,
     build_body_paragraph,
     build_chinese_title,
@@ -220,7 +218,7 @@ def generate_article_summary_results(
                 finish_summary(row, "reused", old, engine=analysis_engine, reason=type(exc).__name__)
             elif skipped_summary_results is not None:
                 if isinstance(exc, IncompleteAnalysis):
-                    reason = "科学事实冲突，需人工复核。" if conflict else "全文分块分析未完成，可重试尚未完成的分块。"
+                    reason = incomplete_reason(exc, effective_row)
                 else:
                     reason = (f"单篇分析超时（{exc.timeout_seconds} 秒），可重试该篇。"
                               if isinstance(exc, AnalysisProviderTimeout) else exc.ui_message())
@@ -265,7 +263,9 @@ def _generate_summary_result_for_row(
             raise IncompleteAnalysis("未取得可用全文，已保留原全文笔记。")
     if analysis_engine is not None:
         effective_row = {**dict(effective_row), "disable_special_overrides": True}
-    analysis = resolve_article_analysis(effective_row, analysis_engine, index, raise_on_error=require_analysis)
+    effective_row, source_material, analysis = analyze_source(
+        row, effective_row, source_material, analysis_engine, previous,
+        lambda source: resolve_article_analysis(source, analysis_engine, index, raise_on_error=require_analysis))
     if analysis and getattr(analysis, "coverage", None) and isinstance(analysis_engine, AnalysisEngine):
         from .task_model import route_key
         analysis.coverage.update(note_contract=analysis_engine._article_cache_key(row), model_route=route_key(analysis_engine))
@@ -426,9 +426,9 @@ def _render_summary_result(
 
 
 def annotate_abstract_only_supplement(supplement: str) -> str:
-    notice = "当前总结仅基于摘要和元数据生成，未获得全文，结论需按摘要级别理解。"
+    notice = ABSTRACT_ONLY_NOTICE
     clean_supplement = sanitize_generation_text(supplement)
-    if notice in clean_supplement or not clean_supplement:
+    if notice in clean_supplement or ABSTRACT_FALLBACK_NOTICE in clean_supplement or not clean_supplement:
         return clean_supplement or notice
     return f"{notice} {clean_supplement}"
 

@@ -37,6 +37,7 @@ def render_obsidian_markdown(text: str) -> str:
 def _normalize_obsidian_markdown(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = _strip_frontmatter(text)
+    text = re.sub(r"(?m)^<!-- sciencemonitor-(?:identity|analysis|summary):[^\n]* -->$", "", text)
     text = _WIKILINK_PATTERN.sub(_replace_wikilink, text)
     return text
 

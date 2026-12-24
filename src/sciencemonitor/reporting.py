@@ -16,10 +16,11 @@ from .llm import AnalysisEngine, AnalysisQuotaExceeded, ReportAnalysis
 from .models import ArticleSummaryResult, SkippedArticleSummary
 from .report_evidence import (MAX_BRIEF_CHARS, paper_identity, render_claim_lines, render_legacy_text,
                               conclusion_key, report_summary_link, section_budget, section_text, select_claims)
-from .report_review_notes import material_type, pending_section, result_counts
+from .report_review_notes import material_label, material_type, pending_section, result_counts
 from .weekly_diagnostics import add_update_diagnostics, browser_lines
 from .report_quality import usable_conclusion, unique_summaries, generic_conclusion
 from .report_references import explicit_references
+from .scientific_brief import read_fields
 from .summary_coverage import partition_summaries, pending_review  # Compatibility re-export
 from .reporting_support import (ReportThemeBucket, REPORT_TOPIC_LIMIT, collect_report_theme_buckets,
                                 display_report_journal_name, display_report_theme, normalize_report_journal_name,
@@ -111,7 +112,9 @@ def build_report(
     theme_buckets = collect_report_theme_buckets(summaries, min_count=1)
     topic_buckets = topic_recommendation_buckets(summaries)
     highlight_summaries = select_highlights(summaries, preferences=preferences, limit=3)
-    seen_conclusions = set()
+    # Reserve full five-part briefs for the journal index. Other sections may
+    # still cite the independently checked one-sentence finding or the note.
+    seen_conclusions = {conclusion_key(paper_identity(s)[0], s.body) for s in summaries if read_fields(s.body)}
     all_source_names = [journal for journal, _ in journal_counts]
     staged = changes if changes is not None else {}
     tag_wordcloud_block = build_tag_wordcloud_block(report_date, window_days, notes, project, staged)
@@ -605,6 +608,9 @@ def build_report_recommendation_reason(summary: ArticleSummaryResult) -> str:
     reason = normalize_report_phrase(str(summary.recommendation or "")).strip()
     if generic_conclusion(reason) or not render_legacy_text(reason, [summary]):
         reason = ""
+    fields = read_fields(summary.body)
+    if reason and reason in (fields.get("结果"), fields.get("结论")):
+        return reason
     if len(reason) >= 24 and not any(re.search(pattern, reason, re.I) for pattern in LOW_QUALITY_PREFERENCE_PATTERNS):
         return reason.rstrip("。；;，, ") + "。"
     evidence = normalize_report_phrase(usable_conclusion(summary)).strip()
@@ -705,11 +711,17 @@ def format_journal_section(
         f"### {source_name}",
         f"- 纳入综合的文章数：{len(summaries)}" if scoped else f"- 窗口内文章数：{len(summaries)}",
         f"- 重点方向：{'、'.join(focus_directions) if focus_directions else '暂无明显聚焦方向'}",
-        "- 相关文章：",
     ]
-    # The journal roundup is the complete per-paper index. Keep each paper's
-    # own brief even when the same conclusion already appeared above.
-    lines.extend(f"  - {_brief_paper(summary, None, show_missing=True)}" for summary in summaries)
+    entries = [(s, read_fields(s.body)) for s in summaries]
+    has_briefs = any(fields for _, fields in entries)
+    lines.append("#### 逐篇速览" if has_briefs else "- 相关文章：")
+    for note, fields in entries:
+        if not fields:
+            prefix = "- " if has_briefs else "  - "
+            lines.append(prefix + _brief_paper(note, None, show_missing=True))
+            continue
+        lines.append(f"- {linked_paper_title(note)} · {material_label(note)}")
+        lines.extend(f"    - **{label}** {value}" for label, value in fields.items())
     return lines
 
 
@@ -728,7 +740,7 @@ def _brief_paper(summary, seen, *, show_missing=False):
 
 def _compact_brief_conclusion(summary, conclusion: str) -> str:
     text = re.sub(r"\s+", " ", str(conclusion or "")).strip()
-    if not text:
+    if not text or read_fields(text):
         return ""
     if len(text) > MAX_BRIEF_CHARS or "\n" in str(conclusion or ""):
         one_sentence = re.sub(r"\s+", " ", str(summary.one_sentence or "")).strip()

@@ -94,6 +94,10 @@ def evidence_catalog(summaries):
         fragments = {}
         for field in ('one_sentence', 'body'):
             text = str(getattr(summary, field, '') or '').strip()
+            if field == "body" and text.startswith("「科学问题」"):
+                from .scientific_brief import read_fields
+                if read_fields(text):
+                    continue  # The result already has its own complete, evidence-bound field.
             # A complete field is the smallest trusted semantic unit. Sentence/line
             # splitting can detach conditions, negations, decimals and PDF wraps.
             if text:

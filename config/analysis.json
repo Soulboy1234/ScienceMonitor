@@ -2,6 +2,7 @@
   "provider": "ollama_api",
   "local_ollama_only": true,
   "article_summaries": {
+    "grounded_brief": true,
     "reasoning_effort": "medium"
   },
   "report": {

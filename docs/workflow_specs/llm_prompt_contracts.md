@@ -17,7 +17,8 @@
 
 ## 当前 source of truth
 
-- 单篇总结 prompt：`src/sciencemonitor/llm.py::_build_article_prompt`
+- 本机五项简报的提示和结构由 `scientific_brief.py` 与 `config/templates/scientific_brief*.md` 共同定义。
+- 常规单篇总结 prompt：`src/sciencemonitor/llm.py::_build_article_prompt`
 - 周报 prompt：`src/sciencemonitor/llm.py::_build_report_prompt`
 - 深度解读 prompt：`src/sciencemonitor/llm.py::_build_deep_read_prompt`
 - 单篇总结 schema：`src/sciencemonitor/llm.py::_article_schema`
@@ -25,6 +26,10 @@
 - 深度解读 schema：`src/sciencemonitor/llm.py::_deep_read_schema`
 
 ## 单篇总结
+
+开启本机五项简报时，`brief_extract` 从带原句编号的材料中提取中文题名、标签以及五个独立短句。每项最多引用两段。量值、日期、方向和引证范围检查通过后，`brief_check` 单独判断每句话能否由所列原句支持。缺项交给 `brief_repair` 改写。仍缺失时，`brief_lookup` 依据字段重新检索原始材料并选择单条证据。新句都要重新检查。数据项不能只写模拟软件。遇到明确的采样差异或可能猜译的台站名时，相关数据项须重新取证。程序保存原文位置、原句和终稿校验信息。缺少依据的栏目不提供事实性陈述。偏好只用于后续周报选材。
+
+### 常规单篇流程
 
 引证和主张核查独立于逐项写作。候选主张按每组最多 7 项分批，反向核验时原句和修订句同组，编号回指原文偏移。推荐改写后只核验受影响的终稿，原审计保留在 `relation_audit.previous_scope`。本机周报输出使用实际栏目约束的 schema，无主题候选时返回空主题列表。每个栏目只可选取该栏目成员的完整片段。
 

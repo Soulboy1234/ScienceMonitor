@@ -204,6 +204,12 @@ def isolated_project(tmp_path,monkeypatch):
     project=tmp_path/'project';project.mkdir()
     origin=Path(__file__).resolve().parents[1]
     shutil.copytree(origin/'config',project/'config',ignore=shutil.ignore_patterns('local.paths.json'))
+    # The fixture below returns the original one-pass article_analysis payload.
+    import json
+    config = project / "config/analysis.json"
+    settings = json.loads(config.read_text())
+    settings["article_summaries"]["grounded_brief"] = False
+    config.write_text(json.dumps(settings))
     for name,folder in [('OUTPUT','out'),('STATE','state'),('DATA','data'),('LOG','log')]:
         monkeypatch.setenv('SCIENCEMONITOR_'+name+'_ROOT',str(project/folder))
     assert [f(project) for f in (output_root,state_root,data_root,logs_root)]==[project/n for n in ('out','state','data','log')]

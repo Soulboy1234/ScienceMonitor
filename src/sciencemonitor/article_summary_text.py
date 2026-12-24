@@ -37,6 +37,7 @@ GENERIC_SENTENCE_FRAGMENTS = (
 )
 ABSTRACT_ONLY_TAG = "信息来源/仅摘要"
 ABSTRACT_ONLY_NOTICE = "当前总结仅基于摘要和元数据生成，未获得全文，结论需按摘要级别理解。"
+ABSTRACT_FALLBACK_NOTICE = "已取得全文，但全文分析未完成。当前总结仅基于摘要和元数据生成。"
 ABSTRACT_ONLY_RE = re.compile(r"仅基于摘要|仅基于论文题目页|仅基于题目页|仅基于元数据|未获取到可靠的全文|未获得全文")
 METADATA_ONLY_TAG = "信息来源/仅元数据"
 METADATA_ONLY_NOTICE = "当前总结仅基于元数据生成，未获得有效摘要或全文，结论仅作待核验记录。"
@@ -450,8 +451,10 @@ def normalize_summary_supplement(row: Row, supplement: str) -> str:
         if METADATA_ONLY_NOTICE in clean_supplement:
             return clean_supplement
         return f"{METADATA_ONLY_NOTICE} {clean_supplement}".strip() if clean_supplement else METADATA_ONLY_NOTICE
+    if row_value(row, "summary_full_text_incomplete") and ABSTRACT_FALLBACK_NOTICE not in clean_supplement:
+        return f"{ABSTRACT_FALLBACK_NOTICE} {clean_supplement}".strip()
     if supplement_claims_abstract_only(clean_supplement):
-        if ABSTRACT_ONLY_NOTICE in clean_supplement:
+        if ABSTRACT_ONLY_NOTICE in clean_supplement or ABSTRACT_FALLBACK_NOTICE in clean_supplement:
             return clean_supplement
         return f"{ABSTRACT_ONLY_NOTICE} {clean_supplement}".strip()
     source_kind = str(row_value(row, "summary_source_kind", "") or "").strip().lower()

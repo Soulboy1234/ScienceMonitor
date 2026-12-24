@@ -1,5 +1,9 @@
 # Daily Report Template Guide
 
+## 逐篇速览
+
+期刊汇总按论文显示中文链接和材料类型，再逐行列出科学问题、数据、方法、结果和结论。其他栏目可引用完整的结果句。待复核清单用可读的原因说明哪些内容缺少依据，内部主张编号仅保存在分析记录中。旧稿仍按原有结构读取。
+
 ## 目的
 
 `config/templates/daily_report_template.md` 现在是周报最终 Markdown 展示层的 source of truth。

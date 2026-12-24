@@ -446,6 +446,8 @@ def test_r6_daily_nested_plan_has_one_synthesis_and_no_false_work(tmp_path, monk
                     for paper in super().fetch_recent_works(*args, **kwargs)]
 
     monitor = ScienceMonitor(tmp_path, crossref_client=Client())
+    # This regression exercises the older claim audit and personalised recommendation stages.
+    monitor.analysis_engine.config["article_summaries"]["grounded_brief"] = False
     monitor.analysis_engine.provider = "ollama_api"
     monkeypatch.setattr("sciencemonitor.weekly_chrome.WeeklyChrome.upgrade", lambda self,row,material,*a,**k: material)
     reason = "卫星观测为核对太阳风驱动后的热层密度响应提供了依据。"

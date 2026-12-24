@@ -103,7 +103,7 @@ def article_fields_hash(payload):
     return content_hash(json.dumps([payload.get(k) for k in fields], sort_keys=True, ensure_ascii=False))
 
 
-def reviewed_article(record):
+def reviewed_article(record, *, brief_source=None):
     from .analysis_capacity import VERSION, reusable_analysis
     from .science_review import REVIEW_VERSION
     if not isinstance(record, dict) or record.get("version") != VERSION or record.get("analysis_kind") != "article":
@@ -111,8 +111,9 @@ def reviewed_article(record):
     review = record.get("science_review")
     if not isinstance(review, dict) or review.get("version") != REVIEW_VERSION or review.get("status") != "quotes_located":
         return False
+    brief = "brief" in review
     size, spans = record.get("source_characters"), review.get("locations")
-    if not (type(size) is int and size > 0 and record.get("source_hash") and isinstance(spans, list) and 1 <= len(spans) <= 6):
+    if not (type(size) is int and size > 0 and record.get("source_hash") and isinstance(spans, list) and 1 <= len(spans) <= (10 if brief else 6)):
         return False
     if not record.get("reviewed_hash") or not reusable_analysis(dict(coverage=record)):
         return False
@@ -139,11 +140,15 @@ def reviewed_article(record):
         return False
     if any(type(review.get(k)) is not int for k in ("selected_claims", "checked_claims", "unselected_claims")):
         return False
+    if brief or brief_source is not None:
+        from .scientific_brief import valid_brief
+        if not brief or record.get("provider") != "ollama_api" or not valid_brief(record, brief_source):
+            return False
     count = review["selected_claims"]
     return (review.get("issues") == [] and not review.get("fact_gaps") and review.get("unselected_claims") == 0
             and count >= 0 and count == review["checked_claims"]
             and record.get("provider") in ("ollama_api", "openai_api", "openrouter_api")
-            and (record["provider"] != "ollama_api" or review.get("relation_status") == "matched")
+            and (brief or record["provider"] != "ollama_api" or review.get("relation_status") == "matched")
             and record.get("strategy") in ("direct", "chunked") and record.get("analysis_coverage") == "complete"
             and record.get("covered_characters") == size)
 
@@ -163,9 +168,13 @@ def note_needs_reanalysis(path, root, *, doi="", title="", row=None, engine=None
         if marker.get("note_contract") and row is not None and marker["note_contract"] != engine._article_cache_key(row):
             return True
     if status != "quotes_located" and not marker.get("analysis_manifest"):
-        return False
+        from .scientific_brief import enabled
+        from .output_guard import MANUAL
+        return bool(enabled(engine) and MANUAL.search(text) and "- 「补充信息」" in text)
     record = manifest_for(root, marker.get("analysis_manifest"), doi, dict(row).get("fingerprint") if row is not None else "")
     if marker.get("analysis_coverage") != "complete" or not reviewed_article(record):
+        return True
+    if engine is not None and record["science_review"].get("repair_error"):
         return True
     fields = read_summary_fields(text, extract_summary_body(text))
     if record.get("model_route") != marker.get("model_route") or fields.get("body_hash") != record["reviewed_hash"]:

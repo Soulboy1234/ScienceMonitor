@@ -226,4 +226,4 @@ analysis_capacity 在容量允许时直接使用全部可用正文，超预算�
 
 ## 本机全文总结
 
-`local_ollama.py` 和 `task_model.py` 检查模型来源和身份。`article_results.py` 为符合条件的全文选择 V10 写作与复核流程。`result_numbers.py` 和 `result_evidence.py` 处理量值与证据定位。写入时由 `output_guard.py` 检查快照。覆盖、证据支持及人工批准分别记录。
+`local_ollama.py` 和 `task_model.py` 检查模型来源和身份。当 `article_summaries.grounded_brief` 和本机限制同时开启时，`scientific_brief.py` 通过 `analysis_capacity.py` 处理摘要或完整可用正文。程序保留原句坐标，分项检查量值和来源，再用单独的模型请求核对含义。未通过的句子重新提取和复核。部分字段仍缺失时只保存有证据的表述。单独的研究偏好匹配由周报执行。未开启简报时，`article_results.py` 为符合条件的全文选择 V10 写作与复核流程。`result_numbers.py` 和 `result_evidence.py` 处理量值与证据定位。写入时由 `output_guard.py` 检查快照。覆盖、证据支持及人工批准分别记录。

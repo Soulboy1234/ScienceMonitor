@@ -285,7 +285,7 @@ def complete_manifest(engine, manifest, success=True):
     if run:
         safe = dict(manifest)
         if 'science_review' in safe:
-            safe['science_review'] = {k:v for k,v in safe['science_review'].items() if k != 'locations'}
+            safe['science_review'] = {k:v for k,v in safe['science_review'].items() if k not in ('locations', 'fields')}
         run.emit(operation='analysis_coverage',status='completed' if success else 'failed',analysis_manifest=safe)
     return manifest
 

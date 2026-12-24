@@ -237,6 +237,9 @@ def review_evidence(payload, source, coverage, *, deep=False, alignment=None):
         coverage["science_review"]["relation_status"] = "needs_review" if problem else "matched"
     if issues:
         key = "needs_manual_review" if deep else "supplement"
+        if not deep:
+            from .report_review_notes import issue_labels
+            issues = issue_labels(issues)[:2] or ["部分结论缺少原文支持"]
         payload[key] = (str(payload.get(key) or "") + "\n需人工复核：" + "。".join(issues) + "。").strip()
 
 

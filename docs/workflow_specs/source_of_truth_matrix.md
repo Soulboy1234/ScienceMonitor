@@ -41,12 +41,12 @@
 | Wiley TDM 凭据 | `wiley_tdm.py` | `scripts/configure_wiley_tdm.command`、`README.md` | 显式环境变量优先，空值禁用。未设置时仅 macOS 查询钥匙串。面板只显示配置状态，令牌不进入仓库配置与报告。 |
 | 周报任务控制 | `weekly_controls.py`、`config_ui_report_jobs.py`、`run_events.py` | `config_ui.py`、`config_ui_runtime.py`、`render_weekly_report_view.html`、`config_ui.js` | 按运行号控制，保持互斥。写入周报前确定是否停止。 |
 | 周报手动全文 | `weekly_pdf_actions.py`、`weekly_pdf_inbox.py`、`weekly_downloads.py` | `weekly_chrome.py`、`source_quality.py`、`article_source_cache.py`、`render_weekly_pdf_actions.html` | 文件名仅初筛，正文与身份校验成功才缓存。明确提交后重建，保留综合准入要求。 |
-| 终稿复核与综合准入 | `claim_review.py`、`science_review.py`、`summary_coverage.py` | `llm.py`、`article_results.py`、`analysis_capacity.py` | 单篇候选逐批复核，受影响的终稿重新举证。清单、模型、引文、终稿和覆盖共同决定自动准入。 |
+| 原流程终稿复核与综合准入 | `claim_review.py`、`science_review.py`、`summary_coverage.py` | `llm.py`、`article_results.py`、`analysis_capacity.py` | 单篇候选逐批复核，受影响的终稿重新举证。清单、模型、引文、终稿和覆盖共同决定自动准入。 |
 | 周报栏目证据及重选 | `report_evidence.py`、`report_batches.py`、`reporting_support.py` | `llm.py`、`llm_api_support.py`、`llm_contracts.py` | 严格限定片段、成员及栏目。批次、成员和引文中的回退均影响缓存复用。 |
 | 周报笔记分组与诊断 | `summary_coverage.py`、`report_review_notes.py`、`weekly_diagnostics.py`、`run_events.py` | `config_ui_result_cards.py`、`ui_assets/config_ui.js` | 待复核保留链接、理由和词云资格。分析结论仅使用可用组。来源请求次数、受影响的论文数、下载和实际分析分别统计。 |
 | 周报最终 Markdown 展示结构 | `config/templates/daily_report_template.md` + `src/sciencemonitor/reporting.py` 的模板渲染器 | `docs/workflow_specs/daily_report_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 模板控制“周报信息 / 今日概览 / 文章推荐 / 主题推荐 / 各期刊主题汇总 / 其他”的正式结构；代码负责统计、主题聚类和块级内容生成 |
 | 深度解读最终 Markdown 展示结构 | `config/templates/deep_reading_report_template.md` + `src/sciencemonitor/deep_reads.py` 的模板渲染器 | `docs/workflow_specs/deep_reading_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 模板现在控制正式区块顺序和展示版式；代码继续负责 schema、字段归一化和输出校验 |
-| LLM 单篇总结提示词 | `llm_contracts.py::build_article_prompt` + `config/templates/article_prompt_requirements.md` | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/article_summary_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 单篇总结 prompt 当前并不直接读取运行时模板 |
+| 常规 LLM 单篇总结提示词 | `llm_contracts.py::build_article_prompt` + `config/templates/article_prompt_requirements.md` | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/article_summary_template_guide.md`、`docs/workflow_specs/literature_note_style_guide.md` | 单篇总结 prompt 当前并不直接读取运行时模板 |
 | LLM 周报提示词 | `llm_contracts.py` + `report_evidence.py` + `reporting_support.py` + `config/templates/report_prompt_requirements.md` | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/daily_report_template_guide.md`、`config/research_preferences.json` | 展示结构由模板控制，但提示词和研究偏好仍由代码与运行上下文主导 |
 | 周报 Markdown 合法性检查 | `src/sciencemonitor/reporting_template.py` + `src/sciencemonitor/reporting.py` | `config/templates/daily_report_template.md`、`docs/workflow_specs/report_review_rules.md` | 必需标题、表格结构、固定说明和未替换占位符由 review loop 与代码共同校验 |
 | LLM 深度解读提示词与字段 schema | `llm_contracts.py` + `config/templates/build_*prompt*.md` + `deep_read_prompt_requirements.md`；schema 仍由 Python 生成 | `docs/workflow_specs/llm_prompt_contracts.md`、`docs/workflow_specs/deep_reading_template_guide.md`、`config/research_preferences.json` | 这是当前深度解读最核心的控制面之一 |
@@ -272,11 +272,15 @@
 
 2026-11-20 周报运行修订：`html_extract.py` 管理网页主体抽取、结构和正文质量；`article_source_cache.py` 按抽取版本复验 HTML 来源，PDF 缓存沿用原契约。`report_batches.py` 对容量分组各选择一次证据并按成员复用；`report_evidence.py` 执行栏目预算并保留完整证据；`reporting.py` 负责栏目职责、跨栏回指与完整期刊索引。运行反馈分别记录材料来源、分析覆盖、论文结果和周报证据回退。
 
-## v3.0.0 本机单篇全文
+## v3.0.0 本机单篇总结
 
 | 对象 | 权威入口 | 边界 |
 |---|---|---|
-| 本机流程与缓存 | `src/sciencemonitor/article_results.py`、`llm.py` | V10 选择、导语与写作顺序、完整性、缓存签名、终稿及证据坐标 |
+| 五项简报配置 | `PROJECT_CONFIG.md` 的 `config/analysis.json` 同步段、`llm.py` | 在 `local_ollama_only` 和 `article_summaries.grounded_brief` 均为真时使用本机简报 |
+| 五项简报取证与复用 | `scientific_brief.py`、`analysis_capacity.py`、`summary_coverage.py` | 程序按原句坐标取证，逐项核查，保留有依据的结果。来源、模型、成稿及证据记录须一致 |
+| 五项简报提示 | `config/templates/scientific_brief.md`、`scientific_brief_check.md`、`scientific_brief_lookup.md` | 写作、判读、缺项检索。结构、校验和重试由 Python 控制 |
+| 失败回退与展示 | `summary_sources.py`、`article_summaries.py`、`article_summary_markdown.py`、`reporting.py`、`report_evidence.py` | 新笔记可在全文处理未完成时单独分析原始摘要。正文五项同段保存，周报按项分行，综合只选独立的完整结果 |
+| 原本机流程与缓存 | `src/sciencemonitor/article_results.py`、`llm.py` | V10 选择、导语与写作顺序、完整性、缓存签名、终稿及证据坐标 |
 | 数字与取证 | `result_numbers.py`、`result_evidence.py`、`fact_inventory.py` | 量值、单位、原句位置、条件和定向改写的保留条件 |
 | 单篇提示 | `config/templates/article_result_lead.md`、`numeric_draft.md`、`numeric_rewrite.md`、`evidence_check.md` | 静态说明与判定类别。`article_results.py` 组织动态字段，`llm_api_support.py` 负责结构化请求 |
 | 本机分析限制 | `PROJECT_CONFIG.md` 的 `config/analysis.json` 同步块、`local_ollama.py`、`ollama_runtime.py` | `local_ollama_only` 开启后，保存配置和运行分析均检查 provider 及回环地址，发出内容前核验已安装模型 |

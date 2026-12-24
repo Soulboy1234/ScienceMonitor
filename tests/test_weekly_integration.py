@@ -3,6 +3,8 @@ from datetime import date
 from pathlib import Path
 import shutil
 import json
+
+import pytest
 from unittest.mock import patch
 
 from sciencemonitor.article_fetch import SummarySourceMaterial
@@ -16,11 +18,16 @@ from sciencemonitor.article_summary_markdown import extract_summary_body
 ROOT=Path(__file__).resolve().parents[1]
 
 
-def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_path, monkeypatch):
+@pytest.mark.parametrize("brief", [False, True])
+def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_path, monkeypatch, brief):
     monkeypatch.setattr("sciencemonitor.task_model.installed_digest", lambda *args: "offline")
     monkeypatch.setenv('SCIENCEMONITOR_STATE_ROOT',str(tmp_path/'state'))
     monkeypatch.setenv('SCIENCEMONITOR_OUTPUT_ROOT',str(tmp_path/'out'))
     shutil.copytree(ROOT/'config',tmp_path/'config',ignore=shutil.ignore_patterns('local.paths.json'))
+    cfg = tmp_path / 'config/analysis.json'
+    settings = json.loads(cfg.read_text())
+    settings['article_summaries']['grounded_brief'] = brief
+    cfg.write_text(json.dumps(settings))
     monitor=ScienceMonitor(tmp_path)
     day=date(2026,11,16)
     monitor.storage.upsert_papers([Paper('warm','jgr_space_physics','JGR: Space Physics','JGR: Space Physics',
@@ -29,6 +36,16 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
                  body='利用卫星观测比较磁暴前后热层密度，发现密度增加30%。',supplement='当前总结仅基于摘要和元数据生成。',
                  recommendation='卫星观测提供了磁暴期间热层密度变化的具体约束。',one_sentence='磁暴期间卫星观测的热层密度增加30%。')
     def model(prompt,schema,name,**kwargs):
+        if schema['name'] == 'brief_extract':
+            return dict(chinese_title=payload["chinese_title"], tags=payload["tags"],
+                        科学问题=dict(refs=[1], text="热层密度如何变化"),
+                        数据=dict(refs=[1], text="热层密度观测值"),
+                        方法=dict(refs=[], text=""), 结果=dict(refs=[1], text="热层密度增加30%"),
+                        结论=dict(refs=[], text=""))
+        if schema['name'] == 'brief_check':
+            return dict.fromkeys(schema['schema']['properties'], True)
+        if schema['name'] in ('brief_repair', 'brief_lookup'):
+            return {k: dict(refs=[], text="") for k in schema['schema']['properties']}
         if schema['name']=='claim_audit':
             evidence, claims = prompt.split("\n原文\n")[-1].split("\n逐项核查\n")
             return {key:dict(role='其他',span=text,quote=payload['evidence_quotes'][0],refs=[next(iter(json.loads(evidence)))],
@@ -46,11 +63,17 @@ def test_hot_report_reuses_persisted_analysis_and_backlinks_keep_metadata(tmp_pa
             _,cold=monitor.generate_windowed_report(day,upgrade_abstract_summaries=False)
             cold_count=calls.call_count
             stages = [c.args[1]['name'] for c in calls.call_args_list]
-            assert {'claim_audit','relation_alignment','relation_reading','report_analysis'} <= set(stages)
+            expected = ({"brief_extract", "brief_check", "brief_repair"} if brief
+                        else {"claim_audit", "relation_alignment", "relation_reading"})
+            assert expected | {"report_analysis"} <= set(stages)
+            assert cold["summarized_count"] == 1 and cold["review_pending_count"] == 0
             note=next((tmp_path/'out/auto/article_summaries').glob('*.md'))
             text=note.read_text()
             assert '记录时间戳:' in text and 'sciencemonitor-analysis:' in text and 'sciencemonitor-summary:' in text
-            assert read_summary_fields(text,extract_summary_body(text))['one_sentence']==payload['one_sentence']
+            expected_sentence = "热层密度增加30%。" if brief else payload["one_sentence"]
+            assert read_summary_fields(text, extract_summary_body(text))["one_sentence"] == expected_sentence
+            if brief:
+                assert "「结果」热层密度增加30%。" in text and "需人工" not in text
             assert read_coverage_marker(text)['analysis_coverage']=='complete'
             _,hot=monitor.generate_windowed_report(day,upgrade_abstract_summaries=False)
             assert calls.call_count==cold_count and resolver.call_count==1

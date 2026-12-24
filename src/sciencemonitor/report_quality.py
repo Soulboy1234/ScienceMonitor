@@ -14,7 +14,10 @@ def generic_conclusion(text):
 
 def usable_conclusion(summary):
     from .report_references import explicit_references
+    from .scientific_brief import read_fields
     sentence=str(summary.one_sentence or '').strip()
+    if sentence and sentence == read_fields(summary.body).get("结果") and not any(explicit_references(sentence)):
+        return sentence
     if len(sentence)>=12 and not generic_conclusion(sentence) and not any(explicit_references(sentence)) and RESULT_VERBS.search(sentence):
         return sentence
     sentence=str(summary.body or '').strip()

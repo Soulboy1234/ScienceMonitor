@@ -233,6 +233,10 @@ def extract_summary_body(text: str) -> str:
         stripped = follow.strip()
         if not stripped:
             continue
+        if stripped.startswith("- 「科学问题」"):
+            from .scientific_brief import read_fields
+            if read_fields(stripped[2:]):
+                return stripped[2:]
         if stripped.startswith("- 「"):
             break
         if stripped.startswith("- "):

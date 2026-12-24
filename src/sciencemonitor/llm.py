@@ -46,7 +46,7 @@ from .analysis_capacity import (
     prepare_source, reusable_analysis, selection_signature,
 )
 from .claim_review import RULES as SCOPE_RULES, GUIDE, audit_claims
-from . import article_results, fact_inventory
+from . import article_results, fact_inventory, scientific_brief
 from .science_review import (ALIGNMENT_RULES, REVIEW_VERSION, clarify_duration, clarify_relation, clarify_method,
                              review_evidence, revision_prompt, scientific_conflicts, synthesis_context, synthesis_issues)
 from .utils import clean_abstract_text, clean_title_text
@@ -291,6 +291,9 @@ class AnalysisEngine:
 
         source = str(dict(row).get("summary_full_text") or row["abstract"] or "")
         cache_key = self._article_cache_key(row)
+        if scientific_brief.enabled(self):
+            return scientific_brief.analyze(self, row, source, cache_key)
+
         def check_article(data):
             conflicts = scientific_conflicts(row["title"], source, data)
             return conflicts + (synthesis_issues(source, data) if dict(row).get("summary_full_text") else [])
@@ -1560,6 +1563,9 @@ class AnalysisEngine:
         fields = dict.fromkeys(("title", "source_name", "published_date", "authors", "topic_labels", "abstract", "url"), "")
         fields.update(dict(row))
         identity = fields.get("doi") or fields.get("fingerprint")
+        if scientific_brief.enabled(self):
+            return self._task_key("article_summaries", identity, fields["title"], fields.get("summary_source_kind"),
+                                  fields.get("summary_full_text") or fields["abstract"], scientific_brief.SIGNATURE)[:24]
         prompt = self._build_manual_article_prompt(fields) if self.provider == "chatgpt_web_manual" else self._build_article_prompt(fields)
         if article_results.enabled(self, fields.get("summary_full_text")):
             prompt += article_results.SIGNATURE

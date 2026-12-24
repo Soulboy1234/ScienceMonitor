@@ -92,6 +92,7 @@
   "provider": "ollama_api",
   "local_ollama_only": true,
   "article_summaries": {
+    "grounded_brief": true,
     "reasoning_effort": "medium"
   },
   "report": {
@@ -141,6 +142,7 @@
 
 说明：
 - `provider` 指定自动分析后端。启用 `local_ollama_only` 时固定为 `ollama_api`，只接受本机回环地址。未启用此限制的环境仍兼容其他后端及人工中转。
+- `article_summaries.grounded_brief` 在仅限本机 Ollama 时启用五项简报。关闭后沿用原单篇分析流程。
 - `article_summaries.reasoning_effort`：单篇总结使用 codex_local 时的推理强度
 - `report.reasoning_effort`：周报使用 codex_local 时的推理强度
 - `deep_reads.reasoning_effort`：深度解读使用 codex_local 时的推理强度

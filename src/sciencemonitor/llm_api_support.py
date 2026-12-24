@@ -167,7 +167,8 @@ def run_ollama_structured(
         ],
         "options": _ollama_options(settings),
     }
-    if schema.get("name") in {"result_draft", "result_audit", "result_rewrite", "result_confirm"}:
+    if schema.get("name") in {"result_draft", "result_audit", "result_rewrite", "result_confirm",
+                               "brief_extract", "brief_check", "brief_repair", "brief_lookup"}:
         # Preserve the evaluated prompt verbatim. The JSON grammar travels separately.
         payload["messages"] = [{"role": "user", "content": prompt}]
         payload["format"] = schema["schema"]
