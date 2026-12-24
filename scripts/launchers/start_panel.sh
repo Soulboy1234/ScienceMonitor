@@ -1,4 +1,5 @@
 #!/bin/bash
+set +x
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,7 +19,10 @@ BASE_PORT=8765
 MAX_PORT_OFFSET=9
 HEALTH_MARKER='ScienceMonitor config UI OK'
 
-mkdir -p "$SUPPORT_ROOT"
+(
+  umask 077
+  mkdir -p "$SUPPORT_ROOT" && [ ! -L "$LOG_PATH" ] && : >>"$LOG_PATH" && chmod 600 "$LOG_PATH"
+) || exit 1
 cd "$PROJECT_ROOT" || exit 0
 
 timestamp() {
@@ -130,7 +134,7 @@ show_failure() {
 
 show_manual_open() {
   local url="$1"
-  /usr/bin/osascript -e "display dialog \"控制面板已启动，请手动打开：$url\" buttons {\"好的\"} default button \"好的\" with icon note"
+  /usr/bin/osascript -e "display dialog \"控制面板已启动，请手动打开：$url\" buttons {\"好的\"} default button \"好的\" with icon note" >/dev/null 2>&1
 }
 
 log "start applet request"
@@ -158,13 +162,13 @@ if ! wait_until_ready "$PORT"; then
 fi
 
 URL="$(read_state_field url 2>/dev/null || echo "http://$HOST:$PORT/")"
-log "ui ready: $URL"
+log "ui ready on port $PORT"
 
 if ! open_url "$URL"; then
-  log "browser open failed: $URL"
+  log "browser open failed on port $PORT"
   show_manual_open "$URL"
 else
-  log "browser open requested: $URL"
+  log "browser open requested on port $PORT"
 fi
 
 exit 0

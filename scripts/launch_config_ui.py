@@ -25,10 +25,21 @@ ENTRYPOINT = PROJECT_ROOT / "science_monitor.py"
 HEALTH_MARKER = "ScienceMonitor config UI OK"
 
 
+def _private_log():
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    flags = os.O_CREAT | os.O_APPEND | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(LOG_PATH, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        return os.fdopen(fd, "a", encoding="utf-8")
+    except OSError:
+        os.close(fd)
+        raise
+
+
 def _log(message: str) -> None:
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-    with LOG_PATH.open("a", encoding="utf-8") as handle:
+    with _private_log() as handle:
         handle.write(f"[{timestamp}] {message}\n")
 
 
@@ -100,6 +111,7 @@ def _spawn_server(port: int) -> None:
     environment = dict(os.environ)
     environment["PYTHONPATH"] = str(PROJECT_ROOT / "src")
     environment["SCIENCEMONITOR_SKIP_REEXEC"] = "1"
+    environment["SCIENCEMONITOR_CONFIG_UI_STATE_PATH"] = str(STATE_PATH)
     environment["PATH"] = ":".join(
         [
             str(PROJECT_ROOT / ".venv" / "bin"),
@@ -119,16 +131,16 @@ def _spawn_server(port: int) -> None:
         str(port),
         "--no-browser",
     ]
-    log_handle = LOG_PATH.open("a", encoding="utf-8")
-    subprocess.Popen(
-        command,
-        cwd=str(PROJECT_ROOT),
-        env=environment,
-        stdin=subprocess.DEVNULL,
-        stdout=log_handle,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
+    with _private_log() as log_handle:
+        subprocess.Popen(
+            command,
+            cwd=str(PROJECT_ROOT),
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
 
 
 def _wait_until_ready(port: int, timeout_seconds: float = 15.0) -> bool:
@@ -157,11 +169,12 @@ def _request_shutdown(port: int) -> bool:
         _log(f"shutdown skipped on port {port}: missing token in state")
         return False
     try:
-        request = Request(f"http://{HOST}:{port}/shutdown-ui?token={token}", method="POST", data=b"")
+        request = Request(f"http://{HOST}:{port}/shutdown-ui", method="POST", data=b"")
+        request.add_unredirected_header("Authorization", "Bearer " + token)
         with urlopen(request, timeout=2.0) as response:
             response.read(2048)
     except Exception as exc:
-        _log(f"shutdown request failed on port {port}: {type(exc).__name__}: {exc}")
+        _log(f"shutdown request failed on port {port}: {type(exc).__name__}")
         return False
 
     deadline = time.time() + 10.0
@@ -181,7 +194,7 @@ def _find_running_pids() -> list[int]:
             text=True,
         )
     except Exception as exc:
-        _log(f"failed to inspect processes: {type(exc).__name__}: {exc}")
+        _log(f"failed to inspect processes: {type(exc).__name__}")
         return []
 
     matches: list[int] = []
@@ -208,7 +221,7 @@ def _terminate_pid(pid: int) -> bool:
     except ProcessLookupError:
         return True
     except Exception as exc:
-        _log(f"failed to terminate pid {pid}: {type(exc).__name__}: {exc}")
+        _log(f"failed to terminate pid {pid}: {type(exc).__name__}")
         return False
 
     deadline = time.time() + 5.0
@@ -223,7 +236,12 @@ def _terminate_pid(pid: int) -> bool:
     return False
 
 
-def _launch() -> int:
+def _print_address(port: int, *, manual: bool = True) -> None:
+    # Only an interactive caller opening the panel manually needs its credential.
+    print(_url_from_state(port) if manual and sys.stdout.isatty() else f"http://{HOST}:{port}/")
+
+
+def _launch(*, manual: bool = True) -> int:
     try:
         _log(f"launch request via {sys.executable}")
         port = _choose_port()
@@ -237,13 +255,12 @@ def _launch() -> int:
             _log(f"failed to start ui on port {port}")
             print("ERROR: config-ui did not become ready", file=sys.stderr)
             return 1
-        url = _url_from_state(port)
-        _log(f"ui ready: {url}")
-        print(url)
+        _log(f"ui ready on port {port}")
+        _print_address(port, manual=manual)
         return 0
     except Exception as exc:
-        _log(f"launcher exception: {type(exc).__name__}: {exc}")
-        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        _log(f"launcher exception: {type(exc).__name__}")
+        print(f"ERROR: {type(exc).__name__}", file=sys.stderr)
         return 1
 
 
@@ -252,7 +269,7 @@ def _status() -> int:
     if port is None:
         print("STOPPED")
         return 1
-    print(_url_from_state(port))
+    _print_address(port)
     return 0
 
 
@@ -293,7 +310,7 @@ def _stop() -> int:
 
 
 def _launch_open() -> int:
-    status = _launch()
+    status = _launch(manual=False)
     if status != 0:
         return status
     port = _find_running_port()
@@ -301,12 +318,11 @@ def _launch_open() -> int:
         _log("launch-open could not locate running port after launch")
         print("ERROR: running port missing after launch", file=sys.stderr)
         return 1
-    url = _url_from_state(port)
     try:
-        opened = webbrowser.open(url)
-        _log(f"launch-open browser_open={opened} url={url}")
+        opened = webbrowser.open(_url_from_state(port))
+        _log(f"launch-open browser_open={bool(opened)} on port {port}")
     except Exception as exc:
-        _log(f"launch-open browser error: {type(exc).__name__}: {exc}")
+        _log(f"launch-open browser error: {type(exc).__name__}")
     return 0
 
 
@@ -320,7 +336,7 @@ def main() -> int:
         return _status()
     if command == "stop":
         return _stop()
-    print(f"ERROR: unsupported command {command}", file=sys.stderr)
+    print("ERROR: unsupported command", file=sys.stderr)
     return 2
 
 

@@ -29,7 +29,9 @@ class LauncherProbeTest(unittest.TestCase):
         python_text = (ROOT / "scripts" / "launch_config_ui.py").read_text(encoding="utf-8")
         self.assertIn("read_state_field url", shell_text)
         self.assertIn("read_state_field token", stop_shell_text)
-        self.assertIn("shutdown-ui?token=", stop_shell_text)
+        self.assertIn("Authorization: Bearer", stop_shell_text)
+        self.assertIn("--header @-", stop_shell_text)
+        self.assertNotIn("shutdown-ui?token=", stop_shell_text)
         self.assertIn("_url_from_state", python_text)
         self.assertIn("_token_from_state", python_text)
 

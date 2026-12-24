@@ -1,4 +1,5 @@
 #!/bin/bash
+set +x
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,7 +18,10 @@ BASE_PORT=8765
 MAX_PORT_OFFSET=9
 HEALTH_MARKER="ScienceMonitor config UI OK"
 
-mkdir -p "$SUPPORT_ROOT"
+(
+  umask 077
+  mkdir -p "$SUPPORT_ROOT" && [ ! -L "$LOG_PATH" ] && : >>"$LOG_PATH" && chmod 600 "$LOG_PATH"
+) || exit 1
 cd "$PROJECT_ROOT" || exit 0
 
 timestamp() {
@@ -84,7 +88,8 @@ request_shutdown() {
   local token
   token="$(read_state_field token 2>/dev/null || true)"
   [ -n "$token" ] || return 1
-  /usr/bin/curl -fsS --max-time 2 -X POST "http://$HOST:$port/shutdown-ui?token=$token" >/dev/null 2>&1
+  printf 'Authorization: Bearer %s\n' "$token" |
+    /usr/bin/curl -fsS --max-time 2 -X POST --header @- "http://$HOST:$port/shutdown-ui" >/dev/null 2>&1
 }
 
 wait_until_stopped() {

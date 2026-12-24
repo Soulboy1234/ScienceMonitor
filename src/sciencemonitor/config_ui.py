@@ -4,6 +4,7 @@ import cgi
 import json
 import mimetypes
 import secrets
+import sys
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -53,14 +54,8 @@ from .config_ui_page import (
 )
 from .config_ui_page_sections import _render_token_usage
 from .config_ui_result_cards import render_latest_result_content, result_file_revision
-from .config_ui_runtime import (
-    clear_config_ui_runtime_state,
-    read_config_ui_runtime_state,
-    write_config_ui_runtime_state,
-)
-from .config_ui_support import (
-    collect_config_ui_state,
-)
+from .config_ui_runtime import clear_config_ui_runtime_state, read_config_ui_runtime_state, write_config_ui_runtime_state
+from .config_ui_support import collect_config_ui_state
 from .doctor import run_doctor
 from .llm import DEFAULT_ANALYSIS_CONFIG
 from .tag_governance import ensure_tag_governance_files, promote_selected_pending_tags
@@ -86,10 +81,15 @@ def serve_config_ui(
     base_url = f"http://{_url_host(host)}:{port}/"
     url = base_url + "?" + urlencode({"token": token})
     write_config_ui_runtime_state(project, host=host, port=port, url=url, token=token)
-    print(f"ScienceMonitor config UI is running at {url}")
-    print("Press Ctrl-C to stop.")
+    address = url if not open_browser and sys.stdout.isatty() else base_url
+    print(f"ScienceMonitor config UI is running at {address}\nPress Ctrl-C to stop.")
     if open_browser:
-        webbrowser.open(url)
+        try:
+            opened = webbrowser.open(url)
+        except Exception:
+            opened = False
+        if not opened:
+            print("Browser launch failed. Use --no-browser in a terminal for manual access.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
