@@ -22,7 +22,7 @@ from .source_quality import UnusableDocument, identity_matches, pdf_material, qu
 from .crossref import CrossrefClient
 from .html_extract import abstract_with_indices, extract_full_text_from_html, extract_page_metadata, extract_pdf_urls, extract_redirect_urls, html_text_has_web_code, is_scientific_html_text, is_subscription_preview
 from .http import HTTPClient
-from .utils import clean_abstract_text, clean_title_text
+from .utils import canonical_doi, clean_abstract_text, clean_title_text
 
 
 INVALID_PAGE_TITLES = {
@@ -70,25 +70,22 @@ class SummarySourceMaterial:
 
 
 def build_candidate_article_urls(doi: str = "", url: str = "", extra_urls: list[str] | None = None) -> list[str]:
-    values: list[str] = []
-    if extra_urls:
-        values.extend(extra_urls)
-    if url:
-        values.append(url.strip())
-    doi_url = build_doi_lookup_url(doi)
-    if doi_url:
-        values.append(doi_url)
-
-    return list(dict.fromkeys(filter(None, values)))
+    values = [*(extra_urls or []), url, build_doi_lookup_url(doi)]
+    return list(dict.fromkeys(_normalize_resolver(value.strip()) for value in values if value and value.strip()))
 
 
 def build_doi_lookup_url(doi: str) -> str:
-    clean = clean_abstract_text(doi).strip()
-    if not clean:
-        return ""
-    if clean.lower().startswith("10.1029/"):
+    clean = canonical_doi(clean_abstract_text(doi)).replace("%2f", "/")
+    if clean.startswith("10.1029/"):
         clean = clean.upper()
-    return f"https://doi.org/{clean}"
+    return f"https://doi.org/{clean}" if clean else ""
+
+
+def _normalize_resolver(url):
+    # Publisher paths, queries and signed URLs can be case-sensitive.
+    if re.fullmatch(r"https?://(?:dx\.)?doi\.org/10\.\d+(?:/|%2f)[^?#]+", url, re.I):
+        return build_doi_lookup_url(url)
+    return url
 
 
 def fetch_article_page_snapshot(http: HTTPClient, candidate_urls: list[str], *, doi="", title="") -> ArticlePageSnapshot:
@@ -98,6 +95,7 @@ def fetch_article_page_snapshot(http: HTTPClient, candidate_urls: list[str], *, 
     restricted_hosts = set()
     diagnostics: list[str] = []
     for candidate in pending:
+        candidate = _normalize_resolver(candidate)
         if len(seen) >= 8:
             break
         if candidate in seen or not _public_url(candidate):

@@ -1,4 +1,5 @@
 """Public-facing diagnostics. Never render request URLs, stack traces or cookies."""
+from collections import Counter
 import re
 
 
@@ -78,6 +79,8 @@ def browser_lines(results, notes, stats):
     lines = ["### 全文补取",
              f"共 {len(results)} 篇进入补取流程，含冷却跳过。匹配本地 PDF {local} 篇，下载返回文件 {counts['downloaded']} 篇，"
              f"通过全文校验 {counts['verified']} 篇，完成全文分析 {counts['complete']} 篇。", *incomplete]
+    waiting = Counter((info["host"], info["hint"]) for info in results.values() if info.get("hint"))
+    lines.extend(f"- {host} · {count} 篇 · {hint}" for (host, hint), count in waiting.items())
     if manual:
         lines.extend(["", f"#### 需要手动处理的全文（{len(manual)} 篇）", "保存 PDF 后，下次生成时勾选「尝试升级摘要总结」。", ""])
         for item in manual:

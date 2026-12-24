@@ -59,9 +59,15 @@ def article_url(row):
     return url.split("?")[0].split("#")[0] if allowed(url, source) else ""
 
 
-def within_quota(policy, host):
+def quota_until(policy, host, url=""):
+    from .source_backoff import url_key
     with policy.lock:
-        return all(until <= policy.clock() for (site, _), until in policy.cooldowns.items() if site == host)
+        host_until = max((until for (site, _), until in policy.cooldowns.items() if site == host), default=0)
+        return max(host_until, policy.url_denials.get(url_key(url), 0)) if url else host_until
+
+
+def within_quota(policy, host):
+    return quota_until(policy, host) <= policy.clock()
 
 
 def open_chrome(url):

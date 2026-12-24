@@ -5,6 +5,7 @@ from collections import Counter
 from contextvars import ContextVar
 from dataclasses import replace
 import time
+from math import ceil
 from urllib.parse import urlsplit
 
 from .article_source_cache import write_article_source_cache, save_json
@@ -13,7 +14,7 @@ from .wiley_tdm import WileyTDM, configured
 from .weekly_downloads import WeeklyDownloads
 from .full_text_acquisition import store_pdf, _attempt_path, _read_attempt
 from .http import DEFAULT_MAX_RESPONSE_BYTES
-from .publisher_browser import BrowserFailure, pdf_link, PUBLISHERS, allowed, article_url, within_quota
+from .publisher_browser import BrowserFailure, pdf_link, PUBLISHERS, allowed, article_url, quota_until
 from .run_events import active_run, operation
 from .source_quality import UnusableDocument, pdf_material
 
@@ -49,6 +50,15 @@ def current_browser():
     return _CURRENT.get()
 
 
+def _check_quota(policy, url, host=""):
+    host = host or urlsplit(url).hostname
+    until, now = quota_until(policy, host, url), policy.clock()
+    if until > now:
+        exc = BrowserFailure("skipped_cooldown")
+        exc.host, exc.retry_at, exc.retry_after = host, until, until - now
+        raise exc
+
+
 class WeeklyChrome:
     def __init__(self, root):
         self.root = root
@@ -74,8 +84,8 @@ class WeeklyChrome:
             if not helper or str(exc) != "no_pdf_link":
                 raise
             link = ""
-        if link and not within_quota(policy, urlsplit(link).hostname):
-            raise BrowserFailure("skipped_cooldown")
+        if link:
+            _check_quota(policy, link)
         return self.downloads.fetch(row, link, min(20. if helper else 15., self.remaining), helper)
 
     def _validated(self, row, material, raw):
@@ -107,11 +117,14 @@ class WeeklyChrome:
         row = dict(row)
         source, doi = row.get("source_id"), row.get("doi") or ""
         key = str(doi or row.get("fingerprint") or row["title"]).strip().lower()
-        if material.scientific_text or source not in PUBLISHERS or key in self.results:
+        previous = self.results.get(key)
+        if material.scientific_text or source not in PUBLISHERS:
+            return material
+        if previous and (not previous.get("retry_at") or previous["retry_at"] > http.source_policy.clock()):
             return material
         url = article_url(row)
         self.via, host = "inbox", "本地 PDF"
-        start, downloaded = time.monotonic(), False
+        start, downloaded, retry = time.monotonic(), False, {}
         with operation("inbox_match" if local_only else "browser_pdf"):
             try:
                 raw = self.downloads.find(row)
@@ -125,14 +138,17 @@ class WeeklyChrome:
                         raise BrowserFailure("budget_exhausted")
                     if not allowed(url, source):
                         raise BrowserFailure("no_entry")
-                    if not within_quota(http.source_policy, host):
-                        raise BrowserFailure("skipped_cooldown")
+                    _check_quota(http.source_policy, "" if tdm else url, host)
                     raw = self._download(row, material, http.source_policy)
                     downloaded = True
                 material = self._validated(row, material, raw)
                 reason = "available"
             except (BrowserFailure, UnusableDocument) as exc:
                 reason = str(exc).split(":")[0]
+                if reason == "skipped_cooldown" and hasattr(exc, "retry_at"):
+                    host = exc.host
+                    when = time.strftime("%m-%d %H:%M:%S", time.localtime(ceil(exc.retry_at))) if exc.retry_at < 253402300799 else "冷却结束"
+                    retry = dict(retry_at=exc.retry_at, retry_after=exc.retry_after, hint=f"站点冷却，{when} 后可重试")
                 if reason not in BROWSER_REASONS:
                     reason = "invalid_document"
             except TimeoutError:
@@ -144,7 +160,12 @@ class WeeklyChrome:
         self.remaining -= time.monotonic() - start
         if local_only and reason != "available":
             return material
-        result = self.results[key] = dict(host=host, reason=reason, via=self.via, downloaded=downloaded)
+        if previous and (run := active_run()) and previous["host"] in run.browser_by_host:
+            counts = run.browser_by_host[previous["host"]]
+            counts -= Counter([previous["hint"]])
+            if not counts:
+                del run.browser_by_host[previous["host"]]
+        result = self.results[key] = dict(host=host, reason=reason, via=self.via, downloaded=downloaded, **retry)
         if reason in MANUAL:
             result["action"] = dict(title=row["title"], doi=doi, journal=row.get("source_name", ""),
                 reason=BROWSER_REASONS[reason], url=url.split("?")[0].split("#")[0] if allowed(url, source) else "")
@@ -170,6 +191,6 @@ class WeeklyChrome:
             if "action" in result:
                 run.manual_pdfs.append(result["action"])
             counts = run.browser_by_host.setdefault(host or "Chrome", Counter())
-            counts[BROWSER_REASONS[reason]] += 1
+            counts[result.get("hint", BROWSER_REASONS[reason])] += 1
             run.emit(operation="browser_result", status="completed" if reason == "available" else "skipped",
-                     reason_code=reason, browser_host=host)
+                     reason_code=reason, browser_host=host, retry_at=result.get("retry_at"))
